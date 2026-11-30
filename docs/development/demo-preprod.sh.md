@@ -24,8 +24,8 @@ point the CR at your own managed services instead; see
 ```bash
 ./scripts/demo-preprod.sh                  # everything: prereqs + latest stable operator (quay.io/project-koku) + UI
 ./scripts/demo-preprod.sh --dry-run        # print the resolved plan and exit
-./scripts/demo-preprod.sh --reset          # instance + data teardown first (infra kept Ready; fast re-install)
-./scripts/demo-preprod.sh --uninstall      # full teardown: no Cost Management on-prem trace left
+./scripts/demo-preprod.sh --reset --context my-context   # instance + data teardown first (infra kept Ready; explicit context required)
+./scripts/demo-preprod.sh --uninstall --context my-context  # full teardown: no Cost Management on-prem trace left
 ```
 
 The default install source is `registry`: the latest **stable** operator
@@ -88,9 +88,15 @@ For **arm64 clusters** until #219 lands: copy the opt-in
 ./scripts/demo-preprod.sh --prereqs-only   # prerequisites only, then stop (prints next steps)
 ./scripts/demo-preprod.sh --skip-prereqs --cr-file <your-cmsc.yaml>
                                            # operator only, on your own infrastructure
-./scripts/demo-preprod.sh --watch          # observe an existing install until the UI is ready
+./scripts/demo-preprod.sh --watch          # observe an existing install (read-only) until the UI is ready
+./scripts/demo-preprod.sh --watch --bootstrap-tenant
+                                           # also provision the demo tenant — completes a manual-source install
 ./scripts/demo-preprod.sh --console        # print the OpenShift console URL and username
 ```
+
+`--reset` and `--uninstall` require an explicit cluster target (`--context`
+or `KUBE_CONTEXT`): they refuse the implicit current kube context, so a
+destructive run cannot land on whatever cluster happens to be active.
 
 `--cr-file` applies **your** CostManagementServiceConfig instead of the
 rendered one (fail-fast if the file is missing; the architecture preflight
@@ -186,8 +192,8 @@ steps; in short: create a CatalogSource named `koku-service-operator-catalog`
 in `openshift-marketplace` with the resolved catalog image (grpc), install
 **Cost Management Service Operator** from the Software Catalog (channel
 `beta`, All namespaces, the demo namespace, Automatic), wait for the CSV to be
-`Succeeded`, then `oc apply -f` the rendered CR file, and observe with
-`--watch`.
+`Succeeded`, then `oc apply -f` the rendered CR file, then finish and observe
+with `--watch --bootstrap-tenant` (read-only observing is plain `--watch`).
 
 ## Configuration
 

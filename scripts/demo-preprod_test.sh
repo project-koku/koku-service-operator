@@ -1213,8 +1213,9 @@ assert_contains "$demo_src" 'Bootstrap demo tenant' "step header present"
 # --watch (the manual-source completion path) must bootstrap too — otherwise
 # --source=manual reproduces the broken-Settings state (#223; CodeRabbit).
 watch_block="$(sed -n '/DEMO_WATCH" == "1"/,/start_watch_tmux/p' "${ROOT}/scripts/demo-preprod.sh")"
-assert_contains "$watch_block" 'bootstrap_tenant "$KUBECTL"' "--watch bootstraps the tenant (manual source path)"
-assert_contains "$watch_block" 'smoke_tenant_api "$KUBECTL"' "--watch smoke-checks the tenant endpoints"
+assert_contains "$watch_block" 'if [[ "$DEMO_BOOTSTRAP_TENANT" == "1" ]]' "--watch bootstraps only behind the explicit --bootstrap-tenant flag (review: watch stays read-only)"
+assert_contains "$watch_block" 'bootstrap_tenant "$KUBECTL"' "--watch --bootstrap-tenant provisions the tenant (manual source path)"
+assert_contains "$watch_block" 'smoke_tenant_api "$KUBECTL"' "--watch --bootstrap-tenant smoke-checks the tenant endpoints"
 plan_out="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run 2>&1)"
 assert_contains "$plan_out" "Bootstrap demo tenant" "dry-run plan lists the tenant step"
 local_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --source local 2>&1)"
@@ -1255,15 +1256,37 @@ cat >"${td}/oc-crdgone" <<'EOF'
 #!/bin/bash
 echo "ARGS: $*" >>"${TD_LOG}"
 if [[ "$1" == "get" && "$2" == "crd" ]]; then exit 1; fi
+if [[ "$1" == "get" && "$2" == "cmsc" ]]; then
+  echo '{"items":[{"metadata":{"name":"cost-management","namespace":"cost-byoi"}}]}'
+fi
 exit 0
 EOF
 chmod +x "${td}/oc-crdgone"
-TD_LOG="${td}/oc-args.log" delete_koku_crd "${td}/oc-crdgone"
+: >"${td}/oc-args.log"
+TD_LOG="${td}/oc-args.log" delete_koku_crd "${td}/oc-crdgone" cost-byoi
 ck_args="$(cat "${td}/oc-args.log")"
 assert_contains "$ck_args" "delete crd costmanagementserviceconfigs.service.costmanagement.openshift.io --ignore-not-found --wait=false" "CRD delete issued non-blocking"
 assert_contains "$ck_args" "delete mutatingwebhookconfiguration koku-service-operator-mutating-webhook-configuration --ignore-not-found --wait=false" "mutating webhook delete issued non-blocking"
 assert_contains "$ck_args" "delete validatingwebhookconfiguration koku-service-operator-validating-webhook-configuration --ignore-not-found --wait=false" "validating webhook delete issued non-blocking"
 assert_contains "$ck_args" "get crd costmanagementserviceconfigs.service.costmanagement.openshift.io" "CRD disappearance is confirmed, not assumed"
+
+# Foreign-CMSC guard (review #2a): a CMSC outside our namespace blocks the
+# CRD deletion — deleting the CRD would destroy it cluster-wide.
+cat >"${td}/oc-crdforeign" <<'EOF'
+#!/bin/bash
+echo "ARGS: $*" >>"${TD_LOG}"
+if [[ "$1" == "get" && "$2" == "cmsc" ]]; then
+  echo '{"items":[{"metadata":{"name":"cost-management","namespace":"cost-byoi"}},{"metadata":{"name":"other-install","namespace":"elsewhere"}}]}'
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "${td}/oc-crdforeign"
+: >"${td}/oc-args.log"
+crd_foreign="$(TD_LOG="${td}/oc-args.log" delete_koku_crd "${td}/oc-crdforeign" cost-byoi 2>&1)" && cf_rc=0 || cf_rc=$?
+assert_eq "$cf_rc" "1" "foreign CMSC blocks the CRD deletion"
+assert_contains "$crd_foreign" "elsewhere/other-install" "guard names the foreign CMSC"
+assert_not_contains "$(cat "${td}/oc-args.log")" "delete crd " "no CRD delete issued when a foreign CMSC exists"
 
 # delete_operator_rbac: deploy-dev bindings and roles
 rec_oc
@@ -1284,6 +1307,7 @@ case "\$*" in
   *ros-user*) printf 'ros_user' | base64 ;;
   *kruize-user*) printf 'kruize_user' | base64 ;;
   *postgres-password*) printf 'pgpass123' | base64 ;;
+  *part-of*) printf 'koku-service-operator-byoi' ;;
   exec*) cat >>"${td}/oc-stdin.log"; echo >>"${td}/oc-stdin.log" ;;
 esac
 exit 0
@@ -1420,13 +1444,35 @@ exit 0
 EOF
 chmod +x "${td}/oc-crd"
 : >"${td}/oc-args.log"
-delete_infra_crds "${td}/oc-crd"
+delete_infra_crds "${td}/oc-crd" kafka keycloak
 cargs="$(cat "${td}/oc-args.log")"
 assert_contains "$cargs" "delete customresourcedefinition.apiextensions.k8s.io/kafkas.kafka.strimzi.io --ignore-not-found" "strimzi CRD deleted"
 assert_contains "$cargs" "delete customresourcedefinition.apiextensions.k8s.io/strimzipodsets.core.strimzi.io --ignore-not-found" "strimzipodsets CRD (core.strimzi.io group) deleted"
 assert_contains "$cargs" "delete customresourcedefinition.apiextensions.k8s.io/keycloaks.k8s.keycloak.org --ignore-not-found" "keycloak CRD deleted"
 assert_not_contains "$cargs" "consolelinks" "foreign CRD never deleted"
 assert_not_contains "$cargs" "batchjobs" "unrelated CRD never deleted"
+
+# Foreign-CR guard (review #2b): Kafka/Keycloak CRs outside the demo
+# namespaces block the infra-CRD deletion (CRD deletion is cluster-wide).
+cat >"${td}/oc-crdforeign2" <<'EOF'
+#!/bin/bash
+echo "ARGS: $*" >>"${TD_LOG}"
+if [[ "$1" == "get" && "$2" != "crd" ]]; then
+  # kinds listing: report a foreign kafka in an app namespace
+  echo '{"items":[{"metadata":{"name":"their-kafka","namespace":"their-apps"}}]}'
+  exit 0
+fi
+cat <<'CRDS'
+customresourcedefinition.apiextensions.k8s.io/kafkas.kafka.strimzi.io
+CRDS
+exit 0
+EOF
+chmod +x "${td}/oc-crdforeign2"
+: >"${td}/oc-args.log"
+icrd_foreign="$(TD_LOG="${td}/oc-args.log" delete_infra_crds "${td}/oc-crdforeign2" kafka keycloak 2>&1)" && icf_rc=0 || icf_rc=$?
+assert_eq "$icf_rc" "1" "foreign Kafka CR blocks the infra-CRD deletion"
+assert_contains "$icrd_foreign" "their-apps/their-kafka" "guard names the foreign CR"
+assert_not_contains "$(cat "${td}/oc-args.log")" "delete customresourcedefinition" "no CRD delete issued when foreign CRs exist"
 
 # delete_keycloak_realm: token + DELETE via Admin API; secrets out of argv
 kr="$(mktemp -d)"
@@ -1483,29 +1529,123 @@ rm -rf "$kr"
 
 # Flag wiring: --uninstall plan, mutual exclusion, flow wiring (cluster-only
 # paths — documented source greps per test policy).
-un_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --uninstall 2>&1)"
+un_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --uninstall --context tctx 2>&1)"
 assert_contains "$un_plan" "--uninstall: CM + infra instances + operators + CRDs" "--uninstall plan describes full teardown"
-rs_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --reset 2>&1)"
+rs_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --reset --context tctx 2>&1)"
 assert_contains "$rs_plan" "--reset: CM instance + operator + data (keep infra" "--reset plan describes the instance reset"
 both_out="$(./scripts/demo-preprod.sh --reset --uninstall 2>&1)" && both_rc=0 || both_rc=$?
 assert_eq "$both_rc" "2" "--reset + --uninstall rejected"
 assert_contains "$both_out" "mutually exclusive" "rejection explains the two modes"
+# Destructive modes refuse the implicit current context (review #1)
+no_ctx="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --reset 2>&1)" && nc_rc=0 || nc_rc=$?
+assert_eq "$nc_rc" "2" "--reset without an explicit context is rejected"
+assert_contains "$no_ctx" "refuse the implicit current kube context" "rejection names the fix (--context)"
+no_ctx_u="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --uninstall 2>&1)" && ncu_rc=0 || ncu_rc=$?
+assert_eq "$ncu_rc" "2" "--uninstall without an explicit context is rejected"
+ctx_ok="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --reset --context tctx 2>&1)" && ctx_rc=0 || ctx_rc=$?
+assert_eq "$ctx_rc" "0" "--reset with an explicit context proceeds"
 demo_src="$(cat "${ROOT}/scripts/demo-preprod.sh")"
 assert_contains "$demo_src" 'delete_cmsc_robustly || exit 1' "teardown waits for the CMSC CR to be gone before touching the CRD"
-assert_contains "$demo_src" 'delete_koku_crd "$KUBECTL" || exit 1' "both flows fail loudly if the CRD lingers"
+assert_contains "$demo_src" 'delete_koku_crd "$KUBECTL" "$NAMESPACE" || exit 1' "both flows fail loudly if the CRD lingers"
 assert_contains "$demo_src" 'recreate_demo_databases "$KUBECTL" "$NAMESPACE" "$INFRA_NAMESPACE"' "reset flow wipes the databases (app-NS credentials, infra-NS postgres)"
 assert_contains "$demo_src" 'delete_keycloak_realm "$KUBECTL" "$KEYCLOAK_NAMESPACE" "$REALM_NAME"' "reset flow deletes the realm"
-assert_contains "$demo_src" 'delete_demo_kafka_topics "$KUBECTL" "$KAFKA_NAMESPACE" "$KAFKA_CLUSTER_NAME"' "reset flow deletes the topics"
+assert_contains "$demo_src" 'delete_demo_kafka_topics "$KUBECTL" "$KAFKA_NAMESPACE" "$KAFKA_CLUSTER_NAME" || exit 1' "reset flow fails on topic-delete failures"
+assert_contains "$demo_src" 'clear_minio "$KUBECTL" "$INFRA_NAMESPACE" || exit 1' "reset flow fails on minio-clear failures"
 assert_contains "$demo_src" 'delete_amq_streams_operator "$KUBECTL"' "uninstall flow removes the AMQ Streams operator"
-assert_contains "$demo_src" 'delete_infra_crds "$KUBECTL"' "uninstall flow removes infra CRDs"
-assert_contains "$demo_src" 'delete_koku_crd "$KUBECTL"' "both flows remove the CMSC CRD"
+assert_contains "$demo_src" 'delete_infra_crds "$KUBECTL" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE"' "uninstall flow removes infra CRDs with the foreign-CR guard"
+assert_contains "$demo_src" 'delete_koku_crd "$KUBECTL" "$NAMESPACE"' "both flows remove the CMSC CRD with the foreign-CMSC guard"
 assert_contains "$demo_src" 'delete_ns "$INFRA_NAMESPACE"' "uninstall deletes the infra namespace"
 assert_not_contains "$(sed -n '/DEMO_UNINSTALL.*==.*1/,/ok "uninstalled/p' "${ROOT}/scripts/demo-preprod.sh")" 'recreate_demo_databases' "uninstall does not wipe data (dies with the namespace)"
 assert_contains "$demo_src" 'scripts/deploy-dev.sh" "$NAMESPACE"' "local source bootstraps CRD+RBAC via deploy-dev.sh (#39)"
 assert_contains "$demo_src" "platform.upload.announce" "kafka_ready requires the CM topics after a reset"
 assert_contains "$demo_src" "keycloakrealmimport kubernetes-realm" "keycloak_ready requires the realm import after a reset"
+# Uninstall dispatches before discovery and the architecture gate (review #5)
+assert_contains "$demo_src" 'if [[ "$DEMO_UNINSTALL" != "1" ]]; then' "install-only steps (arch discovery, render, arch preflight) are gated off for --uninstall"
+assert_contains "$demo_src" '"$DEMO_UNINSTALL" == "1" || "$SOURCE" == "local"' "catalog discovery is skipped for --uninstall"
+# --bootstrap-tenant (review #7): explicit flag, watch read-only by default
+help_martin="$(./scripts/demo-preprod.sh --help 2>&1)"
+assert_contains "$help_martin" "--bootstrap-tenant" "--help documents --bootstrap-tenant"
+manual_plan_m="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --source manual 2>&1)"
+assert_contains "$manual_plan_m" "--watch --bootstrap-tenant" "manual plan points at the explicit completion"
+# deploy-dev kustomize download is OS-aware (review #4)
+assert_contains "$(cat "${ROOT}/scripts/deploy-dev.sh")" "Darwin) KOS=darwin" "kustomize asset selection covers macOS"
+assert_contains "$(cat "${ROOT}/scripts/deploy-dev.sh")" "kustomize_\${KUSTOMIZE_VERSION}_\${KOS}_\${KARCH}.tar.gz" "download URL uses both OS and architecture"
+
+# Kafka topic deletion failure is fatal (review #3)
+cat >"${td}/oc-kafkafail" <<'EOF'
+#!/bin/bash
+if [[ "$1" == "get" && "$2" == "kafka" ]]; then exit 0; fi
+if [[ "$1" == "delete" ]]; then exit 1; fi
+exit 0
+EOF
+chmod +x "${td}/oc-kafkafail"
+kf_out="$(delete_demo_kafka_topics "${td}/oc-kafkafail" kafka cost-onprem-kafka 2>&1)" && kf_rc=0 || kf_rc=$?
+assert_eq "$kf_rc" "1" "failed Kafka topic deletion fails the reset"
+assert_contains "$kf_out" "topic deletion failed" "failure names the operation"
+# minio-clear wait failure is fatal (review #3)
+cat >"${td}/oc-miniofail" <<'EOF'
+#!/bin/bash
+if [[ "$1" == "get" && "$2" == "deploy" ]]; then exit 0; fi
+if [[ "$*" == *"apply"* ]]; then exit 0; fi
+if [[ "$*" == *"wait"* ]]; then exit 1; fi
+exit 0
+EOF
+chmod +x "${td}/oc-miniofail"
+mf_out="$(clear_minio "${td}/oc-miniofail" cost-byoi-infra 2>&1)" && mf_rc=0 || mf_rc=$?
+assert_eq "$mf_rc" "1" "failed minio-clear wait fails the reset"
+assert_contains "$mf_out" "minio-clear job did not complete" "failure names the job"
 
 rm -rf "$td"
+
+# Realm deletion without an extractable CA fails closed (review #6): strict
+# TLS for the destructive call, explicit RHBK_INSECURE_TLS=1 opt-in.
+kr2="$(mktemp -d)"
+cat >"${kr2}/oc" <<EOF
+#!/bin/bash
+case "\$*" in
+  *keycloak-initial-admin*username*) printf 'kcadmin' | base64 ;;
+  *keycloak-initial-admin*password*) printf 'kcpass77' | base64 ;;
+  *route*keycloak*) echo 'keycloak.apps.demo.test' ;;
+  *) : ;;
+esac
+exit 0
+EOF
+chmod +x "${kr2}/oc"
+cat >"${kr2}/curl" <<'EOF'
+#!/bin/bash
+echo "CURL: $*" >> "${KR2_LOG}"
+exit 0
+EOF
+chmod +x "${kr2}/curl"
+kr2_out="$(KR2_LOG="${kr2}/curl.log" PATH="${kr2}:${PATH}" delete_keycloak_realm "${kr2}/oc" keycloak kubernetes 2>&1)" && kr2_rc=0 || kr2_rc=$?
+assert_eq "$kr2_rc" "1" "realm deletion fails closed when the router CA cannot be extracted"
+assert_contains "$kr2_out" "RHBK_INSECURE_TLS=1" "failure points at the explicit opt-in"
+assert_not_contains "$(cat "${kr2}/curl.log" 2>/dev/null)" " -k " "no insecure call made"
+rm -rf "$kr2"
+
+# recreate_demo_databases with credentials present still checks ownership
+# (review #2c): a foreign (unlabelled) postgres refuses the SQL.
+td2="$(mktemp -d)"
+cat >"${td2}/oc-foreign3" <<EOF
+#!/bin/bash
+case "\$*" in
+  *postgres-user*) printf 'postgres' | base64 ;;
+  *koku-user*) printf 'koku_user' | base64 ;;
+  *rbac-user*) printf 'rbac_user' | base64 ;;
+  *ros-user*) printf 'ros_user' | base64 ;;
+  *kruize-user*) printf 'kruize_user' | base64 ;;
+  *postgres-password*) printf 'pgpass123' | base64 ;;
+  *jsonpath*part-of*) printf 'some-other-owner' ;;
+  *deploy\ postgresql*) exit 0 ;;
+  *) exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "${td2}/oc-foreign3"
+db3="$(recreate_demo_databases "${td2}/oc-foreign3" cost-byoi cost-byoi-infra 2>&1)" && db3_rc=0 || db3_rc=$?
+assert_eq "$db3_rc" "1" "credentials present + foreign postgres refuses the wipe"
+assert_contains "$db3" "not demo-owned" "refusal names the ownership mismatch"
+rm -rf "$td2"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "demo-preprod tests FAILED" >&2

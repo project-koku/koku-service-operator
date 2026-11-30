@@ -15,6 +15,7 @@
 #   ./scripts/demo-preprod.sh --dry-run
 #   ./scripts/demo-preprod.sh --reset          # remove instance + operator + data; KEEP infra (fast re-install)
 #   ./scripts/demo-preprod.sh --uninstall      # remove EVERYTHING incl. infra instances, operators and CRDs
+#   (--reset/--uninstall require an explicit --context: they refuse the implicit current context)
 #   ./scripts/demo-preprod.sh --no-tmux
 #   ./scripts/demo-preprod.sh --rebuild        # force operator image rebuild
 #   ./scripts/demo-preprod.sh --no-open        # never open the UI in a browser
@@ -24,7 +25,8 @@
 #   ./scripts/demo-preprod.sh --version <vX.Y.Z|commit-sha|latest>
 #   ./scripts/demo-preprod.sh --catalog-repo <quay namespace>
 #   ./scripts/demo-preprod.sh --channel <olm channel>
-#   ./scripts/demo-preprod.sh --watch          # observe an existing install until the UI is ready
+#   ./scripts/demo-preprod.sh --watch          # observe an existing install (read-only) until the UI is ready
+#   ./scripts/demo-preprod.sh --watch --bootstrap-tenant   # also provision the demo tenant (manual-source completion)
 #   ./scripts/demo-preprod.sh --console        # print the OpenShift console URL and username
 #   ./scripts/demo-preprod.sh --prereqs-only   # install prerequisites only, then stop
 #   ./scripts/demo-preprod.sh --skip-prereqs --cr-file <cmsc.yaml>  # operator on existing infra
@@ -91,6 +93,7 @@ DEMO_ACCOUNT_NUMBER="${DEMO_ACCOUNT_NUMBER:-7890123}"
 REALM_NAME="${REALM_NAME:-kubernetes}"
 SINGLE_NODE="${SINGLE_NODE:-0}"
 DEMO_WATCH="${DEMO_WATCH:-0}"
+DEMO_BOOTSTRAP_TENANT="${DEMO_BOOTSTRAP_TENANT:-0}"
 DEMO_CONSOLE="${DEMO_CONSOLE:-0}"
 PREREQS_ONLY="${PREREQS_ONLY:-0}"
 SKIP_PREREQS="${SKIP_PREREQS:-0}"
@@ -158,6 +161,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --crc|--single-node) SINGLE_NODE=1 ;;
     --watch) DEMO_WATCH=1 ;;
+    --bootstrap-tenant) DEMO_BOOTSTRAP_TENANT=1; DEMO_WATCH=1 ;;
     --console) DEMO_CONSOLE=1 ;;
     --prereqs-only) PREREQS_ONLY=1 ;;
     --skip-prereqs) SKIP_PREREQS=1 ;;
@@ -237,6 +241,15 @@ if [[ "$DEMO_RESET" == "1" && "$DEMO_UNINSTALL" == "1" ]]; then
   echo "error: --reset and --uninstall are mutually exclusive" >&2
   echo "  --reset     removes the Cost Management instance, operator and data; keeps infra" >&2
   echo "  --uninstall removes everything, including infra instances, operators and CRDs" >&2
+  exit 2
+fi
+# Destructive modes must name their target (review: --crc --reset could hit the
+# wrong cluster once the flag stopped pinning the crc context): refuse the
+# implicit current context so muscle memory cannot destroy a random cluster.
+if [[ ( "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ) && -z "${KUBE_CONTEXT:-}" ]]; then
+  echo "error: --reset and --uninstall refuse the implicit current kube context" >&2
+  echo "  Name the target explicitly: --context <name> (oc config get-contexts lists yours)" >&2
+  echo "  or export KUBE_CONTEXT / set it in scripts/demo-preprod.local.env" >&2
   exit 2
 fi
 case "$SOURCE" in
@@ -332,7 +345,7 @@ CR_FILE="${CR_FILE:-/tmp/koku-demo-preprod-${NAMESPACE}.yaml}"
 # real image. CATALOG_IMG set explicitly skips discovery entirely, and
 # --watch/--console skip it too (they never use the catalog — no network I/O
 # before the mode dispatch; review note).
-if [[ -z "${CATALOG_IMG:-}" && ( "$DEMO_WATCH" == "1" || "$DEMO_CONSOLE" == "1" || "$SOURCE" == "local" ) ]]; then
+if [[ -z "${CATALOG_IMG:-}" && ( "$DEMO_WATCH" == "1" || "$DEMO_CONSOLE" == "1" || "$DEMO_UNINSTALL" == "1" || "$SOURCE" == "local" ) ]]; then
   CATALOG_IMG=""
   CATALOG_VERSION="(not used)"
 elif [[ -z "${CATALOG_IMG:-}" ]]; then
@@ -370,7 +383,7 @@ STEP_N=0
 # Flag-parsed values must be exported: the tmux wrapper serializes the
 # exported environment into the inner run (a pane inherits the tmux SERVER's
 # environment, not the caller's, so shell variables would be lost).
-export DEMO_RESET DEMO_UNINSTALL DEMO_REBUILD DEMO_NO_OPEN SINGLE_NODE PREREQS_ONLY SKIP_PREREQS \
+export DEMO_RESET DEMO_UNINSTALL DEMO_REBUILD DEMO_NO_OPEN SINGLE_NODE PREREQS_ONLY SKIP_PREREQS DEMO_BOOTSTRAP_TENANT \
        USER_CR_FILE VERSION CHANNEL CATALOG_REPO ARCH_CHECK CONTAINER_TOOL \
        KUBE_CONTEXT OPEN_BROWSER CONSOLE_USERNAME CONSOLE_PASSWORD CR_FILE \
        BUILD_MODE IMAGE_TAG IMG WATCHER STORAGE_CLASS DEMO_SMOKE DEMO_RHBK_CHANNEL \
@@ -491,7 +504,7 @@ EOF
       ;;
     manual)
       cat <<EOF
-  [4/${STEP_TOTAL}] Render CR + console install instructions (then --watch)
+  [4/${STEP_TOTAL}] Render CR + console install instructions (then --watch --bootstrap-tenant)
 EOF
       ;;
   esac
@@ -745,24 +758,32 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
       echo "error: CMSC verification failed — see the table above" >&2
       exit 1
     }
-    # --watch finishes what a --source=manual install started (CodeRabbit:
-    # the manual path never set up the demo tenant): the operator install
-    # flows bootstrap the tenant after verification, and --watch must too —
-    # otherwise a manual install reproduces the broken-Settings state (#223).
-    bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
-      echo "error: tenant bootstrap failed — see the log above" >&2
-      exit 1
-    }
-    smoke_tenant_api "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
-      echo "error: API smoke check failed — see the table above" >&2
-      exit 1
-    }
+    # --watch is read-only (review: the merged watcher used to provision the
+    # tenant on any existing install). Completing a --source=manual install —
+    # provisioning the demo tenant so Settings works without a first source
+    # (#223) — is an explicit opt-in: --bootstrap-tenant.
+    if [[ "$DEMO_BOOTSTRAP_TENANT" == "1" ]]; then
+      bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
+        echo "error: tenant bootstrap failed — see the log above" >&2
+        exit 1
+      }
+      smoke_tenant_api "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
+        echo "error: API smoke check failed — see the table above" >&2
+        exit 1
+      }
+      ok "tenant org${DEMO_ORG_ID} provisioned and serving"
+    fi
   else
     start_watch_tmux
   fi
   exit 0
 fi
 
+# Install-only steps (review: an amd64 catalog on an arm64 cluster used to
+# block terminal --uninstall at the architecture gate before its first
+# delete). Teardown needs none of: node-arch discovery, the CR render, or the
+# image-architecture preflight — skip all three for --uninstall.
+if [[ "$DEMO_UNINSTALL" != "1" ]]; then
 # Cluster architecture: gates the image-arch preflight and selects the
 # local-build platform. Unsupported architectures fail here regardless of
 # ARCH_CHECK (they cannot run the stack at all).
@@ -803,6 +824,7 @@ if [[ "$ARCH_CHECK" == "1" ]]; then
 else
   echo "warning: ARCH_CHECK=0 — image architecture checks skipped" >&2
 fi
+fi # end DEMO_UNINSTALL install-only gate
 
 # Helpers used by --reset and later skip-if-ready checks. Defined before reset
 # because deleting the app namespace kills the operator; we must delete the CR
@@ -940,7 +962,7 @@ if [[ "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ]]; then
   # its CRD must go too — otherwise the next install adopts a stale schema.
   # Runs only after delete_cmsc_robustly verified the CR is gone: a CRD
   # delete blocks on CR garbage collection.
-  delete_koku_crd "$KUBECTL" || exit 1
+  delete_koku_crd "$KUBECTL" "$NAMESPACE" || exit 1
   delete_operator_rbac "$KUBECTL" "$NAMESPACE"
 
   if [[ "$DEMO_UNINSTALL" == "1" ]]; then
@@ -958,7 +980,7 @@ if [[ "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ]]; then
     delete_ns "$KAFKA_NAMESPACE"
     delete_rhbk_operator "$KUBECTL" "$KEYCLOAK_NAMESPACE"
     delete_amq_streams_operator "$KUBECTL"
-    delete_infra_crds "$KUBECTL"
+    delete_infra_crds "$KUBECTL" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE"
     ok "uninstalled — no Cost Management on-prem trace left (built-in CatalogSources untouched)"
     # --uninstall is terminal: the point is to leave, not to reinstall.
     demo_profile_banner
@@ -970,7 +992,7 @@ if [[ "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ]]; then
     # its operator and all its data go; infra instances and infra operators
     # stay Ready so a re-install skips their provisioning.
     delete_cr_or_strip "$KEYCLOAK_NAMESPACE" keycloakrealmimport
-    delete_demo_kafka_topics "$KUBECTL" "$KAFKA_NAMESPACE" "$KAFKA_CLUSTER_NAME"
+    delete_demo_kafka_topics "$KUBECTL" "$KAFKA_NAMESPACE" "$KAFKA_CLUSTER_NAME" || exit 1
     delete_keycloak_realm "$KUBECTL" "$KEYCLOAK_NAMESPACE" "$REALM_NAME" || exit 1
     # Database wipe BEFORE the app namespace deletion: the credentials
     # secret lives in the app namespace. WITH (FORCE) terminates the
@@ -979,7 +1001,7 @@ if [[ "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ]]; then
     recreate_demo_databases "$KUBECTL" "$NAMESPACE" "$INFRA_NAMESPACE" || exit 1
     delete_ns "$NAMESPACE"
     flush_valkey "$KUBECTL" "$INFRA_NAMESPACE"
-    clear_minio "$KUBECTL" "$INFRA_NAMESPACE"
+    clear_minio "$KUBECTL" "$INFRA_NAMESPACE" || exit 1
     ok "instance reset — infra kept Ready (postgresql, valkey, minio, Keycloak, Kafka)"
   fi
 else
@@ -1235,9 +1257,9 @@ Install the operator through the OpenShift console:
 
         ${KUBECTL} apply -f ${CR_FILE}
 
-Then start the demo observers:
+Then finish the install (demo tenant bootstrap + smoke check) and observe:
 
-  ./scripts/demo-preprod.sh --watch
+  ./scripts/demo-preprod.sh --watch --bootstrap-tenant
 EOF
   exit 0
 fi

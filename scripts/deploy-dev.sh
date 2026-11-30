@@ -37,14 +37,22 @@ oc get namespace "$NS" &>/dev/null || oc create namespace "$NS"
 KUSTOMIZE_VERSION="v5.6.0"
 KUSTOMIZE_BIN="bin/kustomize"
 if [[ ! -x "$KUSTOMIZE_BIN" ]]; then
+  # Select the release asset by client OS AND architecture (review: the
+  # download used to hardcode linux, so a macOS client fetched a binary it
+  # could not run).
+  case "$(uname -s)" in
+    Linux) KOS=linux ;;
+    Darwin) KOS=darwin ;;
+    *) echo "error: unsupported client OS for the kustomize download: $(uname -s)" >&2; exit 1 ;;
+  esac
   case "$(uname -m)" in
     aarch64|arm64) KARCH=arm64 ;;
     x86_64|amd64) KARCH=amd64 ;;
     *) echo "error: unsupported client architecture for the kustomize download: $(uname -m)" >&2; exit 1 ;;
   esac
-  echo "Downloading kustomize ${KUSTOMIZE_VERSION} (linux/${KARCH})..."
+  echo "Downloading kustomize ${KUSTOMIZE_VERSION} (${KOS}/${KARCH})..."
   mkdir -p bin
-  if ! curl -sL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_${KARCH}.tar.gz" \
+  if ! curl -sL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_${KOS}_${KARCH}.tar.gz" \
       | tar -xz -C bin kustomize; then
     echo "error: kustomize download failed — or place a kustomize binary at ${KUSTOMIZE_BIN}" >&2
     exit 1

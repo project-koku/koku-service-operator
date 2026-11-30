@@ -744,9 +744,31 @@ sys.exit(0 if d.get("meta", {}).get("count", 0) > 0 else 1)' 2>/dev/null; then
 # garbage-collected, which is an unbounded hang when one is still present
 # (observed live). The bounded wait below then confirms the CRD is really
 # gone — a lingering deleting-CRD breaks the next install's apply.
+# Review: deleting the CRD destroys CMSC custom resources in EVERY namespace,
+# so refuse when a foreign CMSC exists outside our own namespace.
 delete_koku_crd() {
   local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace required}"
   local crd=costmanagementserviceconfigs.service.costmanagement.openshift.io
+  local foreign
+  foreign="$("$kubectl" get cmsc -A -o json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for it in d.get("items", []):
+    ns = it.get("metadata", {}).get("namespace", "")
+    if ns != sys.argv[1]:
+        print("%s/%s" % (ns, it["metadata"]["name"]))
+' "$namespace" 2>/dev/null || true)"
+  if [[ -n "$foreign" ]]; then
+    echo "error: refusing to delete the CMSC CRD — CostManagementServiceConfig objects exist" >&2
+    echo "  outside ${namespace} (deleting the CRD would destroy them):" >&2
+    printf '    %s\n' $foreign >&2
+    echo "  Remove them first, or uninstall on the cluster that owns them." >&2
+    return 1
+  fi
   echo "  removing CMSC CRD and admission webhooks…"
   "$kubectl" delete crd "$crd" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   "$kubectl" delete mutatingwebhookconfiguration koku-service-operator-mutating-webhook-configuration \
@@ -834,6 +856,21 @@ recreate_demo_databases() {
     fi
   done
   echo "  dropping + recreating Cost Management databases in ${db_ns}…"
+  # Ownership check runs on EVERY path that sends SQL (review: it used to run
+  # only when the secret was absent, so credentials that worked against an
+  # unrelated same-named deployment could wipe its databases).
+  if ! "$kubectl" -n "$db_ns" get deploy postgresql >/dev/null 2>&1; then
+    echo "error: byoi-db-credentials found in ${secret_ns} but deploy/postgresql does not" >&2
+    echo "  exist in ${db_ns} — refusing to guess the wipe target." >&2
+    return 1
+  fi
+  if [[ "$("$kubectl" -n "$db_ns" get deploy postgresql \
+            -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null)" \
+       != "koku-service-operator-byoi" ]]; then
+    echo "error: deploy/postgresql in ${db_ns} is not demo-owned (app.kubernetes.io/part-of" >&2
+    echo "  mismatch) — refusing to wipe a foreign PostgreSQL." >&2
+    return 1
+  fi
   local pass sql
   pass="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.postgres-password}' 2>/dev/null | base64 -d 2>/dev/null)"
   sql="DROP DATABASE IF EXISTS costonprem_koku WITH (FORCE); CREATE DATABASE costonprem_koku OWNER ${koku_role};
@@ -862,8 +899,15 @@ delete_demo_kafka_topics() {
     return 0
   fi
   echo "  deleting Cost Management Kafka topics (cluster ${cluster})…"
-  "$kubectl" delete kafkatopic -n "$ns" -l "strimzi.io/cluster=${cluster}" \
-    --ignore-not-found --timeout=120s >/dev/null 2>&1 || true
+  # A failed delete (not a missing resource — that skips above) is fatal:
+  # stale topics with old messages would contaminate the next install while
+  # the reset claims success (review).
+  if ! "$kubectl" delete kafkatopic -n "$ns" -l "strimzi.io/cluster=${cluster}" \
+      --ignore-not-found --timeout=120s >/dev/null 2>&1; then
+    echo "error: Kafka topic deletion failed in ${ns} — the reset will not continue over" >&2
+    echo "  possibly-stale topics. Inspect: ${kubectl} -n ${ns} get kafkatopic -l strimzi.io/cluster=${cluster}" >&2
+    return 1
+  fi
 }
 
 # Delete the Cost Management realm via the Keycloak Admin API, keeping the
@@ -896,8 +940,12 @@ delete_keycloak_realm() {
         -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d >"$ca" 2>/dev/null && [[ -s "$ca" ]]; then
       tls=(--cacert "$ca")
     else
-      rm -f "$ca"; ca=""
-      echo "  warning: cluster router CA not found; falling back to insecure TLS for the realm API call" >&2
+      rm -f "$ca"
+      # Review: a destructive call carrying admin credentials must not degrade
+      # to unverified TLS silently. Fail with the explicit opt-in pointer.
+      echo "error: could not extract the cluster router CA for the realm deletion call." >&2
+      echo "  Set RHBK_INSECURE_TLS=1 to acknowledge insecure TLS for this lab." >&2
+      return 1
     fi
   fi
   local body token status rc=0
@@ -956,9 +1004,12 @@ flush_valkey() {
     return 0
   fi
   echo "  flushing Valkey cache…"
+  # Deliberately a warning, not fatal (review, partial accept): Valkey holds
+  # cache only — a failed flush cannot corrupt the next install's data the
+  # way stale Kafka topics or MinIO objects can.
   printf '%s\n' "$pass" | "$kubectl" exec -i -n "$ns" deploy/valkey -- \
     sh -c 'read -r vp; redis-cli -a "$vp" --no-auth-warning FLUSHALL' >/dev/null 2>&1 \
-    || echo "  warning: Valkey FLUSHALL failed (continuing)" >&2
+    || echo "  warning: Valkey FLUSHALL failed (continuing — cache only)" >&2
 }
 
 # Clear the object-storage buckets (previous install's uploaded payloads).
@@ -1020,7 +1071,10 @@ EOF
     return 1
   fi
   if ! "$kubectl" -n "$ns" wait --for=condition=complete job/minio-clear --timeout=180s >/dev/null 2>&1; then
-    echo "  warning: minio-clear job did not complete in time — stale objects may remain" >&2
+    echo "error: the minio-clear job did not complete — stale objects may remain, so the" >&2
+    echo "  reset will not claim success. Inspect: ${kubectl} -n ${ns} describe job minio-clear" >&2
+    "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found >/dev/null 2>&1 || true
+    return 1
   fi
   "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found >/dev/null 2>&1 || true
 }
@@ -1053,14 +1107,55 @@ delete_rhbk_operator() {
     --ignore-not-found >/dev/null 2>&1 || true
 }
 
+# True when a custom resource of the given kind exists outside the allowed
+# namespaces (prints the offenders). Used by the teardown guards: deleting a
+# CRD destroys its custom resources cluster-wide, so foreign CRs must block
+# the delete (review).
+foreign_crs() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local kind="${2:?kind required}"
+  shift 2
+  local allowed="$*"
+  "$kubectl" get "$kind" -A -o json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+allowed = set(sys.argv[2:])
+for it in d.get("items", []):
+    ns = it.get("metadata", {}).get("namespace", "")
+    if ns not in allowed:
+        print("%s/%s" % (ns, it["metadata"]["name"]))
+' "$kind" $allowed 2>/dev/null || true
+}
+
 # Remove the Kafka and Keycloak CRDs (after their CRs and namespaces are
 # gone — CRD deletion hangs on CR finalizers otherwise). Only CRDs from the
 # strimzi (both API groups: kafka.strimzi.io AND core.strimzi.io — the
 # strimzipodsets CRD lives in the latter) and keycloak API groups are
-# touched; everything else is listed and skipped.
+# touched; everything else is listed and skipped. Review: CRD deletion
+# destroys custom resources in every namespace, so foreign Kafka/Keycloak
+# CRs outside the demo namespaces block the uninstall.
 delete_infra_crds() {
   local kubectl="${1:?kubectl/oc binary}"
-  local crd
+  shift
+  local allowed_ns="$*"
+  local kind crd offenders=""
+  for kind in kafkatopic kafkanodepool kafka strimzipodset keycloakrealmimport keycloak; do
+    local found
+    found="$(foreign_crs "$kubectl" "$kind" $allowed_ns)"
+    if [[ -n "$found" ]]; then
+      offenders+="$(printf '%s: %s\n' "$kind" "$found")"
+    fi
+  done
+  if [[ -n "$offenders" ]]; then
+    echo "error: refusing to delete the Kafka/Keycloak CRDs — custom resources exist outside" >&2
+    echo "  the demo namespaces ($allowed_ns); deleting the CRDs would destroy them:" >&2
+    printf '    %s\n' "$offenders" >&2
+    echo "  Remove them first, or uninstall on the cluster that owns them." >&2
+    return 1
+  fi
   echo "  removing Kafka and Keycloak CRDs…"
   while IFS= read -r crd; do
     [[ -z "$crd" ]] && continue
