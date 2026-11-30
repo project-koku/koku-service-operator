@@ -25,7 +25,7 @@ point the CR at your own managed services instead; see
 ./scripts/demo-preprod.sh                  # everything: prereqs + latest stable operator (quay.io/project-koku) + UI
 ./scripts/demo-preprod.sh --dry-run        # print the resolved plan and exit
 ./scripts/demo-preprod.sh --reset --context my-context   # instance + data teardown first (infra kept Ready; explicit context required)
-./scripts/demo-preprod.sh --uninstall --context my-context  # full teardown: no Cost Management on-prem trace left
+./scripts/demo-preprod.sh --uninstall --context my-context  # remove demo-owned namespaces and stop
 ```
 
 The default install source is `registry`: the latest **stable** operator
@@ -163,27 +163,23 @@ later reports `Unauthorized`.
   `{CR_NAME}-realm-admin` in the app namespace, printed once at the end;
   re-runs read it back from the Secret).
 - Idempotent re-runs: every stage is skipped when already healthy.
-- Two teardown granularities:
-  - `--reset` (instance + data): removes the CMSC, the operator (OLM objects
-    or local Deployment, the CRD and webhooks) and **all Cost Management
-    data** — the four `costonprem_*` databases are dropped and recreated
-    empty, the Keycloak realm is deleted, the Kafka topics are removed, and
-    the Valkey cache and MinIO buckets are cleared. The infrastructure
-    instances and operators (PostgreSQL, Valkey, MinIO, Keycloak, Kafka, AMQ
-    Streams) are kept Ready, so a re-install skips their provisioning and
-    only takes minutes. This is the loop for evaluation and testing
-    iterations.
-  - `--uninstall` (everything): additionally removes the four namespaces and
-    the infra operators and CRDs — including the AMQ Streams subscription in
-    `openshift-operators` — leaving no Cost Management on-prem trace. The
-    built-in CatalogSources (`redhat-operators`, …) are never touched. Use
-    this when returning a cluster to its owner. **Terminal:** unlike
-    `--reset`, the run ends after the teardown — nothing is reinstalled.
-  Both assume a **single-tenant demo cluster** and only clean demo-owned
-  infrastructure; anything else is reported as skipped. The CatalogSource is
-  removed from `openshift-marketplace` and labelled cluster-scoped RBAC is
-  deleted regardless of which source installed the operator (a warning is
-  printed when the source was not `registry`).
+- `--reset` deletes the selected CMSC, wipes the demo Kafka topics,
+  Keycloak realm, PostgreSQL databases, Valkey cache, and MinIO buckets,
+  then recreates the application namespace for reinstall. If a wipe fails,
+  reset stops before deleting the namespace and its database credentials.
+- `--uninstall` removes the demo-owned application and infrastructure
+  namespaces and then exits. Shared CRDs, CatalogSources, cluster RBAC, and
+  operators outside those namespaces remain available to other installations.
+
+Both modes require an explicit cluster context. The script uses that context
+throughout the operation and leaves the caller's active context in place.
+They refuse teardown if another CMSC is present or the cluster cannot be
+checked. The script records ownership when it creates a namespace. Reserve
+these namespaces for this demo. For pre-existing namespaces and demo installs
+created before ownership was recorded, use the [manual uninstall
+procedure](../install/uninstall.md) after verifying which resources belong to
+your install. When using `--skip-prereqs`, both modes leave external
+infrastructure alone.
 
 ## Manual source: console install instructions
 
@@ -227,13 +223,12 @@ overrides).
   is absent"** — the app namespace was deleted before `--reset` ran, so the
   database credentials (which live there) are gone while the databases still
   exist. Recovery: re-run the installer (its App Secrets step recreates the
-  secret), then `--reset` again — or `--uninstall`, where the databases die
-  with the infra namespace.
-- **`--reset`/`--uninstall` fails with "CMSC … still present after 8m"** — the
-  operator's finalizer cleanup did not complete (it tears down ~25
-  deployments; slow or wedged clusters can exceed the wait). Inspect
-  `oc -n <ns> get cmsc <name> -o yaml`; once the operator pod is gone a re-run
-  strips the finalizer and completes.
+  secret), then rerun `--reset`. For a demo-owned infra namespace,
+  `--uninstall` removes the namespace and its databases.
+- **CMSC deletion times out** — verify that the operator is running and can
+  complete finalizer cleanup, then retry. See the [manual recovery
+  procedure](../install/uninstall.md#if-the-namespace-is-already-terminating)
+  if the operator is already gone.
 - **Build failures with podman** — `BUILD_MODE=docker` auto-detects docker
   (with buildx) or podman; the podman-docker shim is detected and avoided.
   Note that `BUILD_MODE=auto` prefers the in-cluster OpenShift build whenever

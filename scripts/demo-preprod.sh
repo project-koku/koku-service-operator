@@ -13,8 +13,8 @@
 # Usage (from repo root or scripts/):
 #   ./scripts/demo-preprod.sh
 #   ./scripts/demo-preprod.sh --dry-run
-#   ./scripts/demo-preprod.sh --reset          # remove instance + operator + data; KEEP infra (fast re-install)
-#   ./scripts/demo-preprod.sh --uninstall      # remove EVERYTHING incl. infra instances, operators and CRDs
+#   ./scripts/demo-preprod.sh --reset          # reset the demo instance and data; retain infrastructure for reinstall
+#   ./scripts/demo-preprod.sh --uninstall      # remove the demo-owned application and infrastructure namespaces
 #   (--reset/--uninstall require an explicit --context: they refuse the implicit current context)
 #   ./scripts/demo-preprod.sh --no-tmux
 #   ./scripts/demo-preprod.sh --rebuild        # force operator image rebuild
@@ -240,7 +240,7 @@ SOURCE="${SOURCE:-registry}"
 if [[ "$DEMO_RESET" == "1" && "$DEMO_UNINSTALL" == "1" ]]; then
   echo "error: --reset and --uninstall are mutually exclusive" >&2
   echo "  --reset     removes the Cost Management instance, operator and data; keeps infra" >&2
-  echo "  --uninstall removes everything, including infra instances, operators and CRDs" >&2
+  echo "  --uninstall removes the demo-owned application and infrastructure namespaces" >&2
   exit 2
 fi
 # Destructive modes must name their target (review: --crc --reset could hit the
@@ -250,6 +250,10 @@ if [[ ( "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ) && -z "${KUBE_CONTEXT
   echo "error: --reset and --uninstall refuse the implicit current kube context" >&2
   echo "  Name the target explicitly: --context <name> (oc config get-contexts lists yours)" >&2
   echo "  or export KUBE_CONTEXT / set it in scripts/demo-preprod.local.env" >&2
+  exit 2
+fi
+if [[ ( "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ) && ( "$DEMO_WATCH" == "1" || "$DEMO_CONSOLE" == "1" ) ]]; then
+  echo "error: teardown cannot be combined with --watch, --bootstrap-tenant or --console" >&2
   exit 2
 fi
 case "$SOURCE" in
@@ -463,11 +467,11 @@ Pre-prod demo plan
   open UI:     ${OPEN_BROWSER} (NO_OPEN=${DEMO_NO_OPEN})
 
   [1/${STEP_TOTAL}] Preflight (context, oc, RHBK script, StorageClass)
-  [2/${STEP_TOTAL}] teardown: $([[ "$DEMO_UNINSTALL" == "1" ]] && echo "--uninstall: CM + infra instances + operators + CRDs (${NAMESPACE}, ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE}) — then exit" || echo "--reset: CM instance + operator + data (keep infra: ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})")
+  [2/${STEP_TOTAL}] teardown: $([[ "$DEMO_UNINSTALL" == "1" ]] && echo "--uninstall: demo-owned application and infrastructure namespaces (${NAMESPACE}, ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE}) — then exit" || echo "--reset: CM instance + operator + data (keep infra: ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})")
 EOF
   if [[ "$DEMO_UNINSTALL" == "1" ]]; then
     cat <<EOF
-  --uninstall is terminal: the run ends after the teardown.
+  --uninstall keeps shared cluster resources. The run ends after teardown.
 EOF
     exit 0
   fi
@@ -603,27 +607,92 @@ if [[ -z "${DEMO_INNER:-}" && "$DEMO_NO_TMUX" != "1" && "$DEMO_WATCH" != "1" && 
   exit 0
 fi
 
+teardown_demo() {
+  local mode="$1" owner="${NAMESPACE}/${CR_NAME}" candidate cmsc
+  local namespaces=("$NAMESPACE")
+  if [[ "$SKIP_PREREQS" != "1" ]]; then
+    namespaces+=("$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
+  fi
+  cmsc="$(demo_cmsc_for_teardown "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || return 1
+  local checked=" "
+  for candidate in "${namespaces[@]}"; do
+    if [[ "$checked" == *" $candidate "* ]]; then
+      echo "error: teardown requires distinct demo namespaces (reused ${candidate})" >&2
+      return 1
+    fi
+    checked+="${candidate} "
+    demo_namespace_owned "$KUBECTL" "$candidate" "$owner" || return 1
+  done
+
+  if [[ -n "$cmsc" ]]; then
+    echo "  deleting CMSC ${cmsc} and waiting for its finalizer"
+    "$KUBECTL" -n "$NAMESPACE" delete costmanagementserviceconfigs.service.costmanagement.openshift.io "$CR_NAME" \
+      --ignore-not-found --timeout=480s || return 1
+  fi
+  if [[ "$mode" == "reset" ]]; then
+    if [[ "$SKIP_PREREQS" != "1" ]]; then
+      # Keep the app credentials until every wipe succeeds so retry can resume.
+      delete_demo_kafka_topics "$KUBECTL" "$KAFKA_NAMESPACE" "$KAFKA_CLUSTER_NAME" || return 1
+      delete_keycloak_realm "$KUBECTL" "$KEYCLOAK_NAMESPACE" "$REALM_NAME" || return 1
+      recreate_demo_databases "$KUBECTL" "$NAMESPACE" "$INFRA_NAMESPACE" || return 1
+      flush_valkey "$KUBECTL" "$INFRA_NAMESPACE" || return 1
+      clear_minio "$KUBECTL" "$INFRA_NAMESPACE" || return 1
+    fi
+    namespaces=("$NAMESPACE")
+  fi
+
+  # Namespaced resources are deleted through their namespaces. Cluster-wide
+  # CRDs, catalogs, shared operator subscriptions and bindings have no demo
+  # ownership record and are deliberately left in place.
+  for candidate in "${namespaces[@]}"; do
+    demo_namespace_owned "$KUBECTL" "$candidate" "$owner" || return 1
+    "$KUBECTL" delete namespace "$candidate" --ignore-not-found --timeout=180s || return 1
+  done
+}
+
 # --- inner / no-tmux path ----------------------------------------------------
 need_cmd "$KUBECTL"
 need_cmd python3
-need_cmd openssl
 
 demo_profile_banner
+
+# Give child scripts (including ones that invoke oc directly) the same context.
+# The snapshot from mktemp is private and can contain client credentials.
+CALLER_KUBECONFIG="${KUBECONFIG:-${HOME}/.kube/config}"
+PINNED_KUBECONFIG=""
+CR_RENDER_TMP=""
+cleanup_demo_files() {
+  [[ -z "$PINNED_KUBECONFIG" ]] || rm -f "$PINNED_KUBECONFIG"
+  [[ -z "$CR_RENDER_TMP" ]] || rm -f "$CR_RENDER_TMP"
+}
+trap cleanup_demo_files EXIT
 
 step "Preflight"
 if [[ -n "${KUBE_CONTEXT}" ]]; then
   echo "Cluster context: ${KUBE_CONTEXT}"
-  if ! "$KUBECTL" config get-contexts "$KUBE_CONTEXT" >/dev/null 2>&1; then
-    echo "error: kube context '${KUBE_CONTEXT}' not found" >&2
-    "$KUBECTL" config get-contexts >&2 || true
+  PINNED_KUBECONFIG="$(mktemp)"
+  if ! "$KUBECTL" --context "$KUBE_CONTEXT" config view --raw --flatten --minify >"$PINNED_KUBECONFIG"; then
+    echo "error: cannot load kube context '${KUBE_CONTEXT}'" >&2
     exit 1
   fi
-  "$KUBECTL" config use-context "$KUBE_CONTEXT" >/dev/null
+  export KUBECONFIG="$PINNED_KUBECONFIG"
+  if [[ "$("$KUBECTL" config current-context)" != "$KUBE_CONTEXT" ]]; then
+    echo "error: kubeconfig snapshot does not select the requested context" >&2
+    exit 1
+  fi
 else
   echo "Cluster context: <current>"
 fi
 require_reachable_cluster "$KUBECTL" || exit 1
 ok "using $($KUBECTL config current-context) — $($KUBECTL whoami --show-server)"
+
+if [[ "$DEMO_UNINSTALL" == "1" ]]; then
+  step "Uninstall demo-owned namespaces"
+  teardown_demo uninstall
+  ok "demo uninstalled; shared cluster resources retained"
+  exit 0
+fi
+need_cmd openssl
 
 # The registry source needs cluster-admin (CatalogSource in
 # openshift-marketplace): check BEFORE the prerequisites install, not after
@@ -690,15 +759,19 @@ start_watch_tmux() {
   need_cmd tmux
   tmux has-session -t "$TMUX_SESSION" 2>/dev/null && tmux kill-session -t "$TMUX_SESSION"
   tmux new-session -d -s "$TMUX_SESSION" -n demo
-  tmux send-keys -t "${TMUX_SESSION}:demo.0" \
-    "$KUBECTL -n $(printf %q "$NAMESPACE") get cmsc $(printf %q "$CR_NAME") -w" C-m
-  tmux split-window -h -t "${TMUX_SESSION}:demo" \
-    "$KUBECTL -n $(printf %q "$NAMESPACE") get pods -w"
+  local watch_cmd
+  watch_cmd="KUBECONFIG=$(printf %q "$CALLER_KUBECONFIG") $(printf %q "$KUBECTL")"
+  if [[ -n "$KUBE_CONTEXT" ]]; then
+    watch_cmd+=" --context $(printf %q "$KUBE_CONTEXT")"
+  fi
+  tmux send-keys -t "${TMUX_SESSION}:demo.0"     "$watch_cmd -n $(printf %q "$NAMESPACE") get cmsc $(printf %q "$CR_NAME") -w" C-m
+  tmux split-window -h -t "${TMUX_SESSION}:demo"     "$watch_cmd -n $(printf %q "$NAMESPACE") get pods -w"
   local runner
   runner="$(mktemp "${TMPDIR:-/tmp}/demo-preprod-runner.XXXXXX")"
   chmod 600 "$runner"
   {
     declare -x -p
+    printf 'export KUBECONFIG=%q\n' "$CALLER_KUBECONFIG"
     printf 'rm -f %q\n' "$runner"
     printf 'exec %q' "$SCRIPT"
     if [[ ${#ORIGINAL_ARGS[@]} -gt 0 ]]; then
@@ -779,11 +852,6 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
   exit 0
 fi
 
-# Install-only steps (review: an amd64 catalog on an arm64 cluster used to
-# block terminal --uninstall at the architecture gate before its first
-# delete). Teardown needs none of: node-arch discovery, the CR render, or the
-# image-architecture preflight — skip all three for --uninstall.
-if [[ "$DEMO_UNINSTALL" != "1" ]]; then
 # Cluster architecture: gates the image-arch preflight and selects the
 # local-build platform. Unsupported architectures fail here regardless of
 # ARCH_CHECK (they cannot run the stack at all).
@@ -797,7 +865,6 @@ if [[ -n "$USER_CR_FILE" ]]; then
   CR_TO_APPLY="$USER_CR_FILE"
 else
   CR_RENDER_TMP="$(mktemp)"
-trap 'rm -f "${CR_RENDER_TMP:-}"' EXIT
   render_preprod_cr \
     "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" \
     "$CR_RENDER_TMP" \
@@ -824,189 +891,32 @@ if [[ "$ARCH_CHECK" == "1" ]]; then
 else
   echo "warning: ARCH_CHECK=0 — image architecture checks skipped" >&2
 fi
-fi # end DEMO_UNINSTALL install-only gate
 
-# Helpers used by --reset and later skip-if-ready checks. Defined before reset
-# because deleting the app namespace kills the operator; we must delete the CR
-# first while it can still clear its finalizer.
+step "Instance reset (keep infra)"
+if [[ "$DEMO_RESET" == "1" ]]; then
+  teardown_demo reset
+  ok "instance reset; shared cluster resources and infrastructure retained"
+else
+  skip "pass --reset to reset the demo instance"
+fi
+
 need_ns() {
-  local ns="$1"
-  if ! "$KUBECTL" get ns "$ns" >/dev/null 2>&1; then
-    "$KUBECTL" create ns "$ns"
+  local ns="$1" existing
+  existing="$("$KUBECTL" get namespace "$ns" --ignore-not-found -o name)"
+  if [[ -z "$existing" ]]; then
+    "$KUBECTL" create -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${ns}
+  annotations:
+    service.costmanagement.openshift.io/demo-owner: ${NAMESPACE}/${CR_NAME}
+EOF
   fi
 }
 operator_ready() {
   deploy_available "$KUBECTL" "$NAMESPACE" koku-service-operator
 }
-clear_finalizers() {
-  local ns="$1" kind="$2"
-  local obj
-  while read -r obj; do
-    [[ -z "$obj" ]] && continue
-    echo "    strip finalizers: ${ns}/${obj}"
-    "$KUBECTL" patch "$obj" -n "$ns" --type=merge -p '{"metadata":{"finalizers":[]}}' >/dev/null || true
-  done < <("$KUBECTL" get "$kind" -n "$ns" -o name 2>/dev/null || true)
-}
-wait_ns_gone() {
-  local ns="$1" timeout="${2:-180}"
-  local end=$((SECONDS + timeout))
-  while (( SECONDS < end )); do
-    "$KUBECTL" get ns "$ns" >/dev/null 2>&1 || return 0
-    sleep 2
-  done
-  return 1
-}
-delete_cr_or_strip() {
-  local ns="$1" kind="$2" name="${3:-}"
-  local sel
-  if [[ -n "$name" ]]; then
-    "$KUBECTL" get "$kind" "$name" -n "$ns" >/dev/null 2>&1 || return 0
-    sel=("$kind" "$name")
-  else
-    "$KUBECTL" get "$kind" -n "$ns" -o name 2>/dev/null | grep -q . || return 0
-    sel=("$kind" --all)
-  fi
-  echo "  deleting ${kind}${name:+/}${name} in ${ns}…"
-  if ! "$KUBECTL" -n "$ns" delete "${sel[@]}" --timeout=120s >/dev/null 2>&1; then
-    echo "  ${kind} delete timed out — stripping finalizers"
-    if [[ -n "$name" ]]; then
-      "$KUBECTL" patch "$kind" "$name" -n "$ns" --type=merge -p '{"metadata":{"finalizers":[]}}' >/dev/null || true
-    else
-      clear_finalizers "$ns" "$kind"
-    fi
-  fi
-}
-delete_ns() {
-  local ns="$1"
-  if ! "$KUBECTL" get ns "$ns" >/dev/null 2>&1; then
-    skip "namespace ${ns} already gone"
-    return 0
-  fi
-  local phase
-  phase="$("$KUBECTL" get ns "$ns" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-  if [[ "$phase" != "Terminating" ]]; then
-    echo "  deleting namespace ${ns}…"
-    "$KUBECTL" delete ns "$ns" --wait=false >/dev/null
-  else
-    echo "  namespace ${ns} already Terminating"
-  fi
-  if wait_ns_gone "$ns" 90; then
-    ok "namespace ${ns} gone"
-    return 0
-  fi
-  echo "  ${ns} still terminating — stripping leftover finalizers (operator likely already gone)"
-  local kind
-  for kind in \
-    costmanagementserviceconfigs.service.costmanagement.openshift.io \
-    kafka kafkanodepool kafkatopic \
-    keycloak keycloakrealmimport \
-    persistentvolumeclaims; do
-    clear_finalizers "$ns" "$kind"
-  done
-  if wait_ns_gone "$ns" 90; then
-    ok "namespace ${ns} gone"
-    return 0
-  fi
-  echo "error: namespace ${ns} still stuck in Terminating" >&2
-  "$KUBECTL" get ns "$ns" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {.message}{"\n"}{end}' >&2 || true
-  return 1
-}
-
-step "$([[ "$DEMO_UNINSTALL" == "1" ]] && echo "Full uninstall (everything)" || echo "Instance reset (keep infra)")"
-# CMSC deletion with a real wait. The operator's finalizer cleanup removes
-# ~25 deployments and can exceed a short timeout on slow clusters (CRC); the
-# old code fired one 180s delete plus a single finalizer-strip patch and
-# marched on — leaving the CR alive, which then hung the CRD delete for good
-# (observed live: a 9h-stuck reset). Finalizers are stripped only while the
-# operator is gone; stripping mid-cleanup orphans its teardown.
-delete_cmsc_robustly() {
-  local deadline=$((SECONDS + 480))
-  if ! "$KUBECTL" -n "$NAMESPACE" get cmsc "$CR_NAME" >/dev/null 2>&1; then
-    return 0
-  fi
-  echo "  deleting CMSC ${NAMESPACE}/${CR_NAME} so the operator can clear its finalizer…"
-  "$KUBECTL" -n "$NAMESPACE" delete cmsc "$CR_NAME" --wait=false >/dev/null 2>&1 || true
-  while (( SECONDS < deadline )); do
-    if ! "$KUBECTL" -n "$NAMESPACE" get cmsc "$CR_NAME" >/dev/null 2>&1; then
-      return 0
-    fi
-    if ! operator_ready; then
-      # Operator gone: its finalizer will never clear by itself — strip it.
-      "$KUBECTL" -n "$NAMESPACE" patch cmsc "$CR_NAME" --type=merge \
-        -p '{"metadata":{"finalizers":[]}}' >/dev/null 2>&1 || true
-    fi
-    sleep 10
-  done
-  echo "error: CMSC ${NAMESPACE}/${CR_NAME} still present after 8m — refusing to continue" >&2
-  echo "  (the operator's finalizer cleanup did not complete; inspect with:" >&2
-  echo "   ${KUBECTL} -n ${NAMESPACE} get cmsc ${CR_NAME} -o yaml)" >&2
-  return 1
-}
-
-if [[ "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ]]; then
-  # CMSC first: the operator must survive long enough to clear its finalizer.
-  delete_cmsc_robustly || exit 1
-  "$KUBECTL" delete consolelink "${CR_NAME}-cost-management" --ignore-not-found=true >/dev/null || true
-  "$KUBECTL" delete clusterrole,clusterrolebinding -l "app.kubernetes.io/instance=${CR_NAME}" --ignore-not-found=true >/dev/null || true
-  # OLM objects go after the CMSC deletion (the operator cleared its finalizer
-  # above) and before the namespaces: Subscription, CSV, OperatorGroup in the
-  # app namespace, plus our CatalogSource in openshift-marketplace.
-  if [[ "$SOURCE" != "registry" ]] \
-     && "$KUBECTL" -n openshift-marketplace get catalogsource "$CATALOG_NAME" >/dev/null 2>&1; then
-    echo "  warning: deleting CatalogSource ${CATALOG_NAME} from openshift-marketplace although" >&2
-    echo "  SOURCE=${SOURCE} did not install from it — teardown assumes a single-tenant" >&2
-    echo "  demo cluster (the CatalogSource and labelled cluster RBAC are shared-scope)." >&2
-  fi
-  reset_olm_objects "$KUBECTL" "$NAMESPACE" "$CATALOG_NAME"
-  # CRD + webhooks (both modes): the instance reset removes the operator, so
-  # its CRD must go too — otherwise the next install adopts a stale schema.
-  # Runs only after delete_cmsc_robustly verified the CR is gone: a CRD
-  # delete blocks on CR garbage collection.
-  delete_koku_crd "$KUBECTL" "$NAMESPACE" || exit 1
-  delete_operator_rbac "$KUBECTL" "$NAMESPACE"
-
-  if [[ "$DEMO_UNINSTALL" == "1" ]]; then
-    # Full teardown (--uninstall, fork #38): infra instances, operators and
-    # CRDs go too. Order: CRs → namespaces → operators → CRDs (a CRD delete
-    # hangs on CR finalizers). Never touch the built-in CatalogSources.
-    delete_cr_or_strip "$KEYCLOAK_NAMESPACE" keycloakrealmimport
-    delete_cr_or_strip "$KEYCLOAK_NAMESPACE" keycloak keycloak
-    delete_cr_or_strip "$KAFKA_NAMESPACE" kafkatopic
-    delete_cr_or_strip "$KAFKA_NAMESPACE" kafka "$KAFKA_CLUSTER_NAME"
-    delete_cr_or_strip "$KAFKA_NAMESPACE" kafkanodepool
-    delete_ns "$NAMESPACE"
-    delete_ns "$INFRA_NAMESPACE"
-    delete_ns "$KEYCLOAK_NAMESPACE"
-    delete_ns "$KAFKA_NAMESPACE"
-    delete_rhbk_operator "$KUBECTL" "$KEYCLOAK_NAMESPACE"
-    delete_amq_streams_operator "$KUBECTL"
-    delete_infra_crds "$KUBECTL" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE"
-    ok "uninstalled — no Cost Management on-prem trace left (built-in CatalogSources untouched)"
-    # --uninstall is terminal: the point is to leave, not to reinstall.
-    demo_profile_banner
-    echo ""
-    echo "${C_BOLD}${C_GREEN}Uninstalled.${C_RESET} Cluster returned to its pre-Cost-Management state."
-    exit 0
-  else
-    # Instance/data reset (--reset, fork #37): the Cost Management instance,
-    # its operator and all its data go; infra instances and infra operators
-    # stay Ready so a re-install skips their provisioning.
-    delete_cr_or_strip "$KEYCLOAK_NAMESPACE" keycloakrealmimport
-    delete_demo_kafka_topics "$KUBECTL" "$KAFKA_NAMESPACE" "$KAFKA_CLUSTER_NAME" || exit 1
-    delete_keycloak_realm "$KUBECTL" "$KEYCLOAK_NAMESPACE" "$REALM_NAME" || exit 1
-    # Database wipe BEFORE the app namespace deletion: the credentials
-    # secret lives in the app namespace. WITH (FORCE) terminates the
-    # applications' connections. Foreign/user-provided infra is detected and
-    # skipped by the helper.
-    recreate_demo_databases "$KUBECTL" "$NAMESPACE" "$INFRA_NAMESPACE" || exit 1
-    delete_ns "$NAMESPACE"
-    flush_valkey "$KUBECTL" "$INFRA_NAMESPACE"
-    clear_minio "$KUBECTL" "$INFRA_NAMESPACE" || exit 1
-    ok "instance reset — infra kept Ready (postgresql, valkey, minio, Keycloak, Kafka)"
-  fi
-else
-  skip "pass --reset (instance + data; infra kept) or --uninstall (everything) to tear down"
-fi
 
 # Pre-create so klock panes have a namespace from the start (empty table, not
 # NotFound). deploy-kafka.sh / deploy-rhbk.sh will then warn that the NS
@@ -1241,6 +1151,10 @@ if [[ "$SOURCE" == "manual" ]]; then
     ok "CMSC rendered to ${CR_FILE}"
   fi
   print_console_access
+  context_option=""
+  if [[ -n "$KUBE_CONTEXT" ]]; then
+    context_option=" --context $(printf %q "$KUBE_CONTEXT")"
+  fi
   cat <<EOF
 
 Install the operator through the OpenShift console:
@@ -1255,11 +1169,11 @@ Install the operator through the OpenShift console:
      ${NAMESPACE}, and Automatic approval. Click Install.
   4. Wait until Installed Operators shows the CSV as Succeeded, then run:
 
-        ${KUBECTL} apply -f ${CR_FILE}
+        $(printf %q "$KUBECTL")${context_option} apply -f $(printf %q "$CR_FILE")
 
 Then finish the install (demo tenant bootstrap + smoke check) and observe:
 
-  ./scripts/demo-preprod.sh --watch --bootstrap-tenant
+  ./scripts/demo-preprod.sh${context_option} --watch --bootstrap-tenant
 EOF
   exit 0
 fi
