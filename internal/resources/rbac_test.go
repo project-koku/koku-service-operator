@@ -3,6 +3,8 @@ package resources
 import (
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
@@ -272,5 +274,103 @@ func TestRBACWorkloadImage(t *testing.T) {
 	OperatorImage = ""
 	if _, ok := rbacWorkloadImage(goCfg); ok {
 		t.Error("go backend with empty OperatorImage must fail closed")
+	}
+}
+
+// COST-8625: go backend defaults come from the rbac-mini footprint (7 MiB idle,
+// ~20 MiB peak); django keeps the insights-rbac (gunicorn) sizing.
+
+func rbacAPIContainerResources(cfg *costv1alpha1.CostManagementServiceConfig) corev1.ResourceRequirements {
+	return RBACAPIDeployment(cfg).Spec.Template.Spec.Containers[0].Resources
+}
+
+func TestRBACAPIDeployment_GoBackendDefaultsMemoryRequest(t *testing.T) {
+	old := OperatorImage
+	OperatorImage = "test-operator:latest"
+	t.Cleanup(func() { OperatorImage = old })
+
+	for _, profile := range []costv1alpha1.Profile{
+		"", costv1alpha1.ProfileSmall, costv1alpha1.ProfileMedium,
+		costv1alpha1.ProfileLarge, costv1alpha1.ProfileXLarge,
+	} {
+		t.Run(string(profile), func(t *testing.T) {
+			cfg := goBackendCfg()
+			cfg.Spec.Profile = profile
+			dep := RBACAPIDeployment(cfg)
+			r := dep.Spec.Template.Spec.Containers[0].Resources
+
+			assertQuantity(t, "memory request", r.Requests[corev1.ResourceMemory], "64Mi")
+			assertQuantity(t, "memory limit", r.Limits[corev1.ResourceMemory], "128Mi")
+			assertQuantity(t, "cpu request", r.Requests[corev1.ResourceCPU], "250m")
+			assertQuantity(t, "cpu limit", r.Limits[corev1.ResourceCPU], "500m")
+
+			req := r.Requests[corev1.ResourceMemory]
+			if req.Cmp(resource.MustParse("50Mi")) < 0 || req.Cmp(resource.MustParse("100Mi")) > 0 {
+				t.Errorf("memory request %s outside the 50-100Mi band", req.String())
+			}
+			lim := r.Limits[corev1.ResourceMemory]
+			if lim.Cmp(req) < 0 {
+				t.Errorf("memory limit %s < request %s", lim.String(), req.String())
+			}
+			if dep.Spec.Replicas == nil || *dep.Spec.Replicas != 1 {
+				t.Errorf("Replicas = %v, want 1", dep.Spec.Replicas)
+			}
+		})
+	}
+}
+
+func TestRBACAPIDeployment_DjangoBackendKeepsExistingDefaults(t *testing.T) {
+	for _, backend := range []string{"", "django"} {
+		t.Run("backend="+backend, func(t *testing.T) {
+			for _, profile := range []costv1alpha1.Profile{
+				costv1alpha1.ProfileSmall, costv1alpha1.ProfileMedium,
+				costv1alpha1.ProfileLarge, costv1alpha1.ProfileXLarge,
+			} {
+				cfg := &costv1alpha1.CostManagementServiceConfig{
+					ObjectMeta: metav1.ObjectMeta{Name: "cost-management", Namespace: "test"},
+					Spec: costv1alpha1.CostManagementServiceConfigSpec{
+						Profile: profile,
+						RBAC: costv1alpha1.RBACConfig{
+							Image:   costv1alpha1.ImageSpec{Repository: "rbac", Tag: "test"},
+							Backend: backend,
+						},
+					},
+				}
+				r := rbacAPIContainerResources(cfg)
+				assertQuantity(t, string(profile)+" memory request", r.Requests[corev1.ResourceMemory], "512Mi")
+				assertQuantity(t, string(profile)+" memory limit", r.Limits[corev1.ResourceMemory], "1Gi")
+				assertQuantity(t, string(profile)+" cpu request", r.Requests[corev1.ResourceCPU], "250m")
+				assertQuantity(t, string(profile)+" cpu limit", r.Limits[corev1.ResourceCPU], "500m")
+			}
+		})
+	}
+}
+
+func TestRBACAPIDeployment_ExplicitResourcesOverrideBothBackends(t *testing.T) {
+	old := OperatorImage
+	OperatorImage = "test-operator:latest"
+	t.Cleanup(func() { OperatorImage = old })
+
+	explicit := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("10m"),
+			corev1.ResourceMemory: resource.MustParse("10Mi"),
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("20m"),
+			corev1.ResourceMemory: resource.MustParse("20Mi"),
+		},
+	}
+	for _, backend := range []string{"go", "django", ""} {
+		t.Run("backend="+backend, func(t *testing.T) {
+			cfg := goBackendCfg()
+			cfg.Spec.RBAC.Backend = backend
+			cfg.Spec.RBAC.API.Resources = *explicit.DeepCopy()
+			r := rbacAPIContainerResources(cfg)
+			assertQuantity(t, "memory request", r.Requests[corev1.ResourceMemory], "10Mi")
+			assertQuantity(t, "memory limit", r.Limits[corev1.ResourceMemory], "20Mi")
+			assertQuantity(t, "cpu request", r.Requests[corev1.ResourceCPU], "10m")
+			assertQuantity(t, "cpu limit", r.Limits[corev1.ResourceCPU], "20m")
+		})
 	}
 }
