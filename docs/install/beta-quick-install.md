@@ -161,10 +161,12 @@ evaluation Keycloak. The database (`costonprem_koku`, `costonprem_rbac`), the
 Kafka topic, and the buckets are also pre-created.*
 
 *NOTE: The example CR in the reference guide runs several components at 2
-replicas (Celery `ocp` and `summary` workers, listener, envoy). On an
-OpenShift Local instance, either set those replicas to 1 or size the VM
-around 28 GiB — with less memory, the full example configuration can
-exhaust the VM.*
+replicas (Celery `ocp` and `summary` workers, listener, envoy) and enables
+the bundled monitoring stack. On an OpenShift Local instance, set those
+replicas to 1 and `monitoring.enabled: false` — with the full example
+configuration, the VM runs out of memory and stops without a diagnostic
+message. Alternatively, size the VM around 28 GiB on a host that can
+dedicate that much memory to it.*
 
 4. After Cost Management is Ready, continue with
    [Client clusters setup](#client-clusters-setup).
