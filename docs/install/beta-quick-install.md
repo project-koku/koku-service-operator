@@ -1,0 +1,292 @@
+# Red Hat Lightspeed cost management self-managed — quick installation guide (Beta)
+
+> **Draft for the Red Hat Customer Portal** — this is the content for article
+> 7148128, edited in place: it becomes the *quick installation guide*, and the
+> detailed procedures move to the new *reference installation guide*
+> (see `beta-reference-install.md`).
+>
+> Cells marked `VERIFY:` are filled from the live verification runs on CRC
+> (Option A end-to-end from merged main, and the Option B handoff).
+> Links marked `TODO-link` point at the reference installation guide and are
+> resolved with the new article's URL when it is created in the portal.
+
+Red Hat Lightspeed cost management self-managed is a fully local deployment of
+the cost management service running inside your own OpenShift cluster — you keep
+full control of your data and configuration, and cluster cost data never leaves
+your environment. For an introduction to cost management, the differences
+between the managed and self-managed versions, and what is included in this
+Beta, see the intro of the
+[reference installation guide](TODO-link-to-reference-article).
+
+*IMPORTANT: This Beta release is for **evaluation only**. Migration from the
+Beta release to the general-availability release **will not be supported** —
+plan to reinstall when GA is available.*
+
+## Before you begin
+
+- You have an OpenShift Container Platform 4.22 cluster (**amd64/x86-64** —
+  arm64 clusters, including OpenShift Local on Apple Silicon, are not
+  supported in this Beta: the published images are amd64-only).
+- You have cluster-administrator access to the cluster, and the `oc` CLI.
+- Minimum hardware: 10 CPU cores, 24 GiB RAM, 550 GiB storage. On an
+  OpenShift Local (CRC) instance, use the `--single-node` flag.
+- Cost management self-managed does **not** include its dependencies.
+  PostgreSQL 16, a Redis-compatible cache, Kafka, S3-compatible object
+  storage, and OIDC are prerequisites you provide. The install options below
+  differ in how much of that work you do yourself.
+
+*IMPORTANT: Options A and B run `demo-preprod.sh`, a shell script from the
+public `project-koku/koku-service-operator` GitHub repository, with
+cluster-administrator privileges. It is an evaluation convenience provided
+as-is: it deploys single-replica, no-TLS instances of the dependencies and
+uses insecure demo settings. Do not run it against a production cluster, and
+do not use its dependencies in production.*
+
+## Installing Red Hat Lightspeed cost management self-managed
+
+| | **Option A** — end-to-end script | **Option B** — script prerequisites | **Option C** — fully manual |
+|---|---|---|---|
+| Time | about 10 minutes | about 5 minutes + the operator install | longest |
+| Dependencies (PostgreSQL, cache, Kafka, storage, OIDC) | installed by the script | installed by the script | you install and configure them |
+| Cost Management itself | installed by the script | you install it — the **supported operator path** | you install it — the **supported operator path** |
+| Best for | the fastest look at the product | seeing the real installation with ready-made dependencies | rehearsing the production method, or using dependencies you already run |
+| Evaluation only? | yes | yes | yes |
+
+Notes:
+
+- Options B and C install Cost Management exactly the same way — through the
+  Cost Management Service Operator. They share the
+  [Install Cost Management](#install-cost-management-supported-path) steps
+  below; only the prerequisites differ.
+- After installing Cost Management, every option continues with
+  [Client clusters setup](#client-clusters-setup) and
+  [Access the self-managed instance](#access-the-self-managed-instance).
+- The script can also **uninstall** everything it deployed — Cost Management
+  and the evaluation dependencies — leaving the cluster clean:
+  `./scripts/demo-preprod.sh --uninstall --context <name>`.
+
+## Option A — end-to-end evaluation in one command
+
+The `demo-preprod.sh` script installs evaluation instances of the five
+dependencies, then installs the published Cost Management Service Operator
+and the full application stack, and finishes with a pass/fail verification
+table and the UI login credentials.
+
+1. Clone the repository and check out the commit this guide was tested with:
+
+```
+git clone https://github.com/project-koku/koku-service-operator.git
+cd koku-service-operator
+git checkout 2258ce5
+```
+
+2. Run the installer (add `--single-node` on OpenShift Local):
+
+```
+./scripts/demo-preprod.sh --context <cluster-context-name> --single-node
+```
+
+*NOTE: `oc config get-contexts` lists your context names. The script prints
+each numbered step as it runs and opens observer panes in `tmux` when
+installed; detach with `Ctrl-b d`.*
+
+3. When the run finishes with **Demo complete**, open the printed UI URL and
+   log in as the `admin` user with the random password printed at the end.
+   To retrieve it later:
+   `oc -n <NAMESPACE> extract secret/<CR_NAME>-realm-admin --to=-`.
+
+The script also provisions the demo organization, so Settings works
+immediately — you can go straight to
+[Client clusters setup](#client-clusters-setup) to connect a cluster and see
+data.
+
+*NOTE: This installs an **evaluation environment**: single-replica, no-TLS
+dependency instances and insecure demo settings. It is not a production
+installation, and migration from Beta to GA is not supported.*
+
+**Removing everything:** `./scripts/demo-preprod.sh --uninstall --context <name>`
+removes Cost Management, the operator, and all the dependencies the script
+deployed, leaving the cluster clean. (Use `--reset` instead to wipe Cost
+Management and its data but keep the dependencies Ready for a faster
+re-install.)
+
+## Option B — script-installed prerequisites, supported install
+
+The script installs and wires the evaluation dependencies — including the
+Keycloak realm, users, and clients — and then **you** install Cost Management
+through the supported operator path, which is the part you would repeat in a
+production environment.
+
+1. Clone the repository and check out the tested commit (as in Option A).
+
+2. Install the prerequisites:
+
+```
+./scripts/demo-preprod.sh --context <cluster-context-name> --single-node --prereqs-only
+```
+
+3. Continue with [Install Cost Management (supported path)](#install-cost-management-supported-path)
+   below, using the values the script provisioned:
+
+| What the CostManagementServiceConfig needs | Value from the script |
+|---|---|
+| `metadata.namespace` | `cost-byoi` (the script's application namespace) |
+| `metadata.name` | `cost-management` (the Keycloak client redirect URIs are built from these two values — keep them unless you changed the script's `NAMESPACE`/`CR_NAME`) |
+| `spec.global.clusterDomain` | your cluster's apps domain (run `oc get ingress.config.openshift.io cluster -o jsonpath='{.spec.domain}'`) |
+| `spec.database.host` + `port` / `secretName` / `sslMode` | `postgresql.cost-byoi-infra.svc.cluster.local` + `5432` / `byoi-db-credentials` / `disable` (the example CR's `require` does not apply — the script's PostgreSQL runs without TLS) |
+| `spec.cache.host` + `port` / `auth.secretName` | `valkey.cost-byoi-infra.svc.cluster.local` + `6379` / `byoi-cache-credentials` |
+| `spec.kafka.bootstrapServers` / `securityProtocol` | `cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092` / `PLAINTEXT` |
+| `spec.objectStorage.endpoint` + `port` / `useSSL` / `secretName` / `buckets` | `minio.cost-byoi-infra.svc.cluster.local` + `9000` / `false` / `byoi-s3-credentials` / `koku: koku-bucket`, `ingress: koku-upload-bucket` |
+| `spec.auth.keycloak.url` / `issuerURL` | `http://keycloak-service.keycloak.svc.cluster.local:8080` / `https://keycloak-keycloak.<your-apps-domain>` |
+| UI OAuth client Secret (`<cr-name>-ui-oauth-client`) | **already created by the script** — skip the two OAuth-client sections of the reference guide |
+| First login user | `admin` with the password printed by the script (Secret `cost-management-realm-admin`) |
+
+*NOTE: You can skip the three Keycloak procedures and the two UI-OAuth-client
+procedures in the reference guide — the script already performed them in the
+evaluation Keycloak. The database (`costonprem_koku`, `costonprem_rbac`), the
+Kafka topic, and the buckets are also pre-created.*
+
+4. After Cost Management is Ready, continue with
+   [Client clusters setup](#client-clusters-setup).
+
+**Removing everything:** the same `--uninstall` command as Option A removes
+the script-installed dependencies. Remove the operator and the
+CostManagementServiceConfig first as described in the reference guide's
+[Removing the installation] section.
+
+## Option C — fully manual installation
+
+This is the method you will use in a production environment: you provide and
+configure all five dependencies yourself, then install Cost Management
+through the supported operator path. If you do not have the dependencies
+installed yet, this is going to take the longest.
+
+1. Provision and configure your external infrastructure — PostgreSQL 16,
+   cache, Kafka, S3-compatible object storage, and OIDC — following
+   [Prerequisites for Red Hat Lightspeed cost management self-managed] in the
+   reference installation guide (TODO-link#prerequisites).
+2. Continue with [Install Cost Management (supported path)](#install-cost-management-supported-path)
+   below.
+
+## Install Cost Management (supported path)
+
+Options B and C install Cost Management the same way. Each step links to the
+full procedure in the
+[reference installation guide](TODO-link-to-reference-article) — follow the
+links for explanations, verification, and troubleshooting.
+
+1. **Add the operator to the software catalog** — create the CatalogSource:
+
+```
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: koku-service-operator-catalog
+  namespace: openshift-marketplace
+spec:
+  sourceType: grpc
+  image: quay.io/project-koku/koku-service-operator-catalog:v0.0.1
+  displayName: Cost Management
+  publisher: Red Hat
+  grpcPodConfig:
+    securityContextConfig: restricted
+```
+
+```
+oc apply -f catalog-source.yaml
+```
+
+Full procedure: [Add the Cost Management Service Operator to the software
+catalog] (TODO-link#addcmsotocatalog).
+
+2. **Install the operator** — in the OpenShift console, **Software Catalog**
+   → search **Cost Management** → **Cost Management Service Operator** (the
+   *Service* Operator, not the *Metrics* Operator) → **Install**. Confirm it
+   reaches status **Succeeded**.
+
+   Full procedure: [Install the Cost Management Service Operator]
+   (TODO-link#installcmso).
+
+3. **Create the CostManagementServiceConfig** — from the installed operator,
+   **Create CostManagementServiceConfig**, and fill in your infrastructure
+   values (Option B: use the table above). Copy the example CR and the field
+   explanations from [Configure the Cost Management Service Operator]
+   (TODO-link#configurecmso) in the reference guide.
+
+4. **Create the UI OAuth client Secret** (Option B: already done by the
+   script — skip):
+
+```
+oc -n <NAMESPACE> create secret generic <CR_NAME>-ui-oauth-client \
+  --from-literal=client-id=<ui-client-id> \
+  --from-literal=client-secret='<client-secret>'
+```
+
+   Full procedure: [Configure the Cost Management UI OAuth Client] and
+   [Create the UI OAuth client Secret] (TODO-link#configurecostmgmtuioauth)
+   in the reference guide.
+
+5. **Verify** — the CostManagementServiceConfig is Ready when:
+
+```
+oc get costmanagementserviceconfig <CR_NAME> -n <NAMESPACE> \
+  -o jsonpath='phase={.status.phase} UIReady={.status.conditions[?(@.type=="UIReady")].status}{"\n"}'
+```
+
+   Result: `phase=Ready UIReady=True`. The full conditions table is in
+   [Verify the Cost Management Service Operator] (TODO-link#verifycmso).
+
+*NOTE: Known limitation (Beta): until your first client cluster uploads data,
+**Settings > Display** shows an error for the data retention period and an
+empty currency list. This is expected — see
+[Client clusters setup](#client-clusters-setup).*
+
+## Client clusters setup
+
+Cost data comes from client clusters: install the Cost Management **Metrics
+Operator** on every OpenShift cluster you want cost management to track, and
+point it at your self-managed instance. The full procedures are in
+[Client clusters setup] in the reference guide (TODO-link#clientclustersetup).
+
+1. **Install the Cost Management Metrics Operator** on the client cluster —
+   console → **Software Catalog** → **Cost Management Metrics Operator** →
+   **Install**.
+2. **Create the authentication Secret** with the service-account client
+   credentials you created in your OIDC provider:
+
+```
+oc -n openshift-cost-management-metrics-operator create secret generic \
+  service-account-auth-secret \
+  --from-literal=client_id=<client-id> \
+  --from-literal=client_secret='<client-secret>'
+```
+
+   (Option A/B: the script created a ready-to-use service-account client in
+   the evaluation Keycloak. On the **server** cluster, retrieve its
+   credentials with
+   `oc -n keycloak extract secret/keycloak-client-secret-cost-management-operator --to=-`,
+   then use those values in this Secret on the **client** cluster.)
+
+3. **Configure the metrics upload** — open the
+   `CostManagementMetricsConfig` CR and set `api_url` to your self-managed
+   gateway URL, `authentication.token_url` to your OIDC token endpoint with
+   `type: service-account` and your secret name, and
+   `sources_path: /api/cost-management/v1/`. The complete example
+   configuration is in [Configure clients to upload data to the server]
+   (TODO-link#cmmoconfiguration).
+
+## Access the self-managed instance
+
+1. In the OpenShift console of the server cluster, **Networking > Routes**,
+   select your Cost Management project, and open the
+   **cost-management-ui** route.
+2. Log in with an org-admin user from your OIDC provider (Option A/B: the
+   `admin` user the script created).
+
+*NOTE: until your first client cluster uploads data, Settings > Display shows
+an error for the data retention period and an empty currency list — this is
+expected Beta behavior and resolves after the first upload.*
+
+From here, use the
+[cost management documentation](https://docs.redhat.com/en/documentation/cost_management_service/1-latest)
+to analyze and optimize your costs.
