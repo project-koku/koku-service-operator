@@ -62,6 +62,56 @@ oc delete ns "$NAMESPACE"
 If you installed via OLM, delete the CR (and confirm NotFound) **before** the
 Subscription / CSV — not the other way around.
 
+## Legacy demo installs without an owner annotation
+
+Older demo installs do not have the namespace owner annotation, so
+`demo-preprod.sh --uninstall` intentionally refuses to remove them. Do not add
+the annotation just to bypass that guard. First complete the CMSC deletion
+above while the operator is running, then inspect every namespace listed by
+the dry-run plan. Include `--skip-prereqs` if the original demo used it:
+
+```bash
+export KUBE_CONTEXT=your-context
+./scripts/demo-preprod.sh --dry-run --uninstall --context "$KUBE_CONTEXT"
+# For an install that used external infrastructure, add --skip-prereqs above.
+
+export NAMESPACE=cost-byoi
+export INFRA_NAMESPACE=cost-byoi-infra
+export KAFKA_NAMESPACE=kafka
+export KEYCLOAK_NAMESPACE=keycloak
+
+oc --context "$KUBE_CONTEXT" get all,pvc,secrets,configmaps,serviceaccounts,roles,rolebindings -n "$NAMESPACE"
+oc --context "$KUBE_CONTEXT" get all,pvc,secrets,configmaps,serviceaccounts,roles,rolebindings -n "$INFRA_NAMESPACE"
+oc --context "$KUBE_CONTEXT" get kafkas.kafka.strimzi.io,kafkanodepools.kafka.strimzi.io,kafkatopics.kafka.strimzi.io -n "$KAFKA_NAMESPACE"
+oc --context "$KUBE_CONTEXT" get keycloaks.k8s.keycloak.org,keycloakrealmimports.k8s.keycloak.org -n "$KEYCLOAK_NAMESPACE"
+```
+
+The expected demo inventory includes `deploy/postgresql`, `deploy/valkey`,
+`deploy/minio` and `job/minio-init` in the infrastructure namespace; the
+configured Kafka cluster and its node pools/topics in the Kafka namespace; and
+`Keycloak/keycloak` plus `KeycloakRealmImport/kubernetes-realm` in the
+Keycloak namespace. Compare the full inventory, including PVCs, secrets, and
+operator resources, with the manifests and settings used by that demo. These
+names alone do not prove ownership.
+
+Only delete a namespace if you have confirmed that every object in it belongs
+to this demo. Namespace deletion removes all namespaced objects. If a namespace
+contains shared or unfamiliar resources, keep the namespace and remove only
+the individually verified demo objects by their exact names. Stop if ownership
+is unclear. For a fully dedicated legacy demo, delete its verified namespaces
+explicitly with the selected context. If the original install used
+`--skip-prereqs`, set the array to the application namespace only:
+
+```bash
+DEMO_NAMESPACES=("$NAMESPACE" "$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
+# For --skip-prereqs installs, use instead:
+# DEMO_NAMESPACES=("$NAMESPACE")
+oc --context "$KUBE_CONTEXT" delete namespace "${DEMO_NAMESPACES[@]}"
+```
+
+Do not remove shared cluster-scoped CRDs, CatalogSources, ClusterRoles, or
+operator installations as part of this manual cleanup.
+
 ## If the namespace is already Terminating
 
 The operator is gone and the finalizer is stuck. Strip it, then delete the

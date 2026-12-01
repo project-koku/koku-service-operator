@@ -444,7 +444,23 @@ klock_cmd() {
   return 1
 }
 
+set_teardown_namespaces() {
+  local mode="${1:?teardown mode required}"
+  DEMO_TEARDOWN_NAMESPACES=("$NAMESPACE")
+  if [[ "$mode" == "uninstall" && "$SKIP_PREREQS" != "1" ]]; then
+    DEMO_TEARDOWN_NAMESPACES+=("$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
+  fi
+}
+
 print_plan() {
+  local teardown_ns_plan="" separator="" ns
+  if [[ "$DEMO_UNINSTALL" == "1" ]]; then
+    set_teardown_namespaces uninstall
+    for ns in "${DEMO_TEARDOWN_NAMESPACES[@]}"; do
+      teardown_ns_plan+="${separator}${ns}"
+      separator=", "
+    done
+  fi
   cat <<EOF
 Pre-prod demo plan
   context:     ${KUBE_CONTEXT:-<current>}
@@ -467,7 +483,7 @@ Pre-prod demo plan
   open UI:     ${OPEN_BROWSER} (NO_OPEN=${DEMO_NO_OPEN})
 
   [1/${STEP_TOTAL}] Preflight (context, oc, RHBK script, StorageClass)
-  [2/${STEP_TOTAL}] teardown: $([[ "$DEMO_UNINSTALL" == "1" ]] && echo "--uninstall: demo-owned application and infrastructure namespaces (${NAMESPACE}, ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE}) — then exit" || echo "--reset: CM instance + operator + data (keep infra: ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})")
+  [2/${STEP_TOTAL}] teardown: $([[ "$DEMO_UNINSTALL" == "1" ]] && echo "--uninstall: demo-owned namespaces (${teardown_ns_plan}) — then exit" || echo "--reset: CM instance + operator + data (keep infra: ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})")
 EOF
   if [[ "$DEMO_UNINSTALL" == "1" ]]; then
     cat <<EOF
@@ -608,11 +624,9 @@ if [[ -z "${DEMO_INNER:-}" && "$DEMO_NO_TMUX" != "1" && "$DEMO_WATCH" != "1" && 
 fi
 
 teardown_demo() {
-  local mode="$1" owner="${NAMESPACE}/${CR_NAME}" candidate cmsc
-  local namespaces=("$NAMESPACE")
-  if [[ "$SKIP_PREREQS" != "1" ]]; then
-    namespaces+=("$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
-  fi
+  local mode="$1" owner="${NAMESPACE}/${CR_NAME}" candidate cmsc remaining
+  set_teardown_namespaces "$mode"
+  local namespaces=("${DEMO_TEARDOWN_NAMESPACES[@]}")
   cmsc="$(demo_cmsc_for_teardown "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || return 1
   local checked=" "
   for candidate in "${namespaces[@]}"; do
@@ -628,6 +642,15 @@ teardown_demo() {
     echo "  deleting CMSC ${cmsc} and waiting for its finalizer"
     "$KUBECTL" -n "$NAMESPACE" delete costmanagementserviceconfigs.service.costmanagement.openshift.io "$CR_NAME" \
       --ignore-not-found --timeout=480s || return 1
+    if ! remaining="$("$KUBECTL" -n "$NAMESPACE" get costmanagementserviceconfigs.service.costmanagement.openshift.io "$CR_NAME" \
+        --ignore-not-found -o name)"; then
+      echo "error: could not verify CMSC ${CR_NAME} deletion; teardown stopped" >&2
+      return 1
+    fi
+    if [[ -n "$remaining" ]]; then
+      echo "error: CMSC ${CR_NAME} still exists after delete; teardown stopped" >&2
+      return 1
+    fi
   fi
   if [[ "$mode" == "reset" ]]; then
     if [[ "$SKIP_PREREQS" != "1" ]]; then
@@ -908,7 +931,7 @@ need_ns() {
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: ${ns}
+  name: "${ns}"
   annotations:
     service.costmanagement.openshift.io/demo-owner: ${NAMESPACE}/${CR_NAME}
 EOF

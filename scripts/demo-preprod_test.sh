@@ -1245,10 +1245,16 @@ case "$*" in
   'get costmanagementserviceconfigs.service.costmanagement.openshift.io -A -o json')
     case "$DEMO_TEST_CASE" in
       other-cmsc) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"other"}}]}' ;;
+      cmsc-still-present|cmsc-get-forbidden) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       forbidden) exit 1 ;;
       malformed) echo '{"items":null}' ;;
       uninstall) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       *) echo '{"items":[]}' ;;
+    esac ;;
+  *' get costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management --ignore-not-found -o name')
+    case "$DEMO_TEST_CASE" in
+      cmsc-still-present) echo costmanagementserviceconfig.service.costmanagement.openshift.io/cost-management ;;
+      cmsc-get-forbidden) exit 1 ;;
     esac ;;
   'get namespace kafka '*)
     if [[ "$DEMO_TEST_CASE" == foreign-namespace ]]; then
@@ -1264,7 +1270,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$teardown_fixture/client"
-for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api uninstall; do
+for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api cmsc-still-present cmsc-get-forbidden uninstall; do
   : >"$teardown_fixture/calls"
   uut_output="$(KUBECONFIG="$teardown_fixture/original" KUBECTL="$teardown_fixture/client" \
     DEMO_TEST_CALLS="$teardown_fixture/calls" DEMO_TEST_CASE="$fixture_case" \
@@ -1285,9 +1291,14 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
   elif [[ "$fixture_case" == absent-api ]]; then
     assert_eq "$uut_rc" "0" "already removed CMSC API allows uninstall"
     assert_not_contains "$uut_calls" 'get costmanagementserviceconfigs.' "no CMSC list when the API is absent"
+  elif [[ "$fixture_case" == cmsc-still-present || "$fixture_case" == cmsc-get-forbidden ]]; then
+    assert_eq "$uut_rc" "1" "$fixture_case stops teardown after CMSC delete ($uut_output)"
+    assert_contains "$uut_calls" 'delete costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management' "CMSC deletion was requested"
+    assert_not_contains "$uut_calls" 'delete namespace' "namespace deletion waits for confirmed CMSC absence"
   else
     assert_eq "$uut_rc" "1" "$fixture_case refuses teardown ($uut_output)"
-    assert_not_contains "$uut_calls" ': delete ' "$fixture_case prevents every delete"
+    delete_calls="$(printf '%s\n' "$uut_calls" | awk '{ for (i = 2; i <= NF; i++) if ($i == "delete") print }')"
+    assert_eq "$delete_calls" "" "$fixture_case prevents every delete, including namespaced deletes"
   fi
 done
 
@@ -1431,7 +1442,9 @@ assert_contains "$mstdin" "name: minio-clear" "Job named minio-clear"
 assert_contains "$mstdin" "mc rb --force" "Job removes bucket contents"
 assert_contains "$mstdin" "koku-upload-bucket" "Job covers the upload bucket"
 assert_contains "$margs" "wait --for=condition=complete job/minio-clear" "Job completion is awaited"
-assert_contains "$margs" "delete job minio-clear --ignore-not-found" "Job cleaned up afterwards"
+assert_contains "$margs" "delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s" "Job deletion waits for dependent Pods before replacement and after completion"
+minio_delete_count="$(printf '%s\n' "$margs" | awk 'index($0, "delete job minio-clear") { n++ } END { print n + 0 }')"
+assert_eq "$minio_delete_count" "2" "MinIO cleanup foreground-deletes both the prior and completed Job"
 
 # Run the generated Job payload with mc at the process boundary. A failed
 # bucket removal must fail the Job even if bucket creation would succeed.
@@ -1481,6 +1494,7 @@ done
 kr="$(mktemp -d)"
 cat >"${kr}/oc" <<EOF
 #!/bin/bash
+echo "\$*" >>"${kr}/oc.log"
 case "\$*" in
   *keycloak-initial-admin*username*) printf 'kcadmin' | base64 ;;
   *keycloak-initial-admin*password*) printf 'kcpass77' | base64 ;;
@@ -1508,6 +1522,9 @@ kr_curl="$(cat "${kr}/curl.log")"
 assert_contains "$kr_curl" "https://keycloak.apps.demo.test/admin/realms/kubernetes" "DELETE hits the realm endpoint"
 assert_not_contains "$kr_curl" "kcpass77" "admin password never in curl argv"
 assert_not_contains "$kr_curl" "tok-abc" "bearer token never in curl argv"
+kr_oc="$(cat "${kr}/oc.log")"
+assert_contains "$kr_oc" "-n keycloak delete keycloakrealmimport kubernetes-realm --ignore-not-found --wait=true --timeout=180s" "reset removes the old realm import and waits"
+assert_contains "$kr_oc" "-n keycloak get keycloakrealmimport kubernetes-realm --ignore-not-found -o name" "reset verifies the old realm import is gone"
 # 404 → already gone, still success
 cat >"${kr}/curl" <<EOF
 #!/bin/bash
@@ -1533,7 +1550,10 @@ rm -rf "$kr"
 # Flag wiring: --uninstall plan, mutual exclusion, flow wiring (cluster-only
 # paths — documented source greps per test policy).
 un_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --uninstall --context tctx 2>&1)"
-assert_contains "$un_plan" "--uninstall: demo-owned application and infrastructure namespaces" "--uninstall plan describes full teardown"
+assert_contains "$un_plan" "--uninstall: demo-owned namespaces (cost-byoi, cost-byoi-infra, kafka, keycloak)" "--uninstall plan describes full teardown"
+un_plan_skip="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --uninstall --skip-prereqs --context tctx 2>&1)"
+assert_contains "$un_plan_skip" "--uninstall: demo-owned namespaces (cost-byoi)" "skip-prereqs plan shows only the application namespace"
+assert_not_contains "$un_plan_skip" "cost-byoi-infra, kafka, keycloak" "skip-prereqs plan excludes retained infrastructure namespaces"
 rs_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --reset --context tctx 2>&1)"
 assert_contains "$rs_plan" "--reset: CM instance + operator + data (keep infra" "--reset plan describes the instance reset"
 both_out="$(./scripts/demo-preprod.sh --reset --uninstall 2>&1)" && both_rc=0 || both_rc=$?
@@ -1551,6 +1571,7 @@ demo_src="$(cat "${ROOT}/scripts/demo-preprod.sh")"
 assert_contains "$demo_src" 'scripts/deploy-dev.sh" "$NAMESPACE"' "local source bootstraps CRD+RBAC via deploy-dev.sh (#39)"
 assert_contains "$demo_src" "platform.upload.announce" "kafka_ready requires the CM topics after a reset"
 assert_contains "$demo_src" "keycloakrealmimport kubernetes-realm" "keycloak_ready requires the realm import after a reset"
+assert_contains "$demo_src" 'name: "${ns}"' "new namespace manifest emits name as a YAML string"
 # Uninstall dispatches before discovery and the architecture gate (review #5)
 assert_contains "$demo_src" '"$DEMO_UNINSTALL" == "1" || "$SOURCE" == "local"' "catalog discovery is skipped for --uninstall"
 # --bootstrap-tenant (review #7): explicit flag, watch read-only by default
@@ -1576,15 +1597,20 @@ assert_contains "$kf_out" "topic deletion failed" "failure names the operation"
 # minio-clear wait failure is fatal (review #3)
 cat >"${td}/oc-miniofail" <<'EOF'
 #!/bin/bash
+printf '%s\n' "$*" >>"$MINIO_TEST_LOG"
 if [[ "$*" == *"get deploy minio"* ]]; then echo deployment.apps/minio; exit 0; fi
 if [[ "$*" == *"apply"* ]]; then exit 0; fi
 if [[ "$*" == *"wait"* ]]; then exit 1; fi
 exit 0
 EOF
 chmod +x "${td}/oc-miniofail"
-mf_out="$(clear_minio "${td}/oc-miniofail" cost-byoi-infra 2>&1)" && mf_rc=0 || mf_rc=$?
+mf_out="$(MINIO_TEST_LOG="${td}/oc-miniofail.log" clear_minio "${td}/oc-miniofail" cost-byoi-infra 2>&1)" && mf_rc=0 || mf_rc=$?
 assert_eq "$mf_rc" "1" "failed minio-clear wait fails the reset"
 assert_contains "$mf_out" "minio-clear job did not complete" "failure names the job"
+minio_fail_calls="$(cat "${td}/oc-miniofail.log")"
+assert_contains "$minio_fail_calls" "delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s" "timeout cleanup foreground-deletes the Job Pods"
+minio_fail_delete_count="$(printf '%s\n' "$minio_fail_calls" | awk 'index($0, "delete job minio-clear") { n++ } END { print n + 0 }')"
+assert_eq "$minio_fail_delete_count" "2" "timeout path foreground-deletes before retry and before returning"
 
 rm -rf "$td"
 

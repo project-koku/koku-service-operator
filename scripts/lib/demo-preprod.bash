@@ -908,6 +908,16 @@ delete_keycloak_realm() {
     echo "  skipping realm deletion: keycloak-initial-admin secret or keycloak route not found in ${ns}"
     return 0
   fi
+  local remaining_import
+  "$kubectl" -n "$ns" delete keycloakrealmimport kubernetes-realm --ignore-not-found --wait=true --timeout=180s || return 1
+  if ! remaining_import="$("$kubectl" -n "$ns" get keycloakrealmimport kubernetes-realm --ignore-not-found -o name)"; then
+    echo "error: could not verify KeycloakRealmImport deletion in ${ns}" >&2
+    return 1
+  fi
+  if [[ -n "$remaining_import" ]]; then
+    echo "error: KeycloakRealmImport kubernetes-realm still exists in ${ns}" >&2
+    return 1
+  fi
   echo "  deleting Keycloak realm '${realm}'…"
   local tls=(-k)
   local ca=""
@@ -1009,7 +1019,7 @@ clear_minio() {
   echo "  clearing MinIO buckets…"
   # A previous run may have left a completed or failed Job with this name.
   # Wait for its removal before submitting a new wipe.
-  "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found --timeout=60s || return 1
+  "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s || return 1
   if ! "$kubectl" apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -1060,10 +1070,10 @@ EOF
   if ! "$kubectl" -n "$ns" wait --for=condition=complete job/minio-clear --timeout=180s >/dev/null 2>&1; then
     echo "error: the minio-clear job did not complete — stale objects may remain, so the" >&2
     echo "  reset will not claim success. Inspect: ${kubectl} -n ${ns} describe job minio-clear" >&2
-    "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found >/dev/null 2>&1 || true
+    "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s >/dev/null 2>&1 || true
     return 1
   fi
-  "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found >/dev/null 2>&1 || true
+  "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s >/dev/null || return 1
 }
 
 # Demo/evaluation profile banner: this installer is not for production, and the
