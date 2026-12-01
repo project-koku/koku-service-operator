@@ -1233,7 +1233,14 @@ case "$*" in
   'whoami --show-server') echo https://demo-cluster.invalid ;;
   'auth can-i create catalogsources '*) exit 1 ;;
   'api-resources '*)
-    [[ "$DEMO_TEST_CASE" == absent-api ]] || echo costmanagementserviceconfigs.service.costmanagement.openshift.io ;;
+    case "$DEMO_TEST_CASE" in
+      absent-api) ;;
+      uninstall)
+        echo costmanagementserviceconfigs.service.costmanagement.openshift.io
+        echo keycloakrealmimports.k8s.keycloak.org
+        echo keycloaks.k8s.keycloak.org ;;
+      *) echo costmanagementserviceconfigs.service.costmanagement.openshift.io ;;
+    esac ;;
   'get ingress.config.openshift.io '*) echo apps.demo-cluster.invalid ;;
   'get nodes '*) echo amd64 ;;
   *' get secret '*) exit 1 ;;
@@ -1248,7 +1255,7 @@ case "$*" in
       cmsc-still-present|cmsc-get-forbidden) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       forbidden) exit 1 ;;
       malformed) echo '{"items":null}' ;;
-      uninstall) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
+      uninstall|reset-unowned-*) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       *) echo '{"items":[]}' ;;
     esac ;;
   *' get costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management --ignore-not-found -o name')
@@ -1257,15 +1264,19 @@ case "$*" in
       cmsc-get-forbidden) exit 1 ;;
     esac ;;
   'get namespace kafka '*)
-    if [[ "$DEMO_TEST_CASE" == foreign-namespace ]]; then
+    if [[ "$DEMO_TEST_CASE" == foreign-namespace || "$DEMO_TEST_CASE" == reset-unowned-kafka ]]; then
       echo '{"metadata":{"name":"kafka"}}'
     else
       echo '{"metadata":{"name":"kafka","annotations":{"service.costmanagement.openshift.io/demo-owner":"cost-byoi/cost-management"}}}'
     fi ;;
   'get namespace '*)
-    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == minio-wipe-failure ]]; then
+    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == minio-wipe-failure || "$DEMO_TEST_CASE" == reset-unowned-* ]]; then
       ns="$3"
-      printf '{"metadata":{"name":"%s","annotations":{"service.costmanagement.openshift.io/demo-owner":"cost-byoi/cost-management"}}}\n' "$ns"
+      if [[ "$DEMO_TEST_CASE" == "reset-unowned-${ns}" ]]; then
+        printf '{"metadata":{"name":"%s"}}\n' "$ns"
+      else
+        printf '{"metadata":{"name":"%s","annotations":{"service.costmanagement.openshift.io/demo-owner":"cost-byoi/cost-management"}}}\n' "$ns"
+      fi
     fi ;;
 esac
 EOF
@@ -1286,6 +1297,10 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
     assert_not_contains "$uut_calls" 'delete crd' "uninstall keeps cluster-scoped CRDs"
     assert_not_contains "$uut_calls" 'delete subscription amq-streams' "uninstall keeps the shared AMQ Streams operator"
     assert_not_contains "$uut_calls" 'delete catalogsource' "uninstall keeps shared catalogs"
+    assert_contains "$uut_calls" 'delete keycloakrealmimports.k8s.keycloak.org kubernetes-realm --ignore-not-found --wait=true --timeout=180s' "uninstall deletes and waits for the realm import"
+    assert_contains "$uut_calls" 'delete keycloaks.k8s.keycloak.org keycloak --ignore-not-found --wait=true --timeout=180s' "uninstall deletes and waits for the Keycloak instance"
+    keycloak_delete_order="$(printf '%s\n' "$uut_calls" | awk '/delete keycloakrealmimports.k8s.keycloak.org kubernetes-realm/ { realm_import = NR } /delete keycloaks.k8s.keycloak.org keycloak/ { keycloak = NR } /delete namespace keycloak/ { namespace = NR } END { if (realm_import > 0 && keycloak > realm_import && namespace > keycloak) print "ordered"; else print "wrong" }')"
+    assert_eq "$keycloak_delete_order" "ordered" "Keycloak CRs are gone before deleting the operator namespace"
     first_delete="$(printf '%s\n' "$uut_calls" | awk '/ delete / { print; exit }')"
     assert_contains "$first_delete" 'delete costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management' "CMSC finalizer runs before namespace removal"
   elif [[ "$fixture_case" == absent-api ]]; then
@@ -1300,6 +1315,22 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
     delete_calls="$(printf '%s\n' "$uut_calls" | awk '{ for (i = 2; i <= NF; i++) if ($i == "delete") print }')"
     assert_eq "$delete_calls" "" "$fixture_case prevents every delete, including namespaced deletes"
   fi
+done
+
+# Reset must prove ownership of every retained infrastructure namespace before
+# it deletes the CMSC or wipes any data there.
+for fixture_case in reset-unowned-cost-byoi-infra reset-unowned-kafka reset-unowned-keycloak; do
+  : >"$teardown_fixture/calls"
+  uut_output="$(KUBECONFIG="$teardown_fixture/original" KUBECTL="$teardown_fixture/client" \
+    DEMO_TEST_CALLS="$teardown_fixture/calls" DEMO_TEST_CASE="$fixture_case" SOURCE=local ARCH_CHECK=0 \
+    ./scripts/demo-preprod.sh --no-tmux --context demo-cluster --reset 2>&1)" && uut_rc=0 || uut_rc=$?
+  uut_calls="$(cat "$teardown_fixture/calls")"
+  assert_eq "$uut_rc" "1" "$fixture_case refuses reset ($uut_output)"
+  assert_contains "$uut_output" "not owned by demo cost-byoi/cost-management" "$fixture_case reports ownership failure"
+  delete_calls="$(printf '%s\n' "$uut_calls" | awk '{ for (i = 2; i <= NF; i++) if ($i == "delete") print }')"
+  assert_eq "$delete_calls" "" "$fixture_case prevents CMSC and infrastructure deletes"
+  assert_not_contains "$uut_calls" 'apply -f -' "$fixture_case prevents the MinIO wipe Job"
+  assert_not_contains "$uut_calls" 'FLUSHALL' "$fixture_case prevents the Valkey flush"
 done
 
 : >"$teardown_fixture/calls"

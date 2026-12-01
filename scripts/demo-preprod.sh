@@ -637,6 +637,13 @@ teardown_demo() {
     checked+="${candidate} "
     demo_namespace_owned "$KUBECTL" "$candidate" "$owner" || return 1
   done
+  if [[ "$mode" == "reset" && "$SKIP_PREREQS" != "1" ]]; then
+    # Reset retains these namespaces but mutates data inside all three. Check
+    # ownership before deleting the CMSC or touching any infrastructure.
+    for candidate in "$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE"; do
+      demo_namespace_owned "$KUBECTL" "$candidate" "$owner" || return 1
+    done
+  fi
 
   if [[ -n "$cmsc" ]]; then
     echo "  deleting CMSC ${cmsc} and waiting for its finalizer"
@@ -651,6 +658,11 @@ teardown_demo() {
       echo "error: CMSC ${CR_NAME} still exists after delete; teardown stopped" >&2
       return 1
     fi
+  fi
+  if [[ "$mode" == "uninstall" && "$SKIP_PREREQS" != "1" ]]; then
+    # The RHBK operator lives in KEYCLOAK_NAMESPACE. Let it finish cleanup of
+    # its CRs before deleting the namespace that contains the operator.
+    delete_demo_keycloak_crs "$KUBECTL" "$KEYCLOAK_NAMESPACE" || return 1
   fi
   if [[ "$mode" == "reset" ]]; then
     if [[ "$SKIP_PREREQS" != "1" ]]; then

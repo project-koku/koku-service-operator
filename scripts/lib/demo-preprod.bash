@@ -754,6 +754,34 @@ sys.exit(meta["name"] != sys.argv[1] or
   fi
 }
 
+# Remove the demo's Keycloak CRs while the RHBK operator is still running.
+# API discovery lets uninstall remain idempotent when Keycloak was never
+# installed or its CRDs have already been removed.
+delete_demo_keycloak_crs() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local ns="${2:?namespace required}"
+  local resources resource name remaining
+  resources="$("$kubectl" api-resources --api-group=k8s.keycloak.org -o name)" || return 1
+  for resource in keycloakrealmimports.k8s.keycloak.org keycloaks.k8s.keycloak.org; do
+    if ! grep -Fxq "$resource" <<<"$resources"; then
+      continue
+    fi
+    case "$resource" in
+      keycloakrealmimports.k8s.keycloak.org) name=kubernetes-realm ;;
+      keycloaks.k8s.keycloak.org) name=keycloak ;;
+    esac
+    "$kubectl" -n "$ns" delete "$resource" "$name" --ignore-not-found --wait=true --timeout=180s || return 1
+    if ! remaining="$("$kubectl" -n "$ns" get "$resource" "$name" --ignore-not-found -o name)"; then
+      echo "error: could not verify ${resource}/${name} deletion in ${ns}" >&2
+      return 1
+    fi
+    if [[ -n "$remaining" ]]; then
+      echo "error: ${resource}/${name} still exists in ${ns}; teardown stopped" >&2
+      return 1
+    fi
+  done
+}
+
 # The demo destroys its application namespace and stops its AllNamespaces
 # operator. A second CMSC anywhere, including in that namespace, blocks this.
 demo_cmsc_for_teardown() {
