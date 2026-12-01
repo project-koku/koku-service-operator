@@ -74,6 +74,8 @@ The managed and self-managed versions of cost management both provide the essent
 
 *NOTE: The process of setting up self-managed cost management requires you to bring in several aspects of your own external infrastructure. These infrastructure elements include PostgreSQL 16, cache, Kafka, S3-compatible object storage, and OIDC.*
 
+*NOTE: Licensing exception: if you do not have your own Keycloak, PostgreSQL, or Kafka (AMQ Streams), Red Hat Lightspeed cost management self-managed has a licensing exception that allows you to use the Red Hat Build of Keycloak, the Red Hat Build of Kafka, and the Red Hat PostgreSQL container image from the Red Hat Catalog, provided that they are used only for cost management self-managed.*
+
 ## Prerequisites for Red Hat Lightspeed cost management self-managed
 
 ### Prepare your external infrastructure

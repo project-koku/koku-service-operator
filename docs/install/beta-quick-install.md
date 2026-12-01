@@ -28,12 +28,26 @@ plan to reinstall when GA is available.*
   arm64 clusters, including OpenShift Local on Apple Silicon, are not
   supported in this Beta: the published images are amd64-only).
 - You have cluster-administrator access to the cluster, and the `oc` CLI.
-- Minimum hardware: 10 CPU cores, 24 GiB RAM, 550 GiB storage. On an
-  OpenShift Local (CRC) instance, use the `--single-node` flag.
+- Minimum hardware for a **full installation** — Cost Management plus the
+  evaluation dependencies the script deploys (Options A and B): 10 CPU
+  cores, 24 GiB RAM, 550 GiB storage. On an OpenShift Local (CRC) instance,
+  configure the VM with at least 24 GiB before installing
+  (`crc config set memory 24576`) — the stack and its dependencies together
+  exceed smaller VM sizes, and an exhausted VM stops without any diagnostic
+  message — and use the `--single-node` flag. If you provide your own
+  dependencies (Option C), the cluster hosts only the Cost Management
+  workloads themselves and can be sized accordingly.
 - Cost management self-managed does **not** include its dependencies.
   PostgreSQL 16, a Redis-compatible cache, Kafka, S3-compatible object
   storage, and OIDC are prerequisites you provide. The install options below
   differ in how much of that work you do yourself.
+
+*NOTE: Licensing exception: if you do not have your own Keycloak, PostgreSQL,
+or Kafka (AMQ Streams), Red Hat Lightspeed cost management self-managed has a
+licensing exception that allows you to use the Red Hat Build of Keycloak, the
+Red Hat Build of Kafka, and the Red Hat PostgreSQL container image from the
+Red Hat Catalog, provided that they are used only for cost management
+self-managed.*
 
 *IMPORTANT: Options A and B run `demo-preprod.sh`, a shell script from the
 public `project-koku/koku-service-operator` GitHub repository, with
@@ -145,6 +159,12 @@ production environment.
 procedures in the reference guide — the script already performed them in the
 evaluation Keycloak. The database (`costonprem_koku`, `costonprem_rbac`), the
 Kafka topic, and the buckets are also pre-created.*
+
+*NOTE: The example CR in the reference guide runs several components at 2
+replicas (Celery `ocp` and `summary` workers, listener, envoy). On an
+OpenShift Local instance, either set those replicas to 1 or size the VM
+around 28 GiB — with less memory, the full example configuration can
+exhaust the VM.*
 
 4. After Cost Management is Ready, continue with
    [Client clusters setup](#client-clusters-setup).
