@@ -308,7 +308,7 @@ You need three values that match the `CostManagementServiceConfig` you will crea
 
 7. Click **Save**.
 
-8. Open **Credentials** and copy the client secret. You will use this secret in a later section (`client_id` / `client-secret` with hyphens).
+8. Open **Credentials** and copy the client secret. You will use this secret in a later section (`client-id` / `client-secret`, both with hyphens).
 
 9. Navigate to **Client scopes** and open the dedicated scope named `{client-id}-dedicated`.
 
@@ -995,7 +995,9 @@ In the **Value** box for the first key `client_id`, upload the value for your au
 
 8. Under **source** section
 
-   - Change **`source_path`** to `/api/cost-management/v1/`
+   - Set **`create_source`** to `true` so the operator registers the cluster as a source in cost management
+
+   - Change **`sources_path`** to `/api/cost-management/v1/`
 
 9. Under **upload** section:
 
@@ -1032,7 +1034,9 @@ spec:
    validate_cert: true
 ```
 
-*NOTE: `create_source: true` lets the Metrics Operator register the cluster as a source in cost management. The service-account principal must hold the Sources administrator role for this to succeed.*
+*NOTE: `create_source: true` lets the Metrics Operator register the cluster as a source in cost management. The service-account principal must hold the **Sources administrator** role for this to succeed.*
+
+*NOTE: Granting the Sources administrator role — the principal must exist in cost management's User Access before it can be added to a group. Make one authenticated call through the gateway as the service account (for example, `GET /api/rbac/v1/access/`; a `403` response on the first call is expected and still creates the principal). Then, as a human org-admin, open **User Access**, create a group with the **Sources administrator** role, and add the service-account principal to it.*
 
 10. Click **Save**.
 
