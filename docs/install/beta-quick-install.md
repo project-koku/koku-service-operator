@@ -84,6 +84,25 @@ Notes:
   and the evaluation dependencies — leaving the cluster clean:
   `./scripts/demo-preprod.sh --uninstall --context <name>`.
 
+### Download the installer (Options A and B)
+
+Options A and B run the `demo-preprod.sh` script from the public
+`project-koku/koku-service-operator` repository. Download the source code at
+the commit this guide was tested with and unpack it (no `git` required, use
+`curl` or your browser):
+
+```
+curl -L https://github.com/project-koku/koku-service-operator/archive/2258ce5.tar.gz | tar xz
+cd koku-service-operator-*
+```
+
+If you prefer `git`:
+`git clone https://github.com/project-koku/koku-service-operator.git && cd koku-service-operator && git checkout 2258ce5`
+
+Option C does not need the repository — everything it uses comes from the
+OpenShift console, the software catalog, and the reference installation
+guide.
+
 ## Option A — end-to-end evaluation in one command
 
 The `demo-preprod.sh` script installs evaluation instances of the five
@@ -91,18 +110,7 @@ dependencies, then installs the published Cost Management Service Operator
 and the full application stack, and finishes with a pass/fail verification
 table and the UI login credentials.
 
-1. Download the source code at the commit this guide was tested with and
-   unpack it (no `git` required):
-
-```
-curl -L https://github.com/project-koku/koku-service-operator/archive/2258ce5.tar.gz | tar xz
-cd koku-service-operator-*
-```
-
-   If you prefer `git`:
-   `git clone https://github.com/project-koku/koku-service-operator.git && cd koku-service-operator && git checkout 2258ce5`
-
-2. Run the installer (add `--single-node` on OpenShift Local):
+1. Run the installer (add `--single-node` on OpenShift Local):
 
 ```
 ./scripts/demo-preprod.sh --context <cluster-context-name> --single-node
@@ -112,7 +120,7 @@ cd koku-service-operator-*
 each numbered step as it runs and opens observer panes in `tmux` when
 installed; detach with `Ctrl-b d`.*
 
-3. When the run finishes with **Demo complete**, open the printed UI URL and
+2. When the run finishes with **Demo complete**, open the printed UI URL and
    log in as the `admin` user with the random password printed at the end.
    To retrieve it later:
    `oc -n <NAMESPACE> extract secret/<CR_NAME>-realm-admin --to=-`.
@@ -139,15 +147,13 @@ Keycloak realm, users, and clients — and then **you** install Cost Management
 through the supported operator path, which is the part you would repeat in a
 production environment.
 
-1. Download the source code at the tested commit (as in Option A).
-
-2. Install the prerequisites:
+1. Install the prerequisites:
 
 ```
 ./scripts/demo-preprod.sh --context <cluster-context-name> --single-node --prereqs-only
 ```
 
-3. Continue with [Install Cost Management (supported path)](#install-cost-management-supported-path)
+2. Continue with [Install Cost Management (supported path)](#install-cost-management-supported-path)
    below, using the values the script provisioned:
 
 | What the CostManagementServiceConfig needs | Value from the script |
@@ -176,7 +182,7 @@ configuration, the VM runs out of memory and stops without a diagnostic
 message. Alternatively, size the VM around 28 GiB on a host that can
 dedicate that much memory to it.*
 
-4. After Cost Management is Ready, continue with
+3. After Cost Management is Ready, continue with
    [Client clusters setup](#client-clusters-setup).
 
 **Removing everything:** the same `--uninstall` command as Option A removes
