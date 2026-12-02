@@ -86,13 +86,16 @@ dependencies, then installs the published Cost Management Service Operator
 and the full application stack, and finishes with a pass/fail verification
 table and the UI login credentials.
 
-1. Clone the repository and check out the commit this guide was tested with:
+1. Download the source code at the commit this guide was tested with and
+   unpack it (no `git` required):
 
 ```
-git clone https://github.com/project-koku/koku-service-operator.git
-cd koku-service-operator
-git checkout 2258ce5
+curl -L https://github.com/project-koku/koku-service-operator/archive/2258ce5.tar.gz | tar xz
+cd koku-service-operator-*
 ```
+
+   If you prefer `git`:
+   `git clone https://github.com/project-koku/koku-service-operator.git && cd koku-service-operator && git checkout 2258ce5`
 
 2. Run the installer (add `--single-node` on OpenShift Local):
 
@@ -131,7 +134,7 @@ Keycloak realm, users, and clients — and then **you** install Cost Management
 through the supported operator path, which is the part you would repeat in a
 production environment.
 
-1. Clone the repository and check out the tested commit (as in Option A).
+1. Download the source code at the tested commit (as in Option A).
 
 2. Install the prerequisites:
 
