@@ -64,7 +64,7 @@ do not use its dependencies in production.*
 | Dependencies (PostgreSQL, cache, Kafka, storage, OIDC) | installed by the script | installed by the script | you install and configure them |
 | Cost Management itself | installed by the script | you install it — the **supported operator path** | you install it — the **supported operator path** |
 | Best for | the fastest look at the product | seeing the real installation with ready-made dependencies | rehearsing the production method, or using dependencies you already run |
-| Evaluation only? | yes | yes | yes |
+| Evaluation only? | yes | yes | yes — this will be the supported GA installation path |
 
 Notes:
 
