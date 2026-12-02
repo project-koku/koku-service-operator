@@ -165,8 +165,9 @@ production environment.
 | `spec.kafka.bootstrapServers` / `securityProtocol` | `cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092` / `PLAINTEXT` |
 | `spec.objectStorage.endpoint` + `port` / `useSSL` / `secretName` / `buckets` | `minio.cost-byoi-infra.svc.cluster.local` + `9000` / `false` / `byoi-s3-credentials` / `koku: koku-bucket`, `ingress: koku-upload-bucket` |
 | `spec.auth.keycloak.url` / `issuerURL` | `http://keycloak-service.keycloak.svc.cluster.local:8080` / `https://keycloak-keycloak.<your-apps-domain>` |
+| `spec.auth.keycloak.tls.insecureSkipVerify` | `true` (evaluation — the script's setting; in production, trust the Route certificate with `tls.caCertSecretName` instead) |
 | UI OAuth client Secret (`<cr-name>-ui-oauth-client`) | **already created by the script** — skip the two OAuth-client sections of the reference guide |
-| First login user | `admin` with the password printed by the script (Secret `cost-management-realm-admin`) |
+| First login user | `admin` — retrieve the password with `oc -n cost-byoi extract secret/cost-management-realm-admin --to=-` |
 
 *NOTE: You can skip the three Keycloak procedures and the two UI-OAuth-client
 procedures in the reference guide — the script already performed them in the
@@ -292,7 +293,7 @@ point it at your self-managed instance. The full procedures are in
    credentials you created in your OIDC provider:
 
 ```
-oc -n openshift-cost-management-metrics-operator create secret generic \
+oc -n costmanagement-metrics-operator create secret generic \
   operator-service-account \
   --from-literal=client_id=<client-id> \
   --from-literal=client_secret='<client-secret>'
@@ -305,13 +306,18 @@ oc -n openshift-cost-management-metrics-operator create secret generic \
    then use those values in this Secret on the **client** cluster.)
 
 3. **Configure the metrics upload** — open the
-   `CostManagementMetricsConfig` CR and set `api_url` to your self-managed
-   gateway URL, `authentication.token_url` to your OIDC token endpoint with
-   `type: service-account` and your secret name,
-   `sources_path: /api/cost-management/v1/`, and `validate_cert: false` under
-   `upload`. The complete example
-   configuration is in [Configure clients to upload data to the server]
-   (TODO-link#cmmoconfiguration).
+   `CostManagementMetricsConfig` CR (create it if none exists) and set
+   `api_url` to your self-managed gateway URL, `authentication.token_url` to
+   your OIDC token endpoint with `type: service-account` and your secret
+   name, `sources_path: /api/cost-management/v1/`, `create_source: true` so
+   the operator registers the cluster as a source (this requires the
+   service-account principal to hold the Sources administrator role), and
+   `validate_cert` under `upload`: `true` if the client cluster trusts the
+   gateway and token endpoint certificates (required for production),
+   `false` when they use certificates it does not trust, such as the
+   OpenShift default router certificate (common in evaluations). The
+   complete example configuration is in [Configure clients to upload data
+   to the server] (TODO-link#cmmoconfiguration).
 
 ## Access the self-managed instance
 

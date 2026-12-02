@@ -219,7 +219,7 @@ You must provide:
 
 - Keycloak human users (browser login) and a service account client (Cost Management Metrics Operator uploads),
 
-*NOTE: Your OIDC setup will vary based on your organisation’s authorisation needs. Refer to [Configure the Cost Management UI OAuth client](https://access.redhat.com/bounce/?externalURL=https%3A%2F%2Fgist.github.com%2Fmartinpovolny%2F2125dffa2bd81401bab56cf560049cd6) for an example setup.*
+*NOTE: Your OIDC setup will vary based on your organisation’s authorisation needs. Refer to [Create Keycloak UI client](https://access.redhat.com/bounce/?externalURL=https%3A%2F%2Fgist.github.com%2Fmartinpovolny%2F2125dffa2bd81401bab56cf560049cd6) for an example setup.*
 
 ### Create Keycloak users
 
@@ -261,6 +261,10 @@ Use bare identifiers for `org_id` and `account_number`, for example, `1234567` a
 ### Create Keycloak UI client
 
 The Cost Management UI uses oauth2-proxy and a **confidential** OpenID Connect client. This client is **not** the Metrics Operator client. Only this client gets a redirect URI.
+
+The UI includes oauth2-proxy, which redirects a browser to your identity provider for sign-in. After a successful login, the provider redirects the browser back to oauth2-proxy. oauth2-proxy exchanges the authorization code using this client's ID and secret, then maintains the user session.
+
+The provider must issue an access token that contains the user's `org_id` and `account_number` claims. The Cost Management gateway rejects a token that is missing either claim.
 
 You need three values that match the `CostManagementServiceConfig` you will create later:
 
@@ -336,6 +340,10 @@ You need three values that match the `CostManagementServiceConfig` you will crea
       - Name, User Attribute, and Token Claim Name: `account_number`
 
       - Claim JSON Type: String
+
+12. Create the `org-admin` realm role if it does not already exist. Assign this realm role only to people who should administer Cost Management or delegate User Access roles. Ensure the UI client includes realm roles in access tokens, so `org-admin` appears in `realm_access.roles`.
+
+    - An `org-admin` role in a client, or a Keycloak group with the same name, is not equivalent to the required realm role.
 
 *NOTE: If Valid redirect URIs does not match the UI Route exactly, login fails after the UI loads even when **UIReady** is True*
 
@@ -635,7 +643,7 @@ spec:
     deploy: false
     host: 'postgresql.example.com'          # REQUIRED: External DB hostname or IP
     port: 5432
-    secretName: 'cost-db-credentials'      # REQUIRED: Secret with 'username' and 'password'
+    secretName: 'cost-db-credentials'      # REQUIRED: Secret with koku-user/koku-password and rbac-user/rbac-password
     sslMode: require                       # Options: disable, allow, prefer, require
 
   # Valkey / Redis Cache Configuration
@@ -658,7 +666,7 @@ spec:
     endpoint: 's3.example.com'              # REQUIRED: S3 endpoint host (without protocol prefix)
     port: 443
     useSSL: true
-    secretName: 'customer-object-storage-credentials' # REQUIRED: Secret with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+    secretName: 'customer-object-storage-credentials' # REQUIRED: Secret with access-key and secret-key
     buckets:
       koku: 'koku-bucket'                   # REQUIRED: Pre-created S3 bucket name
 
@@ -748,93 +756,21 @@ spec:
 
 ### Configure the Cost Management UI OAuth Client
 
-Configure the OAuth client that supports browser sign-in to the Cost Management UI.
+The UI OAuth client that supports browser sign-in is created and configured as part of the Keycloak prerequisites — see *Create Keycloak UI client* earlier in this article. That procedure creates the confidential client with its redirect URI, the token-claim mappers (`org_id`, `account_number`), the audience claim, and the `org-admin` realm role.
 
-This is a one-time identity-provider task. Create users and assign their organization attributes separately after the client is configured.
-
-The Cost Management UI includes oauth2-proxy, which redirects a browser to your identity provider for sign-in. After a successful login, the provider redirects the browser back to oauth2-proxy. oauth2-proxy exchanges the authorization code using this client's ID and secret, then maintains the user session.
-
-The provider must issue an access token that contains the user's `org_id` and `account_number` claims. The Cost Management gateway rejects a token that is missing either claim.
+This section and the next cover the remaining cluster-side configuration: storing the client credentials in Kubernetes, and validating the end-to-end sign-in.
 
 #### Prerequisites
 
-- Collect the following values from the CostManagementServiceConfig and your OpenShift cluster:
-
-  - The configured Keycloak realm. The default is `kubernetes`.
-
-  - The CostManagementServiceConfig name, namespace, and cluster apps domain.
-
-  - The UI callback URL: `https://{cr-name}-ui-{namespace}.{apps-domain}/oauth2/callback`
-
-  - The UI base URL: `https://{cr-name}-ui-{namespace}.{apps-domain}`
-
-  - The values configured in `spec.auth.keycloak.audiences`. Defaults are `cost-management-operator` and `cost-management-ui`.
+- The UI OAuth client exists and is configured as described in *Create Keycloak UI client*.
 
 *NOTE: The operator must be able to reach spec.auth.keycloak.url for JSON Web Key Set discovery. If the token iss value uses a different public URL, set spec.auth.keycloak.issuerURL to that issuer URL.*
 
 #### Procedure
 
-1. In the Keycloak Admin Console, select the realm configured for Cost Management and create a client with these settings.
+1. Store the client credentials in Kubernetes as described in the next section, *Create the UI OAuth client Secret for the Cost Management Service Operator*. Do not put the client secret in the CostManagementServiceConfig itself.
 
-| Setting | Value |
-| --- | --- |
-| Client type | OpenID Connect |
-| Client ID | cost-management-ui, or another stable client ID that you also store in the Kubernetes Secret |
-| Client authentication | Enabled; this is a confidential client |
-| Standard flow | Enabled |
-| Direct access grants | Disabled in production |
-| Valid redirect URI | The exact UI callback URL shown above |
-| Web origins | The UI base URL |
-
-2. Copy the client secret from the client's Credentials tab. Do not put this secret in the CostManagementServiceConfig itself.
-
-3. Configure access token claims:
-
-- Organization claims: Create two User Attribute protocol mappers on the UI client, or put them on a client scope that is assigned to the UI client.
-
-  - For each user, set both attributes. Use the same stable values for every user in the same Cost Management organization. Each value must use only letters, numbers, periods, underscores, or hyphens, and must be no more than 128 characters long.
-
-| Mapper setting | org\_id | account\_number |
-| --- | --- | --- |
-| Mapper type | User Attribute | User Attribute |
-| User Attribute | org\_id | account\_number |
-| Token Claim Name | org\_id | account\_number |
-| Claim JSON Type | String | String |
-| Add to access token | Enabled | Enabled |
-| Add to ID token | Disabled | Disabled |
-| Multivalued | Disabled | Disabled |
-
-- Audience claim: Ensure the access token `aud` claim includes at least one value from `spec.auth.keycloak.audiences`. A dedicated client scope with Audience mappers is recommended when several Cost Management clients share the same setup.
-
-  - For the default CMSC settings, add these audiences to the access token:
-
-    - cost-management-operator
-
-    - Cost-management-ui
-
-- Administrator role: Create the `org-admin` realm role if it does not already exist. Assign this realm role only to people who should administer Cost Management or delegate User Access roles. Ensure the UI client includes realm roles in access tokens, so `org-admin` appears in `realm_access.roles`.
-
-  - An `org-admin` role in a client, or a Keycloak group with the same name, is not equivalent to the required realm role.
-
-4. Store the client credentials in Kubernetes:
-
-   - Create a Secret in the same namespace as the CostManagementServiceConfig. Its default name is `{cr-name}-ui-oauth-client`; use `spec.ui.oauthClientSecretRef.name` if you choose a different name.
-
-```
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {cr-name}-ui-oauth-client
-  namespace: {namespace}
-type: Opaque
-stringData:
-  client-id: cost-management-ui
-  client-secret: replace-with-the-client-secret
-```
-
-   - Apply the Secret, then allow the operator to reconcile. The UI Deployment's oauth2-proxy container reads these two values; neither key may be empty.
-
-5. Validate the configuration:
+2. Validate the configuration:
 
 - Open the Cost Management UI URL in a private browser window.
 
@@ -1008,7 +944,7 @@ Install the Cost Management **Metrics Operator** from the OpenShift Container Pl
 
 #### Procedure
 
-1. In the OpenShift Container Platform web console, click the tab **Workloads** and then click **Secrets**.
+1. In the OpenShift Container Platform web console, switch to the project where you installed the Cost Management Metrics Operator, click the tab **Workloads** and then click **Secrets**.
 
 2. In the **Secrets** window, click the Create drop-down and then select **Key/value secret**. You will make two keys: one for your **Client ID** and one for your **Client Secret**.
 
@@ -1041,7 +977,7 @@ In the **Value** box for the first key `client_id`, upload the value for your au
 
 2. Find the **Cost Management Metrics Operator** and click its name.
 
-3. Click the tab **Cost Management Metrics Config** and then click the configuration file in **Name**. The default name is `costmanagementmetricscfg-sample`.
+3. Click the tab **Cost Management Metrics Config**. If a configuration already exists, click its name to edit it — the default name is `costmanagementmetricscfg-sample`. If no configuration exists, click **Create CostManagementMetricsConfig** to create one.
 
 4. Click the tab **YAML** to open the file.
 
@@ -1063,7 +999,7 @@ In the **Value** box for the first key `client_id`, upload the value for your au
 
 9. Under **upload** section:
 
-   - Change **`validate_cert`**: false
+   - Set **`validate_cert`** to `true` when the gateway and token URLs present certificates the client cluster trusts — this is required for production. Set it to `false` only when they use certificates the client cluster does not trust, such as the OpenShift default router certificate, which is common in evaluation installations.
 
 Example:
 
@@ -1086,15 +1022,17 @@ spec:
    skip_tls_verification: false
  source:
    check_cycle: 1440
-   create_source: false
+   create_source: true
    name: my-cluster-name
    sources_path: /api/cost-management/v1/
  upload:
    ingress_path: /api/ingress/v1/upload
    upload_cycle: 360
    upload_toggle: true
-   validate_cert: false
+   validate_cert: true
 ```
+
+*NOTE: `create_source: true` lets the Metrics Operator register the cluster as a source in cost management. The service-account principal must hold the Sources administrator role for this to succeed.*
 
 10. Click **Save**.
 
