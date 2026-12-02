@@ -5,8 +5,13 @@
 > detailed procedures move to the new *reference installation guide*
 > (see `beta-reference-install.md`).
 >
-> Cells marked `VERIFY:` are filled from the live verification runs on CRC
-> (Option A end-to-end from merged main, and the Option B handoff).
+> Verification status: Option A was verified end-to-end on CRC against
+> commit 2258ce5 (all CMSC conditions, tenant bootstrap, API smoke checks,
+> full OAuth login flow). Every Option B table value was verified against
+> the installer source, the CRD defaults, and the sample CR, but the Option
+> B handoff run (`--prereqs-only` → article install steps → Ready) was not
+> completed: the verification host could not survive a resumed full-stack
+> deployment. Re-verify on quiet hardware if users report Option B issues.
 > Links marked `TODO-link` point at the reference installation guide and are
 > resolved with the new article's URL when it is created in the portal.
 
