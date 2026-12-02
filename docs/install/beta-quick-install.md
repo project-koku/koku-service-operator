@@ -29,7 +29,8 @@ plan to reinstall when GA is available.*
 
 ## Before you begin
 
-- You have an OpenShift Container Platform 4.22 cluster (**amd64/x86-64** —
+- You have an OpenShift Container Platform 4.22 cluster (the version this
+  Beta's catalog image is prepared for) (**amd64/x86-64** —
   arm64 clusters, including OpenShift Local on Apple Silicon, are not
   supported in this Beta: the published images are amd64-only).
 - You have cluster-administrator access to the cluster, and the `oc` CLI.
@@ -40,8 +41,9 @@ plan to reinstall when GA is available.*
   (`crc config set memory 24576`) — the stack and its dependencies together
   exceed smaller VM sizes, and an exhausted VM stops without any diagnostic
   message — and use the `--single-node` flag. If you provide your own
-  dependencies (Option C), the cluster hosts only the Cost Management
-  workloads themselves and can be sized accordingly.
+  dependencies (Option C), the dependencies run outside your cluster; the
+  reference installation guide lists the same minimums for the Cost
+  Management stack itself.
 - Cost management self-managed does **not** include its dependencies.
   PostgreSQL 16, a Redis-compatible cache, Kafka, S3-compatible object
   storage, and OIDC are prerequisites you provide. The install options below
@@ -65,13 +67,16 @@ do not use its dependencies in production.*
 
 | | **Option A** — end-to-end script | **Option B** — script prerequisites | **Option C** — fully manual |
 |---|---|---|---|
-| Time | about 10 minutes | about 5 minutes + the operator install | longest |
+| Your time (the script then runs unattended) | about 10 minutes | about 5 minutes + the operator install | longest |
 | Dependencies (PostgreSQL, cache, Kafka, storage, OIDC) | installed by the script | installed by the script | you install and configure them |
 | Cost Management itself | installed by the script | you install it — the **supported operator path** | you install it — the **supported operator path** |
 | Best for | the fastest look at the product | seeing the real installation with ready-made dependencies | rehearsing the production method, or using dependencies you already run |
-| Evaluation only? | yes | yes | yes — this will be the supported GA installation path |
+| Evaluation only? | yes | yes | yes — but the method itself becomes the supported GA installation path |
 
 Notes:
+
+- Times are hands-on. Options A and B then run unattended for roughly
+  30–40 minutes, including first-time image downloads.
 
 - Options B and C install Cost Management exactly the same way — through the
   Cost Management Service Operator. They share the
@@ -179,10 +184,11 @@ dedicate that much memory to it.*
 4. After Cost Management is Ready, continue with
    [Client clusters setup](#client-clusters-setup).
 
-**Removing everything:** the same `--uninstall` command as Option A removes
-the script-installed dependencies. Remove the operator and the
-CostManagementServiceConfig first as described in the reference guide's
-[Removing the installation] section.
+**Removing everything:** remove the `CostManagementServiceConfig` **first** —
+while the operator is still running — then the operator, as described in
+[Removing the installation](TODO-link#removing) in the reference guide. The
+same `--uninstall` command as Option A then removes the script-installed
+dependencies.
 
 ## Option C — fully manual installation
 
@@ -231,7 +237,8 @@ catalog] (TODO-link#addcmsotocatalog).
 
 2. **Install the operator** — in the OpenShift console, **Software Catalog**
    → search **Cost Management** → **Cost Management Service Operator** (the
-   *Service* Operator, not the *Metrics* Operator) → **Install**. Confirm it
+   *Service* Operator, not the *Metrics* Operator) → **Install** (update
+   channel: `beta`, the only channel in this Beta's catalog). Confirm it
    reaches status **Succeeded**.
 
    Full procedure: [Install the Cost Management Service Operator]
@@ -286,7 +293,7 @@ point it at your self-managed instance. The full procedures are in
 
 ```
 oc -n openshift-cost-management-metrics-operator create secret generic \
-  service-account-auth-secret \
+  operator-service-account \
   --from-literal=client_id=<client-id> \
   --from-literal=client_secret='<client-secret>'
 ```
@@ -300,8 +307,9 @@ oc -n openshift-cost-management-metrics-operator create secret generic \
 3. **Configure the metrics upload** — open the
    `CostManagementMetricsConfig` CR and set `api_url` to your self-managed
    gateway URL, `authentication.token_url` to your OIDC token endpoint with
-   `type: service-account` and your secret name, and
-   `sources_path: /api/cost-management/v1/`. The complete example
+   `type: service-account` and your secret name,
+   `sources_path: /api/cost-management/v1/`, and `validate_cert: false` under
+   `upload`. The complete example
    configuration is in [Configure clients to upload data to the server]
    (TODO-link#cmmoconfiguration).
 

@@ -475,8 +475,6 @@ NOTE: After you configure the Cost Management Metrics Operator later on, a succe
 
 #### Prerequisites
 
-- You have received a self-managed cost management catalog image tag from Red Hat.
-
 - You are logged in to your target OpenShift cluster.
 
 - You have cluster-admin permissions.
@@ -503,7 +501,7 @@ spec:
     securityContextConfig: restricted
 ```
 
-2. Copy the self-managed cost management catalog image tag you received from Red Hat, and paste it into the YAML file next to the `image:` specification.
+2. The example uses the currently published catalog image tag (`v0.0.1`). If Red Hat has published a newer tag, use it in the `image:` line.
 
 3. Save the `catalog-source.yaml`file.
 
@@ -580,7 +578,8 @@ Install the Cost Management Service Operator from the OpenShift Container Platfo
 2. Enter **Cost Management** in the search box and then select **Cost Management Service Operator**. The Cost Management Service Operator install page opens.  
 *NOTE: Make sure you install the Cost Management **Service** Operator (server side of cost management), not the Cost Management **Metrics** Operator (client side of cost management).*
 
-3. Click **Install**. The Install Operator page opens.
+3. Click **Install**. The Install Operator page opens.  
+*NOTE: The update channel is `beta`, the only channel in this Beta's catalog.*
 
 4. Click **Install** at the bottom of the Install Operator page.
 
@@ -1015,16 +1014,16 @@ Install the Cost Management **Metrics Operator** from the OpenShift Container Pl
 
 3. Enter the following information in the **Create key/value secret** window:
 
-   - In the **Secret Name** box, enter `service-account-auth-secret`.
+   - In the **Secret Name** box, enter `operator-service-account`.
 
    - In the **Key** box, enter `client_id`.  
-In the **Value** box for the first key `client_id`, upload the value for your authorized[](https://console.redhat.com) SA created in keycloak or paste it into the text box. This is the client ID that you saved when you made your service account.
+In the **Value** box for the first key `client_id`, upload the value for your authorized service account created in Keycloak, or paste it into the text box. This is the client ID that you saved when you made your service account.
 
 4. Click **Add Key/Value** to add the second key/value pair for your client secret.
 
 5. In the **Key** box, enter `client_secret`:
 
-6. In the **Value** box for the second key `client_secret`, upload the **Value** for your authorized[](https://console.redhat.com) SA created in keycloak or paste it into the text box.
+6. In the **Value** box for the second key `client_secret`, upload the **Value** for your authorized service account created in Keycloak, or paste it into the text box.
 
 7. After you verify that the key/value details for the secret are correct, click Create to complete the creation of your service account authorization secret.
 
