@@ -60,6 +60,13 @@ make crc-operator-image RBAC_MINI_LOCAL_DIR=../rbac-mini
 unset clears any previously staged `rbac-mini-src/` contents and uses the
 Dockerfile git pin.
 
+## Sizing (COST-8625)
+
+With `backend: go` the `rbac-api` container defaults to a `64Mi` memory request /
+`128Mi` limit (django keeps `512Mi`/`1Gi`); `spec.rbac.api.resources` still
+overrides. Basis and override example:
+[rbac-mini OPERATOR-SWAP.md](https://github.com/project-koku/rbac-mini/blob/main/doc/OPERATOR-SWAP.md#rbac-api-resource-sizing-cost-8625).
+
 ## Keycloak sync (COST-8598)
 
 Enabling `spec.rbac.keycloakSync` still requires a client secret
