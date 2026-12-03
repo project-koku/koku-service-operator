@@ -1,10 +1,10 @@
 # Red Hat Lightspeed cost management self-managed — reference installation guide (Beta)
 
-> **Draft for the Red Hat Customer Portal** — this article becomes the
-> *reference installation guide*; the existing article 7148128 is edited in
-> place to become the *quick installation guide* (see
-> `beta-quick-install.md`). The body below is the current article content,
-> kept intentionally close to verbatim, with the agreed edits applied:
+> **Published** — this is the content of the *reference installation guide*:
+> <https://access.redhat.com/kb/7150728>. The quick installation guide is
+> <https://access.redhat.com/kb/7148128> (article 7148128, edited in place;
+> draft: `beta-quick-install.md`). The body below is the original article
+> content, kept intentionally close to verbatim, with the agreed edits:
 >
 > - retitled and framed as the reference guide, cross-linked to the quick guide
 > - known-limitation note in the operator verification section
@@ -15,7 +15,7 @@
 management self-managed (Beta). It explains every step in full. If you want
 to evaluate cost management self-managed as quickly as possible — including
 automated installation of evaluation-only dependencies — see the
-[quick installation guide](https://access.redhat.com/articles/7148128)
+[quick installation guide](https://access.redhat.com/kb/7148128)
 instead; it routes into this article wherever detail is needed.*
 
 *IMPORTANT: This Beta release is for evaluation only. Migration from the Beta

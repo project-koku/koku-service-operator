@@ -1,9 +1,9 @@
 # Red Hat Lightspeed cost management self-managed — quick installation guide (Beta)
 
-> **Draft for the Red Hat Customer Portal** — this is the content for article
-> 7148128, edited in place: it becomes the *quick installation guide*, and the
-> detailed procedures move to the new *reference installation guide*
-> (see `beta-reference-install.md`).
+> **Published** — this is the content of the *quick installation guide*:
+> <https://access.redhat.com/kb/7148128> (article 7148128, edited in place).
+> The detailed procedures live in the *reference installation guide*:
+> <https://access.redhat.com/kb/7150728> (draft: `beta-reference-install.md`).
 >
 > Verification status: Option A was verified end-to-end on CRC against
 > commit 2258ce5 (all CMSC conditions, tenant bootstrap, API smoke checks,
@@ -12,8 +12,6 @@
 > B handoff run (`--prereqs-only` → article install steps → Ready) was not
 > completed: the verification host could not survive a resumed full-stack
 > deployment. Re-verify on quiet hardware if users report Option B issues.
-> Links marked `TODO-link` point at the reference installation guide and are
-> resolved with the new article's URL when it is created in the portal.
 
 Red Hat Lightspeed cost management self-managed is a fully local deployment of
 the cost management service running inside your own OpenShift cluster — you keep
@@ -21,7 +19,7 @@ full control of your data and configuration, and cluster cost data never leaves
 your environment. For an introduction to cost management, the differences
 between the managed and self-managed versions, and what is included in this
 Beta, see the intro of the
-[reference installation guide](TODO-link-to-reference-article).
+[reference installation guide](https://access.redhat.com/kb/7150728).
 
 *IMPORTANT: This Beta release is for **evaluation only**. Migration from the
 Beta release to the general-availability release **will not be supported** —
@@ -187,7 +185,7 @@ dedicate that much memory to it.*
 
 **Removing everything:** remove the `CostManagementServiceConfig` **first** —
 while the operator is still running — then the operator, as described in
-[Removing the installation](TODO-link#removing) in the reference guide. The
+[Removing the installation](https://access.redhat.com/kb/7150728#removing) in the reference guide. The
 same `--uninstall` command as Option A then removes the script-installed
 dependencies.
 
@@ -201,7 +199,7 @@ installed yet, this is going to take the longest.
 1. Provision and configure your external infrastructure — PostgreSQL 16,
    cache, Kafka, S3-compatible object storage, and OIDC — following
    [Prerequisites for Red Hat Lightspeed cost management self-managed] in the
-   reference installation guide (TODO-link#prerequisites).
+   reference installation guide (https://access.redhat.com/kb/7150728#prerequisites).
 2. Continue with [Install Cost Management (supported path)](#install-cost-management-supported-path)
    below.
 
@@ -209,7 +207,7 @@ installed yet, this is going to take the longest.
 
 Options B and C install Cost Management the same way. Each step links to the
 full procedure in the
-[reference installation guide](TODO-link-to-reference-article) — follow the
+[reference installation guide](https://access.redhat.com/kb/7150728) — follow the
 links for explanations, verification, and troubleshooting.
 
 1. **Add the operator to the software catalog** — create the CatalogSource:
@@ -234,7 +232,7 @@ oc apply -f catalog-source.yaml
 ```
 
 Full procedure: [Add the Cost Management Service Operator to the software
-catalog] (TODO-link#addcmsotocatalog).
+catalog] (https://access.redhat.com/kb/7150728#addcmsotocatalog).
 
 2. **Install the operator** — in the OpenShift console, **Software Catalog**
    → search **Cost Management** → **Cost Management Service Operator** (the
@@ -243,13 +241,13 @@ catalog] (TODO-link#addcmsotocatalog).
    reaches status **Succeeded**.
 
    Full procedure: [Install the Cost Management Service Operator]
-   (TODO-link#installcmso).
+   (https://access.redhat.com/kb/7150728#installcmso).
 
 3. **Create the CostManagementServiceConfig** — from the installed operator,
    **Create CostManagementServiceConfig**, and fill in your infrastructure
    values (Option B: use the table above). Copy the example CR and the field
    explanations from [Configure the Cost Management Service Operator]
-   (TODO-link#configurecmso) in the reference guide.
+   (https://access.redhat.com/kb/7150728#configurecmso) in the reference guide.
 
 4. **Create the UI OAuth client Secret** (Option B: already done by the
    script — skip):
@@ -261,7 +259,7 @@ oc -n <NAMESPACE> create secret generic <CR_NAME>-ui-oauth-client \
 ```
 
    Full procedure: [Configure the Cost Management UI OAuth Client] and
-   [Create the UI OAuth client Secret] (TODO-link#configurecostmgmtuioauth)
+   [Create the UI OAuth client Secret] (https://access.redhat.com/kb/7150728#configurecostmgmtuioauth)
    in the reference guide.
 
 5. **Verify** — the CostManagementServiceConfig is Ready when:
@@ -272,7 +270,7 @@ oc get costmanagementserviceconfig <CR_NAME> -n <NAMESPACE> \
 ```
 
    Result: `phase=Ready UIReady=True`. The full conditions table is in
-   [Verify the Cost Management Service Operator] (TODO-link#verifycmso).
+   [Verify the Cost Management Service Operator] (https://access.redhat.com/kb/7150728#verifycmso).
 
 *NOTE: Known limitation (Beta): until your first client cluster uploads data,
 **Settings > Display** shows an error for the data retention period and an
@@ -284,7 +282,7 @@ empty currency list. This is expected — see
 Cost data comes from client clusters: install the Cost Management **Metrics
 Operator** on every OpenShift cluster you want cost management to track, and
 point it at your self-managed instance. The full procedures are in
-[Client clusters setup] in the reference guide (TODO-link#clientclustersetup).
+[Client clusters setup] in the reference guide (https://access.redhat.com/kb/7150728#clientclustersetup).
 
 1. **Install the Cost Management Metrics Operator** on the client cluster —
    console → **Software Catalog** → **Cost Management Metrics Operator** →
@@ -317,7 +315,7 @@ oc -n costmanagement-metrics-operator create secret generic \
    `false` when they use certificates it does not trust, such as the
    OpenShift default router certificate (common in evaluations). The
    complete example configuration is in [Configure clients to upload data
-   to the server] (TODO-link#cmmoconfiguration).
+   to the server] (https://access.redhat.com/kb/7150728#cmmoconfiguration).
 
 ## Access the self-managed instance
 
