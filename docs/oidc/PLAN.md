@@ -127,6 +127,8 @@ This phase validates Google Console and the Keycloak broker flow without changin
 
 The current [Keycloak login guide](../install/keycloak.md) describes the realm claim and administrator setup. Keep the result labeled as a broker baseline, not COST-8520 completion.
 
+Repeat the broker test with a single tenant Microsoft Entra ID app registration and the same Cost authorization checks. See the [Entra setup and ClusterBot results](ENTRA-AUTH-SETUP.md).
+
 ## Phase 2: finalize API and compatibility contract
 
 ### API work
