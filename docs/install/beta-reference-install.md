@@ -219,7 +219,7 @@ You must provide:
 
 - Keycloak human users (browser login) and a service account client (Cost Management Metrics Operator uploads),
 
-*NOTE: Your OIDC setup will vary based on your organisation’s authorisation needs. Refer to [Create Keycloak UI client](https://access.redhat.com/bounce/?externalURL=https%3A%2F%2Fgist.github.com%2Fmartinpovolny%2F2125dffa2bd81401bab56cf560049cd6) for an example setup.*
+*NOTE: Your OIDC setup will vary based on your organisation’s authorisation needs. The *Create Keycloak UI client* procedure below walks through one complete example.*
 
 ### Create Keycloak users
 
@@ -780,11 +780,11 @@ This section and the next cover the remaining cluster-side configuration: storin
 
 - Confirm that an administrator can open Cost Management and User Access.
 
-*NOTE: If `UIReady=False` has reason `OAuthClientSecretMissing`, check the Secret name and its non-empty `client-id` and `client-secret` keys. If login returns to the UI with an error, verify that the registered redirect URI exactly matches the UI callback URL.*
+*NOTE: If `UIReady=False` has reason `OAuthClientSecretMissing`, the Secret does not exist — check its name. If the reason is `OAuthClientSecretInvalid`, the Secret exists but one of its keys is missing or empty — check for non-empty `client-id` and `client-secret` keys. If login returns to the UI with an error, verify that the registered redirect URI exactly matches the UI callback URL.*
 
 ### Create the UI OAuth client Secret for the Cost Management Service Operator
 
-*NOTE: The Service Operator can be installed and the CostManagementServiceConfig can be created **before** this Secret exists. Until the Secret is present with client-id and client-secret, UIReady stays False with reason OAuthClientSecretMissing. The UI oauth2-proxy path is not fully ready until then. That is expected, **not** a failed install.*
+*NOTE: The Service Operator can be installed and the CostManagementServiceConfig can be created **before** this Secret exists. Until the Secret is present, UIReady stays False with reason OAuthClientSecretMissing (OAuthClientSecretInvalid once it exists but a key is missing or empty). The UI oauth2-proxy path is not fully ready until then. That is expected, **not** a failed install.*
 
 After you configure the UI OAuth client in Keycloak, the Cost Management Service Operator needs a Kubernetes Secret in the **same namespace** as your `CostManagementServiceConfig`. The operator reads this Secret to configure the UI oauth2-proxy.
 
@@ -852,7 +852,7 @@ oc -n <NAMESPACE> create secret generic <CR_NAME>-ui-oauth-client \
 
 #### Verification
 
-1. On your `CostManagementServiceConfig`, the **UIReady** condition becomes **True**. While the Secret is missing or incomplete, **UIReady** stays **False** with reason `OAuthClientSecretMissing`.
+1. On your `CostManagementServiceConfig`, the **UIReady** condition becomes **True**. While the Secret is missing, **UIReady** stays **False** with reason `OAuthClientSecretMissing`; while it exists with an empty or missing key, the reason is `OAuthClientSecretInvalid`.
 
 2. Optional CLI check:
 
