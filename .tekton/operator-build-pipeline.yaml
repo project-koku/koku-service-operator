@@ -117,6 +117,8 @@ spec:
     params:
     - name: url
       value: $(params.git-url)
+    - name: submodules
+      value: "false"
     - name: revision
       value: $(params.revision)
     - name: ociStorage
@@ -137,12 +139,62 @@ spec:
     workspaces:
     - name: basic-auth
       workspace: git-auth
+  - name: fetch-rbac-mini
+    params:
+    - name: input
+      value: '[{"type":"generic","path":"build/rbac-mini","lockfile":"artifacts.lock.json"}]'
+    - name: SOURCE_ARTIFACT
+      value: $(tasks.clone-repository.results.SOURCE_ARTIFACT)
+    - name: ociStorage
+      value: $(params.output-image).mini-prefetch
+    - name: ociArtifactExpiresAfter
+      value: $(params.image-expires-after)
+    - name: enable-package-registry-proxy
+      value: $(params.enable-package-registry-proxy)
+    runAfter:
+    - clone-repository
+    taskRef:
+      params:
+      - name: name
+        value: prefetch-dependencies-oci-ta
+      - name: bundle
+        value: quay.io/konflux-ci/tekton-catalog/task-prefetch-dependencies-oci-ta:0.12.1@sha256:fed3eddb96bab130cace8d3aa794eeb651fa61ec358a9f1dbfaf01f6f0df669f
+      - name: kind
+        value: task
+      resolver: bundles
+  - name: stage-rbac-mini
+    params:
+    - name: SOURCE_ARTIFACT
+      value: $(tasks.clone-repository.results.SOURCE_ARTIFACT)
+    - name: PREFETCH_ARTIFACT
+      value: $(tasks.fetch-rbac-mini.results.PREFETCH_ARTIFACT)
+    - name: HERMETIC
+      value: "true"
+    - name: SCRIPT_RUNNER_IMAGE
+      value: registry.access.redhat.com/ubi9/go-toolset:1.26.10-1792592174@sha256:d4d25f236c2b3cd27eb407e3b3478bef0b75d644ee6d11772217f537be926b11
+    - name: SCRIPT
+      value: |
+        #!/bin/sh
+        exec python3 build/rbac-mini/stage.py rbac-mini-src /prefetch/output/deps/generic/rbac-mini.tar.gz
+    - name: ociStorage
+      value: $(params.output-image).mini-source
+    - name: ociArtifactExpiresAfter
+      value: $(params.image-expires-after)
+    taskRef:
+      resolver: bundles
+      params:
+      - name: name
+        value: run-script-oci-ta
+      - name: bundle
+        value: quay.io/konflux-ci/tekton-catalog/task-run-script-oci-ta:0.1.4@sha256:b1d8c52bd7d1ce6e4dcc098d12b093a7452c56a69a56364ec3934d0f11863a26
+      - name: kind
+        value: task
   - name: prefetch-dependencies
     params:
     - name: input
       value: $(params.prefetch-input)
     - name: SOURCE_ARTIFACT
-      value: $(tasks.clone-repository.results.SOURCE_ARTIFACT)
+      value: $(tasks.stage-rbac-mini.results.SCRIPT_ARTIFACT)
     - name: ociStorage
       value: $(params.output-image).prefetch
     - name: ociArtifactExpiresAfter
@@ -152,7 +204,7 @@ spec:
     - name: enable-package-registry-proxy
       value: $(params.enable-package-registry-proxy)
     runAfter:
-    - clone-repository
+    - stage-rbac-mini
     taskRef:
       params:
       - name: name
@@ -204,6 +256,9 @@ spec:
       - vendor=Red Hat, Inc.
       - maintainer=Cost Management <cost-mgmt@redhat.com>
       - url=https://docs.redhat.com/en/documentation/cost_management_service/1-latest/html/getting_started_with_cost_management/index
+    - name: ADDITIONAL_BASE_IMAGES
+      value:
+      - $(tasks.stage-rbac-mini.results.SCRIPT_RUNNER_IMAGE_REFERENCE)
     - name: BUILD_ARGS
       value:
       - $(params.build-args[*])

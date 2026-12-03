@@ -218,7 +218,7 @@ run: manifests generate fmt vet ## Run a controller from your host (pins cache v
 # Optional path to a local rbac-mini checkout. When set, docker-build stages it
 # into rbac-mini-src/ for the Dockerfile to build.
 # Example: make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini
-# Leave empty to use the version pinned in build/rbac-mini/go.mod.
+# Leave empty to use the version pinned in build/rbac-mini/artifacts.lock.json.
 RBAC_MINI_LOCAL_DIR ?=
 
 .PHONY: prepare-rbac-mini-src
@@ -236,7 +236,7 @@ prepare-rbac-mini-src: ## Stage an optional local Mini checkout for the image bu
 			--exclude .git --exclude rbac.db --exclude coverage.out --exclude bin/ \
 			"$(RBAC_MINI_LOCAL_DIR)/" rbac-mini-src/; \
 	else \
-		echo "Using the Mini version pinned in build/rbac-mini/go.mod"; \
+		echo "Using the Mini version pinned in build/rbac-mini/artifacts.lock.json"; \
 	fi
 
 .PHONY: docker-build

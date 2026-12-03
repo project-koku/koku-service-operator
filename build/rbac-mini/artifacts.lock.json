@@ -1,0 +1,10 @@
+{
+  "metadata": {"version": "1.0"},
+  "artifacts": [
+    {
+      "download_url": "https://codeload.github.com/project-koku/rbac-mini/tar.gz/002253b401b788b5f0635df263b6ca8ff5ccbc96",
+      "checksum": "sha256:83752aca0649b818b86524de5d522e5be706a7501672239f5a21832c731d5464",
+      "filename": "rbac-mini.tar.gz"
+    }
+  ]
+}

@@ -31,7 +31,7 @@ spec:
   - name: build-source-image
     value: "true"
   - name: prefetch-input
-    value: '[{"type": "gomod", "path": "."}, {"type": "gomod", "path": "build/rbac-mini"}]'
+    value: '[{"type": "gomod", "path": "."}, {"type": "gomod", "path": "rbac-mini-src"}, {"type": "generic", "path": "build/rbac-mini", "lockfile": "artifacts.lock.json"}]'
   - name: build-platforms
     value:
       - linux/x86_64

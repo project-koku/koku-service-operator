@@ -36,10 +36,8 @@ RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -tags=no_openssl,na
 RUN go version -m /tmp/manager /tmp/wait-for
 
 # Build rbac-mini for spec.rbac.backend: go in both operator images (COST-8610).
-# Upstream Go builds download the version pinned in build/rbac-mini/go.mod and
-# verify it against go.sum. Konflux provides those same modules from prefetch.
-# Keep Mini compatible with the Red Hat toolchain and native FIPS settings below.
-# See docs/development/rbac-backend-go.md when updating the pin.
+# The community build fetches the pinned archive when no sources are staged.
+# Konflux stages the same archive before prefetching both Go modules.
 FROM registry.access.redhat.com/ubi9/go-toolset:1.26.10-1792592174 AS rbac-mini-build
 
 ENV CGO_ENABLED=0 \
@@ -50,16 +48,14 @@ ENV CGO_ENABLED=0 \
 ARG TARGETOS
 ARG TARGETARCH
 
-WORKDIR /workspace/rbac-mini
-COPY build/rbac-mini/go.mod build/rbac-mini/go.sum ./
-# `make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini` stages a local checkout.
-# Release builds use the tracked .gitkeep placeholder and select the module pin.
+COPY build/rbac-mini/ /tmp/mini-pin/
 COPY rbac-mini-src/ /tmp/rbac-mini-context/
-RUN package=rbac-go/cmd/rbac-go \
- && if [ -f /tmp/rbac-mini-context/go.mod ]; then \
-      cd /tmp/rbac-mini-context && package=./cmd/rbac-go; \
+RUN src=/tmp/rbac-mini-context \
+ && if [ ! -f "$src/go.mod" ]; then \
+      src=$(mktemp -d) && python3 /tmp/mini-pin/stage.py "$src"; \
     fi \
- && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -a -tags=no_openssl,nativefips -o /tmp/rbac-mini "$package" \
+ && cd "$src" \
+ && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -mod=readonly -buildvcs=false -a -tags=no_openssl,nativefips -o /tmp/rbac-mini ./cmd/rbac-go \
  && go version -m /tmp/rbac-mini
 
 # Use Red Hat UBI Micro as the minimal supported runtime image.

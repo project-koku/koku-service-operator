@@ -19,31 +19,22 @@ CronJob all reuse that operator image and invoke `/usr/local/bin/rbac-mini`.
 
 ## Bumping the Mini commit
 
-[build/rbac-mini/go.mod](../../build/rbac-mini/go.mod) pins the Mini executable.
-The replacement maps Mini’s declared module name (`rbac-go`) to its GitHub
-repository. In a clean community build, Go downloads and verifies the pinned
-modules during `docker build .`. The downstream Konflux PR and push pipelines
-prefetch the same modules before building offline. Both images ship the
-result at `/usr/local/bin/rbac-mini`.
+[The Mini archive lockfile](../../build/rbac-mini/artifacts.lock.json) records the
+full Git commit in the download URL and the SHA-256 of that archive. Clean
+community builds fetch it during the image build. Both Konflux operator runs
+fetch and unpack it before Go dependency prefetch. Each project builds with its
+own `go.mod` and `go.sum` using the operator’s Red Hat Go 1.26 toolchain.
+Konflux includes the source archive in the final prefetch input for the SBOM.
 
-1. Pick a Mini commit that builds with the operator’s Red Hat Go toolset
-   (`GOTOOLCHAIN=local`) and supports native FIPS (`--fips-status`).
-2. From the operator repository root, resolve the commit to a Go version
-   and update the pin and checksums.
-
-   ```bash
-   commit='REPLACE_WITH_MINI_COMMIT'
-   version=$(go list -m -f '{{.Version}}' github.com/project-koku/rbac-mini@"$commit")
-   go -C build/rbac-mini mod edit -replace="rbac-go=github.com/project-koku/rbac-mini@$version"
-   go -C build/rbac-mini mod tidy
-   ```
-
-3. Run `make docker-build` and `make verify-fips` with the same `IMG`.
-   This checks the manager, wait-for, and Mini binaries.
+1. Choose a Mini commit compatible with the pinned builder and native FIPS.
+2. Replace the commit in the lockfile URL, download that exact archive, and
+   update the checksum with the output of `sha256sum rbac-mini.tar.gz`.
+3. Run `make docker-build` and `make verify-fips` with the same `IMG`
+   to check the manager, wait-for, and Mini binaries.
 
 ### Local Mini override (optional)
 
-Default builds use the committed module pin. To test unpublished changes,
+Default builds use the pinned archive. To test unpublished changes,
 point the build at a local checkout of Mini or a fork.
 
 ```bash
@@ -54,7 +45,7 @@ make crc-operator-image RBAC_MINI_LOCAL_DIR=../rbac-mini
 `make docker-buildx` also runs `prepare-rbac-mini-src`, so the same
 `RBAC_MINI_LOCAL_DIR` override applies on the multi-arch path. Leaving it
 unset clears any previously staged `rbac-mini-src/` contents and uses the
-committed module pin.
+pinned archive.
 
 ## Sizing (COST-8625)
 
