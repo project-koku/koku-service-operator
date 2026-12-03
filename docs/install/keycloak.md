@@ -365,6 +365,47 @@ OpenShift service CA) in addition to the system trust store when
 `spec.auth.keycloak.url` is `https://`, so a private-CA Keycloak does not need
 `insecureSkipVerify`.
 
+## Native Mini principal provisioning
+
+With `spec.rbac.backend: go`, enable principal provisioning before testing
+first-admin access or assigning a newly created user to an RBAC group. A valid
+JWT authenticates the user; Mini's application grants also require the stored
+principal. The operator runs `/usr/local/bin/rbac-mini sync` for this backend.
+
+The Keycloak sync client must have `fullScopeAllowed: false`, the read-only
+`realm-management` roles `view-users`, `query-users`, and `view-realm` assigned
+to its service-account user **and** allowed in the client's role-scope mappings.
+Attach both built-in client scopes as defaults:
+
+- `roles`, to emit the scoped role claims.
+- `kc-admin-api`, to emit the Admin API URL audience and scope required by
+  current Keycloak. An audience of `realm-management` alone is insufficient.
+
+See the [Keycloak upgrade guide](https://www.keycloak.org/docs/latest/upgrading/index.html#_admin_rest_api_now_enforces_an_audience_check).
+The lab installer uses the current RHBK `stable-v26` channel and configures
+these scopes for new and existing sync clients. It does not require
+`realm-admin`, `manage-users`, or broad client scope.
+
+Copy the sync client's Secret into the application namespace, then configure:
+
+```yaml
+spec:
+  rbac:
+    backend: go
+    keycloakSync:
+      enabled: true
+      clientId: rbac-keycloak-sync
+      clientSecretRef:
+        name: keycloak-client-secret-rbac-sync
+        key: CLIENT_SECRET
+```
+
+After creating users and placing them in the appropriate `org-{orgId}` group,
+wait for a successful scheduled sync, or run an immediate Job from the
+operator-managed CronJob. Verify that the user appears in the unfiltered
+principal list before assigning roles. Keep assigning the `org-admin` realm
+role to intended administrators; provisioning does not replace that role.
+
 ## Upgrade note
 
 `spec.auth.keycloak.namespace` is removed. If a live CR still sets that field,

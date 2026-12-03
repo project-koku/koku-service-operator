@@ -9,6 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Stub curl is expected to fail; keep retry warnings off the test-scripts log.
 export LOG_LEVEL=ERROR
+original_path="$PATH"
 # shellcheck disable=SC1091
 source "${ROOT}/scripts/deploy-rhbk.sh"
 
@@ -294,4 +295,5 @@ if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2
   exit 1
 fi
+PATH="$original_path" python3 "${ROOT}/scripts/deploy-rhbk-sync_test.py"
 echo "deploy-rhbk_test: ok"
