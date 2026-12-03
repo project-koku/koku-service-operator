@@ -932,10 +932,6 @@ delete_keycloak_realm() {
   user="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.username}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   pass="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   host="$("$kubectl" get route keycloak -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null)" || true
-  if [[ -z "$user" || -z "$pass" || -z "$host" ]]; then
-    echo "  skipping realm deletion: keycloak-initial-admin secret or keycloak route not found in ${ns}"
-    return 0
-  fi
   local remaining_import
   "$kubectl" -n "$ns" delete keycloakrealmimport kubernetes-realm --ignore-not-found --wait=true --timeout=180s || return 1
   if ! remaining_import="$("$kubectl" -n "$ns" get keycloakrealmimport kubernetes-realm --ignore-not-found -o name)"; then
@@ -945,6 +941,20 @@ delete_keycloak_realm() {
   if [[ -n "$remaining_import" ]]; then
     echo "error: KeycloakRealmImport kubernetes-realm still exists in ${ns}" >&2
     return 1
+  fi
+  if [[ -z "$user" || -z "$pass" || -z "$host" ]]; then
+    local keycloak_ready
+    if ! keycloak_ready="$("$kubectl" -n "$ns" get keycloak keycloak --ignore-not-found \
+        -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)"; then
+      echo "error: could not check Keycloak readiness in ${ns} while admin credentials or route are missing; reset stopped" >&2
+      return 1
+    fi
+    if [[ "$keycloak_ready" == "True" ]]; then
+      echo "error: Keycloak is Ready but its admin secret or route is missing in ${ns}; cannot delete realm '${realm}'" >&2
+      return 1
+    fi
+    echo "  skipping realm deletion: Keycloak is not Ready and admin secret or route is missing in ${ns}"
+    return 0
   fi
   echo "  deleting Keycloak realm '${realm}'…"
   local tls=(-k)

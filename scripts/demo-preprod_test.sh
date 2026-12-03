@@ -1576,6 +1576,40 @@ chmod +x "${kr}/curl"
 krfail="$(PATH="${kr}:${PATH}" RHBK_INSECURE_TLS=1 delete_keycloak_realm "${kr}/oc" keycloak kubernetes 2>&1)" && krf_rc=0 || krf_rc=$?
 assert_eq "$krf_rc" "1" "token failure fails the reset"
 assert_contains "$krfail" "could not obtain a Keycloak admin token" "token failure message is explicit"
+
+# A missing admin secret or route still removes the importer CR. If Keycloak is
+# Ready, reset must stop rather than claim the realm was deleted; if it is not
+# Ready, the missing realm can be skipped safely.
+for kr_ready in True False; do
+  kr_missing="$(mktemp -d)"
+  cat >"${kr_missing}/oc" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$KR_MISSING_LOG"
+case "$*" in
+  *"get keycloak keycloak"*) echo "$KR_MISSING_READY" ;;
+esac
+exit 0
+EOF
+  chmod +x "${kr_missing}/oc"
+  kr_missing_out="$(KR_MISSING_LOG="${kr_missing}/oc.log" KR_MISSING_READY="$kr_ready" \
+    PATH="${kr_missing}:${PATH}" delete_keycloak_realm "${kr_missing}/oc" keycloak kubernetes 2>&1)" \
+    && kr_missing_rc=0 || kr_missing_rc=$?
+  kr_missing_calls="$(cat "${kr_missing}/oc.log")"
+  assert_contains "$kr_missing_calls" "delete keycloakrealmimport kubernetes-realm --ignore-not-found --wait=true --timeout=180s" \
+    "missing admin data still removes the old realm import"
+  assert_contains "$kr_missing_calls" "get keycloakrealmimport kubernetes-realm --ignore-not-found -o name" \
+    "missing admin data still verifies the old realm import is gone"
+  if [[ "$kr_ready" == "True" ]]; then
+    assert_eq "$kr_missing_rc" "1" "Ready Keycloak with missing admin data fails reset"
+    assert_contains "$kr_missing_out" "Keycloak is Ready but its admin secret or route is missing" \
+      "Ready Keycloak failure explains why reset stopped"
+  else
+    assert_eq "$kr_missing_rc" "0" "non-Ready Keycloak with missing admin data can be skipped"
+    assert_contains "$kr_missing_out" "skipping realm deletion: Keycloak is not Ready" \
+      "non-Ready Keycloak skip is explicit"
+  fi
+  rm -rf "$kr_missing"
+done
 rm -rf "$kr"
 
 # Flag wiring: --uninstall plan, mutual exclusion, flow wiring (cluster-only
