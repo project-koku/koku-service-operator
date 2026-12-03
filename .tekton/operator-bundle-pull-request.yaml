@@ -1,0 +1,52 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  annotations:
+    build.appstudio.openshift.io/repo: https://github.com/project-koku/koku-service-operator?rev={{revision}}
+    build.appstudio.redhat.com/commit_sha: '{{revision}}'
+    build.appstudio.redhat.com/pull_request_number: '{{pull_request_number}}'
+    build.appstudio.redhat.com/target_branch: '{{target_branch}}'
+    pipelinesascode.tekton.dev/cancel-in-progress: "true"
+    pipelinesascode.tekton.dev/max-keep-runs: "3"
+    pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "main" &&
+      (
+        ".tekton/bundle-build-pipeline.yaml".pathChanged() ||
+        ".tekton/operator-bundle-pr.yaml".pathChanged() ||
+        "bundle/metadata/***".pathChanged() ||
+        "bundle/manifests/***".pathChanged() ||
+        "bundle.Dockerfile".pathChanged()
+      )
+  labels:
+    appstudio.openshift.io/application: costmanagement-service-operator
+    appstudio.openshift.io/component: costmanagement-service-operator-bundle
+    pipelines.appstudio.openshift.io/type: build
+  name: costmanagement-service-operator-bundle-on-pull-request
+  namespace: cost-mgmt-dev-tenant
+spec:
+  params:
+  - name: git-url
+    value: '{{source_url}}'
+  - name: revision
+    value: '{{revision}}'
+  - name: output-image
+    value: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/costmanagement-service-operator-bundle:on-pr-{{revision}}
+  - name: image-expires-after
+    value: 5d
+  - name: dockerfile
+    value: bundle.Dockerfile
+  - name: path-context
+    value: .
+  - name: hermetic
+    value: "true"
+  - name: build-source-image
+    value: "true"
+  - name: buildah-format
+    value: docker
+  pipelineRef:
+    name: bundle-build-pipeline
+  taskRunTemplate:
+    serviceAccountName: build-pipeline-costmanagement-service-operator-bundle
+  workspaces:
+  - name: git-auth
+    secret:
+      secretName: '{{ git_auth_secret }}'

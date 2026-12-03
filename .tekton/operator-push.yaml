@@ -1,0 +1,51 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  annotations:
+    build.appstudio.openshift.io/repo: https://github.com/project-koku/koku-service-operator?rev={{revision}}
+    build.appstudio.redhat.com/commit_sha: '{{revision}}'
+    build.appstudio.redhat.com/target_branch: '{{target_branch}}'
+    pipelinesascode.tekton.dev/cancel-in-progress: "false"
+    pipelinesascode.tekton.dev/max-keep-runs: "3"
+    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "main"
+  labels:
+    appstudio.openshift.io/application: costmanagement-service-operator
+    appstudio.openshift.io/component: costmanagement-service-operator
+    pipelines.appstudio.openshift.io/type: build
+  name: costmanagement-service-operator-on-push
+  namespace: cost-mgmt-dev-tenant
+spec:
+  params:
+  - name: git-url
+    value: '{{source_url}}'
+  - name: revision
+    value: '{{revision}}'
+  - name: output-image
+    value: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/costmanagement-service-operator:{{revision}}
+  - name: dockerfile
+    value: Dockerfile
+  - name: path-context
+    value: .
+  - name: hermetic
+    value: "true"
+  - name: build-source-image
+    value: "true"
+  - name: prefetch-input
+    # EC hermeto_attribution_required needs gomod (rpm alone is not enough for Go SBOMs)
+    value: '[{"type": "rpm", "path": "."}, {"type": "gomod", "path": "."}]'
+  - name: prefetch-dev-package-managers-enabled
+    value: "true"
+  - name: build-platforms
+    value:
+      - linux/x86_64
+      - linux/arm64
+  - name: buildah-format
+    value: docker
+  pipelineRef:
+    name: operator-build-pipeline
+  taskRunTemplate:
+    serviceAccountName: build-pipeline-costmanagement-service-operator
+  workspaces:
+  - name: git-auth
+    secret:
+      secretName: '{{ git_auth_secret }}'
