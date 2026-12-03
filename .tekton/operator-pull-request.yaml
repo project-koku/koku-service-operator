@@ -25,9 +25,6 @@ spec:
     value: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/costmanagement-service-operator:on-pr-{{revision}}
   - name: image-expires-after
     value: 5d
-  - name: build-platforms
-    value:
-    - linux/x86_64
   - name: dockerfile
     value: Dockerfile
   - name: path-context

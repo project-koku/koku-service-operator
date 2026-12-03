@@ -56,6 +56,7 @@ spec:
   - default: "true"
     description: Use the package registry proxy when prefetching dependencies
     name: enable-package-registry-proxy
+    type: string
   - default: .
     description: Target directories in component's source code to scan with SAST
       tools. Multiple values should be separated with commas.
@@ -77,14 +78,9 @@ spec:
     default: docker
     type: string
     description: The format for the resulting image's mediaType. Valid values are oci or docker.
-  - name: sast-target-dirs
-    type: string
-    default: .
-    description: Target directories to scan with SAST tools. Multiple values should be separated with commas.
-  - name: enable-package-registry-proxy
-    default: 'true'
-    description: Use the package registry proxy when prefetching dependencies
-    type: string
+  - name: build-platforms
+    type: array
+    description: Platforms to build and scan.
   - name: source-date-epoch
     type: string
     default: ''
@@ -301,7 +297,12 @@ spec:
       operator: in
       values:
       - "false"
-  - name: roxctl-scan
+  - matrix:
+      params:
+      - name: image-platform
+        value:
+        - $(params.build-platforms)
+    name: roxctl-scan
     params:
     - name: image-digest
       value: $(tasks.build-image-index.results.IMAGE_DIGEST)
