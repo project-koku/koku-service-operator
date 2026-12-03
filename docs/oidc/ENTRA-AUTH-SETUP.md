@@ -96,7 +96,7 @@ Verify that Keycloak displays the same redirect URI registered in Entra. If the 
 ## Run the Cost check
 
 1. Open the Cost UI in a fresh browser session and choose **Microsoft Entra ID**. Verify that the browser goes through the selected tenant's sign-in and returns to Keycloak.
-2. Look up the linked account in **kubernetes → Users**. If the Cost callback returns an error about an unverified email, check email verification on this Keycloak user. Confirm the test address before marking it verified, then start a fresh login. Entra's `email` and `preferred_username` claims can change. Use the normal Keycloak account linking flow and keep authorization tied to the Cost identity. See the [Entra ID token claim reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference).
+2. Look up the linked account in **kubernetes → Users**. If the Cost callback returns HTTP 500, use the [callback troubleshooting steps](#cost-callback-returns-http-500) before setting up the Cost principal.
 3. Set the user's **Attributes** to the lab tenant values `org_id=1234567` and `account_number=7890123`. Add the user to the top-level **Groups** entry `/org-1234567` and leave `org-admin` unassigned. Sign out and back in to refresh the Keycloak token. The user attributes affect the login token and the group membership controls which users the sync imports.
 4. From the guide branch, configure the dedicated sync client with [the setup helper](../../scripts/oidc/configure-keycloak-rbac-mini.py). Enable the sync on the CMSC with the client Secret written by the helper. The default schedule is every 15 minutes. After saving the user's group membership, run one job for an immediate check. See the [Keycloak and rbac-mini guide](KEYCLOAK-RBAC-MINI.md).
 
@@ -116,8 +116,20 @@ oc --context="$CTX" -n "$NS" wait --for=condition=complete "job/$JOB" --timeout=
 
 5. Using the separate Cost org-admin, confirm the principal appears in User Access and has no Cost permissions. Assign a Cost RBAC group with the appropriate role, then sign in as the Entra user again to verify access.
 
+## Cost callback returns HTTP 500
+
+Check the Cost UI oauth2-proxy logs for `email in id_token ... isn't verified`. This command counts matching errors without printing addresses or callback parameters.
+
+```bash
+oc --context="$CTX" -n "$NS" logs "deploy/$CMSC-ui" -c oauth-proxy --since=15m |
+  rg -c "email in id_token .*isn't verified"
+```
+
+This error means oauth2-proxy rejected the verification flag on the ID token issued by Keycloak. In **kubernetes → Users**, open the account linked to the `entra` provider and check **Email verified**. Use Keycloak's email verification flow if SMTP is configured. On the disposable lab without SMTP, confirm the tester controls the address and enable **Email verified** only on that test user. Keep **Trust Email** off on the Entra provider and keep the proxy's email check enabled. Start a new sign-in from the Cost UI to obtain a fresh token. See the [Keycloak user administration guide](https://www.keycloak.org/docs/latest/server_admin/) and the [Entra ID token claim reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference).
+
 ## ClusterBot evidence from 2026-12-03
 
 - OpenShift 4.22.24 ran operator commit `220b32a` with the embedded Go backend. Koku and RBAC migrations completed, the CMSC reached `Available=True` and `UIReady=True`, and the baseline Keycloak sync completed. Demo tenant bootstrap, data retention, and currency list checks passed.
 - A single tenant Entra Web app was registered and the exact broker redirect was visible in the Azure portal. The live Keycloak broker used signature validation, PKCE S256, and tenant-specific discovery.
-- With the lab ingress CA, the Cost UI reached the Keycloak login page. The Entra option returned HTTP 303 to the expected Entra authorization endpoint with the configured client, exact redirect, and PKCE S256. The redirect check stopped before interactive sign-in. Browser login, user sync, and Cost role assignment remained to be verified.
+- With the lab ingress CA, the Cost UI reached the Keycloak login page. The Entra option returned HTTP 303 to the expected Entra authorization endpoint with the configured client, exact redirect, and PKCE S256.
+- Interactive Entra sign-in created the linked Keycloak user. The Cost UI returned HTTP 500 at `/oauth2/callback` and the oauth2-proxy logs reported an unverified email. The linked user's `emailVerified` flag was false, and the lab realm had no SMTP configured. A fresh login after verifying the address, user sync, and Cost role assignment remained to be checked.
