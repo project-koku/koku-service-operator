@@ -19,36 +19,32 @@ CronJob all reuse that operator image and invoke `/usr/local/bin/rbac-mini`.
 
 ## Bumping the Mini commit
 
-The operator Dockerfile pins Mini with build args (defaults in `Dockerfile`):
+[build/rbac-mini/go.mod](../../build/rbac-mini/go.mod) pins the Mini executable.
+The replacement maps Mini’s declared module name (`rbac-go`) to its GitHub
+repository. In a clean community build, Go downloads and verifies the pinned
+modules during `docker build .`. The downstream Konflux PR and push pipelines
+prefetch the same modules before building offline. Both images ship the
+result at `/usr/local/bin/rbac-mini`.
 
-```dockerfile
-ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
-ARG RBAC_MINI_REF=<git-sha>
-```
+1. Pick a Mini commit that builds with the operator’s Red Hat Go toolset
+   (`GOTOOLCHAIN=local`) and supports native FIPS (`--fips-status`).
+2. From the operator repository root, resolve the commit to a Go version
+   and update the pin and checksums.
 
-The Mini commit must build under the operator’s Red Hat go-toolset **1.26.x**
-with `GOTOOLCHAIN=local` (so `go.mod` must be `go 1.26.x`, not 1.27+) and must
-include native FIPS (`cmd/rbac-go/fips.go`, `--fips-status`).
+   ```bash
+   commit='REPLACE_WITH_MINI_COMMIT'
+   version=$(go list -m -f '{{.Version}}' github.com/project-koku/rbac-mini@"$commit")
+   go -C build/rbac-mini mod edit -replace="rbac-go=github.com/project-koku/rbac-mini@$version"
+   go -C build/rbac-mini mod tidy
+   ```
 
-To adopt a new Mini:
-
-1. Pick a known-good Mini commit (CI green on Mini; includes native FIPS).
-   Prefer merging Mini FIPS first, then bump this pin.
-2. Change `ARG RBAC_MINI_REF=...` in the operator `Dockerfile`.
-3. Rebuild the operator image (`make docker-build`) and run `make verify-fips`
-   (checks `/manager`, `/wait-for`, and `/usr/local/bin/rbac-mini`).
-4. Ship the new operator release — customers get the new Mini only when they
-   upgrade the operator.
-
-Override the clone source for a fork with
-`--build-arg RBAC_MINI_REPO=https://github.com/<org>/rbac-mini`
-and `--build-arg RBAC_MINI_REF=<sha>`.
+3. Run `make docker-build` and `make verify-fips` with the same `IMG`.
+   This checks the manager, wait-for, and Mini binaries.
 
 ### Local Mini override (optional)
 
-Default builds `git clone` the pinned `RBAC_MINI_REF`. An adjacent
-`../rbac-mini` checkout is **not** staged automatically. To build from a
-local checkout instead (unpushed Mini changes), pass the path explicitly:
+Default builds use the committed module pin. To test unpublished changes,
+point the build at a local checkout of Mini or a fork.
 
 ```bash
 make docker-build IMG=... RBAC_MINI_LOCAL_DIR=../rbac-mini
@@ -58,7 +54,7 @@ make crc-operator-image RBAC_MINI_LOCAL_DIR=../rbac-mini
 `make docker-buildx` also runs `prepare-rbac-mini-src`, so the same
 `RBAC_MINI_LOCAL_DIR` override applies on the multi-arch path. Leaving it
 unset clears any previously staged `rbac-mini-src/` contents and uses the
-Dockerfile git pin.
+committed module pin.
 
 ## Sizing (COST-8625)
 

@@ -35,13 +35,11 @@ RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -tags=no_openssl,na
 RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -tags=no_openssl,nativefips -o /tmp/wait-for ./cmd/wait-for/
 RUN go version -m /tmp/manager /tmp/wait-for
 
-# Build rbac-mini at a pinned commit for spec.rbac.backend: go (COST-8610).
-# Same FIPS contract as manager/wait-for (RH go-toolset 1.26 + GOTOOLCHAIN=local).
-# Mini go.mod must be <= builder Go (1.26.x) and include native FIPS
-# (cmd/rbac-go/fips.go). How to bump: docs/development/rbac-backend-go.md.
-#
-# Optional local override: `make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini`
-# stages sources into rbac-mini-src/ and skips git clone.
+# Build rbac-mini for spec.rbac.backend: go in both operator images (COST-8610).
+# Upstream Go builds download the version pinned in build/rbac-mini/go.mod and
+# verify it against go.sum. Konflux provides those same modules from prefetch.
+# Keep Mini compatible with the Red Hat toolchain and native FIPS settings below.
+# See docs/development/rbac-backend-go.md when updating the pin.
 FROM registry.access.redhat.com/ubi9/go-toolset:1.26.10-1792592174 AS rbac-mini-build
 
 ENV CGO_ENABLED=0 \
@@ -51,30 +49,17 @@ ENV CGO_ENABLED=0 \
 
 ARG TARGETOS
 ARG TARGETARCH
-ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
-# Pin: rbac-mini main after COST-8184 seed roles (PR #9). The previous pin
-# 2f4ba4f (PR #2 / COST-8610) became unreachable when rbac-mini's history was
-# rewritten, so fresh clones cannot check it out — keep this at a commit
-# reachable from a branch.
-ARG RBAC_MINI_REF=002253b401b788b5f0635df263b6ca8ff5ccbc96
 
-# Makefile always creates rbac-mini-src/ (local tree or .gitkeep placeholder).
-# Local tree has go.mod → build that. Otherwise clone the pin into a fresh dir
-# (placeholder .gitkeep would make `git clone .` fail).
+WORKDIR /workspace/rbac-mini
+COPY build/rbac-mini/go.mod build/rbac-mini/go.sum ./
+# `make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini` stages a local checkout.
+# Release builds use the tracked .gitkeep placeholder and select the module pin.
 COPY rbac-mini-src/ /tmp/rbac-mini-context/
-# -buildvcs=false: tree may lack a usable .git identity inside the builder.
-# Outputs stay under /tmp (writable by the go-toolset non-root UID).
-RUN if [ -f /tmp/rbac-mini-context/go.mod ]; then \
-      echo "Building rbac-mini from build-context rbac-mini-src/" \
-      && SRC=/tmp/rbac-mini-context; \
-    else \
-      echo "Cloning rbac-mini @$RBAC_MINI_REF" \
-      && git clone "$RBAC_MINI_REPO" /tmp/rbac-mini-src \
-      && git -C /tmp/rbac-mini-src checkout --detach "$RBAC_MINI_REF" \
-      && SRC=/tmp/rbac-mini-src; \
+RUN package=rbac-go/cmd/rbac-go \
+ && if [ -f /tmp/rbac-mini-context/go.mod ]; then \
+      cd /tmp/rbac-mini-context && package=./cmd/rbac-go; \
     fi \
- && cd "$SRC" \
- && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -a -tags=no_openssl,nativefips -o /tmp/rbac-mini ./cmd/rbac-go \
+ && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -a -tags=no_openssl,nativefips -o /tmp/rbac-mini "$package" \
  && go version -m /tmp/rbac-mini
 
 # Use Red Hat UBI Micro as the minimal supported runtime image.

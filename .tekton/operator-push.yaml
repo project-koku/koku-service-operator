@@ -31,10 +31,7 @@ spec:
   - name: build-source-image
     value: "true"
   - name: prefetch-input
-    # EC hermeto_attribution_required needs gomod (rpm alone is not enough for Go SBOMs)
-    value: '[{"type": "rpm", "path": "."}, {"type": "gomod", "path": "."}]'
-  - name: prefetch-dev-package-managers-enabled
-    value: "true"
+    value: '[{"type": "gomod", "path": "."}, {"type": "gomod", "path": "build/rbac-mini"}]'
   - name: build-platforms
     value:
       - linux/x86_64

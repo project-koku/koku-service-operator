@@ -181,6 +181,25 @@ spec:
       value: $(params.image-expires-after)
     - name: COMMIT_SHA
       value: $(tasks.clone-repository.results.commit)
+    # Keep version and OpenShift support aligned with the released bundle.
+    - name: LABELS
+      value:
+      - name=costmanagement/costmanagement-service-operator-bundle
+      - com.redhat.component=costmanagement-service-operator-bundle-container
+      - io.k8s.display-name=Cost Management Service Operator Bundle
+      - summary=Red Hat Cost Management Service Operator Bundle
+      - description=OLM bundle for installing and upgrading the Red Hat Cost Management Service Operator.
+      - io.k8s.description=OLM bundle for installing and upgrading the Red Hat Cost Management Service Operator.
+      - com.redhat.delivery.operator.bundle=true
+      - com.redhat.delivery.appregistry=false
+      - com.redhat.openshift.versions=v4.22
+      - cpe=cpe:/a:redhat:cost_management_on_premise:1::el9
+      - version=0.0.1
+      - release=$(tasks.clone-repository.results.commit-timestamp)
+      - distribution-scope=public
+      - vendor=Red Hat, Inc.
+      - maintainer=Cost Management <cost-mgmt@redhat.com>
+      - url=https://docs.redhat.com/en/documentation/cost_management_service/1-latest/html/getting_started_with_cost_management/index
     - name: BUILD_ARGS
       value:
       - $(params.build-args[*])
