@@ -217,9 +217,9 @@ spec:
         # Keep Mini's Git origin and revision available to the Go SBOM generator.
         tar -cf /tmp/mini.tar .
         mkdir .operator-source
-        tar -xf /prefetch/operator.tar -C .operator-source
+        tar --no-same-owner -xf /prefetch/operator.tar -C .operator-source
         test -z "$(find .operator-source/rbac-mini-src -mindepth 1 ! -name .gitkeep -print -quit)"
-        tar -xf /tmp/mini.tar -C .operator-source/rbac-mini-src
+        tar --no-same-owner -xf /tmp/mini.tar -C .operator-source/rbac-mini-src
     - name: SCRIPT_ARTIFACT_RELATIVE_PATH
       value: .operator-source
     - name: ociStorage
