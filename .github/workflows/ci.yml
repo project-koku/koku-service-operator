@@ -242,7 +242,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Verify both binaries use native FIPS
+      - name: Verify native FIPS for manager, wait-for, and rbac-mini
         id: verify-fips
         env:
           CANDIDATE_DIGEST: ${{ steps.operator-build.outputs.digest }}
