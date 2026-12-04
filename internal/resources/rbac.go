@@ -175,7 +175,29 @@ func rbacAPIArgs(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 	}
 }
 
-// RBACAPIDeployment builds the RBAC Gunicorn API Deployment.
+// rbacGoAPIResources are the sizing defaults for the rbac-api container when
+// spec.rbac.backend is go (COST-8625). rbac-mini measured 7 MiB idle and
+// ~20 MiB peak (rbac-mini doc/LOADTEST.md Footprint), vs ~2.1 GiB for the
+// gunicorn insights-rbac. 64Mi request is ~3x the peak and inside the 50-100Mi
+// band; the 128Mi limit leaves headroom for Go GC and bursts. CPU keeps the
+// Django-era 250m/500m until a soak justifies lowering it.
+// Basis and override: rbac-mini doc/OPERATOR-SWAP.md "RBAC API resource sizing".
+func rbacGoAPIResources() corev1.ResourceRequirements {
+	return res("250m", "500m", "64Mi", "128Mi")
+}
+
+// rbacAPIResources resolves the rbac-api container resources: explicit
+// spec.rbac.api.resources wins for both backends; otherwise the go backend
+// gets the Mini-sized defaults and django keeps the profile table entry.
+func rbacAPIResources(cfg *costv1alpha1.CostManagementServiceConfig, explicit corev1.ResourceRequirements) corev1.ResourceRequirements {
+	if RBACBackendIsGo(cfg) && len(explicit.Requests) == 0 && len(explicit.Limits) == 0 {
+		return rbacGoAPIResources()
+	}
+	return ProfileResources(cfg, WorkloadRBACAPI, explicit)
+}
+
+// RBACAPIDeployment builds the RBAC API Deployment (gunicorn for django,
+// rbac-mini serve for go).
 // Koku delegates all permission checks to this service via HTTP.
 func RBACAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deployment {
 	spec := cfg.Spec.RBAC
@@ -226,7 +248,7 @@ func RBACAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 							ProbeHandler:        corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/api/rbac/v1/status/", Port: intstr.FromString("http")}},
 							InitialDelaySeconds: 15, PeriodSeconds: 10, TimeoutSeconds: 5, FailureThreshold: 3,
 						},
-						Resources:       ProfileResources(cfg, WorkloadRBACAPI, spec.API.Resources),
+						Resources:       rbacAPIResources(cfg, spec.API.Resources),
 						VolumeMounts:    mounts,
 						SecurityContext: rbacAppContainerSC(),
 					}},
