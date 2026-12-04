@@ -8,11 +8,11 @@ import (
 
 func TestDatabaseStatefulSet_SCLContract(t *testing.T) {
 	cfg := testCfg()
-	cfg.Spec.Database.Image.Repository = "quay.io/sclorg/postgresql-16-c10s"
-	cfg.Spec.Database.Image.Tag = "c10s"
+	cfg.Spec.Database.Image.Repository = "quay.io/sclorg/postgresql-16-c9s"
+	cfg.Spec.Database.Image.Tag = "c9s"
 	sts := DatabaseStatefulSet(cfg)
 	c := sts.Spec.Template.Spec.Containers[0]
-	if c.Image != "quay.io/sclorg/postgresql-16-c10s:c10s" {
+	if c.Image != "quay.io/sclorg/postgresql-16-c9s:c9s" {
 		t.Errorf("image = %q", c.Image)
 	}
 
