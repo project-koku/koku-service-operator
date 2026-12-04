@@ -19,22 +19,18 @@ CronJob all reuse that operator image and invoke `/usr/local/bin/rbac-mini`.
 
 ## Bumping the Mini commit
 
-[The Mini archive lockfile](../../build/rbac-mini/artifacts.lock.json) records the
-full Git commit in the download URL and the SHA-256 of that archive. Clean
-community builds fetch it during the image build. Both Konflux operator runs
-fetch and unpack it before Go dependency prefetch. Each project builds with its
-own `go.mod` and `go.sum` using the operator’s Red Hat Go 1.26 toolchain.
-Konflux includes the source archive in the final prefetch input for the SBOM.
+Update only `ARG RBAC_MINI_REF` in the [Dockerfile](../../Dockerfile) to the
+full 40-character Mini commit. Choose a revision compatible with the Red Hat
+Go 1.26 builder and native FIPS. A clean community build clones that commit.
+Konflux reads the pin before Go prefetch, clones Mini, and stages its sources
+in `rbac-mini-src/`. Both builds use Mini’s own `go.mod` and `go.sum`.
 
-1. Choose a Mini commit compatible with the pinned builder and native FIPS.
-2. Replace the commit in the lockfile URL, download that exact archive, and
-   update the checksum with the output of `sha256sum rbac-mini.tar.gz`.
-3. Run `make docker-build` and `make verify-fips` with the same `IMG`
-   to check the manager, wait-for, and Mini binaries.
+Run `make docker-build` and `make verify-fips` with the same `IMG` to check
+the manager, wait-for, and Mini binaries.
 
 ### Local Mini override (optional)
 
-Default builds use the pinned archive. To test unpublished changes,
+Default builds use the Dockerfile pin. To test unpublished changes,
 point the build at a local checkout of Mini or a fork.
 
 ```bash
@@ -45,7 +41,7 @@ make crc-operator-image RBAC_MINI_LOCAL_DIR=../rbac-mini
 `make docker-buildx` also runs `prepare-rbac-mini-src`, so the same
 `RBAC_MINI_LOCAL_DIR` override applies on the multi-arch path. Leaving it
 unset clears any previously staged `rbac-mini-src/` contents and uses the
-pinned archive.
+Dockerfile pin.
 
 ## Sizing (COST-8625)
 
