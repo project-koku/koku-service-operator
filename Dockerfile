@@ -65,8 +65,15 @@ COPY rbac-mini-src/ /tmp/rbac-mini-context/
 # -buildvcs=false: tree may lack a usable .git identity inside the builder.
 # Outputs stay under /tmp (writable by the go-toolset non-root UID).
 RUN if [ -f /tmp/rbac-mini-context/go.mod ]; then \
-      echo "Building rbac-mini from build-context rbac-mini-src/" \
-      && SRC=/tmp/rbac-mini-context; \
+      SRC=/tmp/rbac-mini-context; \
+      if [ -f "$SRC/.konflux-staged" ]; then \
+        staged_ref=$(git -C "$SRC" -c safe.directory="$SRC" rev-parse HEAD) \
+        && staged_repo=$(git -C "$SRC" -c safe.directory="$SRC" config --local --get remote.origin.url) \
+        && [ "$RBAC_MINI_REF" = "$staged_ref" ] \
+        && [ "$RBAC_MINI_REPO" = "$staged_repo" ] \
+        || { echo "Konflux Mini checkout does not match RBAC_MINI_REF and RBAC_MINI_REPO. Set the Mini pin in the Dockerfile." >&2; exit 1; }; \
+      fi; \
+      echo "Building rbac-mini from build-context rbac-mini-src/"; \
     else \
       echo "Cloning rbac-mini @$RBAC_MINI_REF" \
       && git clone --no-recurse-submodules "$RBAC_MINI_REPO" /tmp/rbac-mini-src \

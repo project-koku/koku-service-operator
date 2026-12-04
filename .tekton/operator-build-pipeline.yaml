@@ -223,6 +223,8 @@ spec:
         tar --no-same-owner -xf /prefetch/operator.tar -C .operator-source
         test -z "$(find .operator-source/rbac-mini-src -mindepth 1 ! -name .gitkeep -print -quit)"
         tar --no-same-owner -xf /tmp/mini.tar -C .operator-source/rbac-mini-src
+        # The Dockerfile checks the effective build arguments against this checkout.
+        touch .operator-source/rbac-mini-src/.konflux-staged
     - name: SCRIPT_ARTIFACT_RELATIVE_PATH
       value: .operator-source
     - name: ociStorage

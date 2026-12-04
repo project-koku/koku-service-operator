@@ -24,6 +24,8 @@ full 40-character Mini commit. Choose a revision compatible with the Red Hat
 Go 1.26 builder and native FIPS. A clean community build clones that commit.
 Konflux reads the pin before Go prefetch, clones Mini, and stages its sources
 in `rbac-mini-src/`. Both builds use Mini’s own `go.mod` and `go.sum`.
+Konflux rejects build arguments that select a different Mini checkout. Update
+`RBAC_MINI_REF` or `RBAC_MINI_REPO` in the Dockerfile to change what Konflux builds.
 
 Run `make docker-build` and `make verify-fips` with the same `IMG` to check
 the manager, wait-for, and Mini binaries.
