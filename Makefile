@@ -216,13 +216,13 @@ run: manifests generate fmt vet ## Run a controller from your host (pins cache v
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # Optional path to a local rbac-mini checkout. When set, docker-build stages it
-# into rbac-mini-src/ so the Dockerfile skips git clone of RBAC_MINI_REF.
+# into rbac-mini-src/ for the Dockerfile to build.
 # Example: make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini
-# Leave empty to use the Dockerfile git pin (preferred for release/CRC smoke).
+# Leave empty to use the Dockerfile RBAC_MINI_REF.
 RBAC_MINI_LOCAL_DIR ?=
 
 .PHONY: prepare-rbac-mini-src
-prepare-rbac-mini-src: ## Stage rbac-mini-src/ for Dockerfile (local tree or empty → git clone).
+prepare-rbac-mini-src: ## Stage an optional local Mini checkout for the image build.
 	@mkdir -p rbac-mini-src
 	@# Keep tracked .gitkeep; remove any previously staged Mini sources.
 	@find rbac-mini-src -mindepth 1 ! -name '.gitkeep' -exec rm -rf {} +
@@ -236,7 +236,7 @@ prepare-rbac-mini-src: ## Stage rbac-mini-src/ for Dockerfile (local tree or emp
 			--exclude .git --exclude rbac.db --exclude coverage.out --exclude bin/ \
 			"$(RBAC_MINI_LOCAL_DIR)/" rbac-mini-src/; \
 	else \
-		echo "rbac-mini-src/ empty — Dockerfile will git clone RBAC_MINI_REF"; \
+		echo "Using the Dockerfile RBAC_MINI_REF"; \
 	fi
 
 .PHONY: docker-build

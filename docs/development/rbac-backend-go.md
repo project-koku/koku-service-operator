@@ -19,36 +19,28 @@ CronJob all reuse that operator image and invoke `/usr/local/bin/rbac-mini`.
 
 ## Bumping the Mini commit
 
-The operator Dockerfile pins Mini with build args (defaults in `Dockerfile`):
+1. Pick a Mini commit with passing CI and native FIPS support
+   (`cmd/rbac-go/fips.go` and `--fips-status`). The builder uses
+   `GOTOOLCHAIN=local`, so Mini's `go.mod` must be compatible with the Go
+   version in the Red Hat Go toolset image pinned in the Dockerfile.
+2. Set `ARG RBAC_MINI_REF` in the [Dockerfile](../../Dockerfile) to the full
+   40-character commit SHA.
+3. Run `make docker-build` and `make verify-fips` with the same `IMG` to
+   check the manager, wait-for, and Mini binaries.
+4. Ship the updated operator image. Customers get the new Mini binary when
+   they upgrade the operator.
 
-```dockerfile
-ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
-ARG RBAC_MINI_REF=<git-sha>
-```
-
-The Mini commit must build under the operator’s Red Hat go-toolset **1.26.x**
-with `GOTOOLCHAIN=local` (so `go.mod` must be `go 1.26.x`, not 1.27+) and must
-include native FIPS (`cmd/rbac-go/fips.go`, `--fips-status`).
-
-To adopt a new Mini:
-
-1. Pick a known-good Mini commit (CI green on Mini; includes native FIPS).
-   Prefer merging Mini FIPS first, then bump this pin.
-2. Change `ARG RBAC_MINI_REF=...` in the operator `Dockerfile`.
-3. Rebuild the operator image (`make docker-build`) and run `make verify-fips`
-   (checks `/manager`, `/wait-for`, and `/usr/local/bin/rbac-mini`).
-4. Ship the new operator release — customers get the new Mini only when they
-   upgrade the operator.
-
-Override the clone source for a fork with
-`--build-arg RBAC_MINI_REPO=https://github.com/<org>/rbac-mini`
-and `--build-arg RBAC_MINI_REF=<sha>`.
+A clean community build clones the pinned commit. Konflux reads the Dockerfile
+pin before Go prefetch and stages the checkout in `rbac-mini-src/`. Both builds
+use Mini's own `go.mod` and `go.sum`. Konflux rejects build arguments that select
+a different commit or repository. To change what Konflux builds, update
+`RBAC_MINI_REF` or `RBAC_MINI_REPO` in the Dockerfile.
 
 ### Local Mini override (optional)
 
-Default builds `git clone` the pinned `RBAC_MINI_REF`. An adjacent
-`../rbac-mini` checkout is **not** staged automatically. To build from a
-local checkout instead (unpushed Mini changes), pass the path explicitly:
+Default builds use the Dockerfile pin. To test unpublished changes, set
+`RBAC_MINI_LOCAL_DIR` explicitly, even if the Mini checkout is next to the
+operator repository.
 
 ```bash
 make docker-build IMG=... RBAC_MINI_LOCAL_DIR=../rbac-mini
@@ -58,7 +50,17 @@ make crc-operator-image RBAC_MINI_LOCAL_DIR=../rbac-mini
 `make docker-buildx` also runs `prepare-rbac-mini-src`, so the same
 `RBAC_MINI_LOCAL_DIR` override applies on the multi-arch path. Leaving it
 unset clears any previously staged `rbac-mini-src/` contents and uses the
-Dockerfile git pin.
+Dockerfile pin.
+
+To build directly from a remote fork outside Konflux, use a clean build context
+with only `.gitkeep` in `rbac-mini-src/`. Set `MINI_SHA` to the full commit
+SHA and replace `ORG` with the fork's owner.
+
+```bash
+docker build \
+  --build-arg RBAC_MINI_REPO=https://github.com/ORG/rbac-mini \
+  --build-arg RBAC_MINI_REF="$MINI_SHA" .
+```
 
 ## Sizing (COST-8625)
 
