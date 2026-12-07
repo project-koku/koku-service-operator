@@ -71,10 +71,30 @@ Target shared configuration is applied after quiescence.
 Koku, optional ROS and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
-Migration identity includes image, command, database/input references and seed
-revision. Runtime-only settings (object storage, cache, Kafka, schedules, retention,
-logging) and helper-image changes do not invalidate successful migrations; they roll
-out without maintenance. Unknown environment inputs still count.
+Migration identity includes image, command, database bindings (name and credential
+references) / input references and seed revision. Runtime-only settings (object storage,
+cache, Kafka, the **database host and port**, schedules, retention, logging) and
+helper-image changes do not invalidate successful migrations; they roll out without
+maintenance. Unknown environment inputs still count.
+
+### Migration identity
+
+The database host and port (`DATABASE_SERVICE_HOST/PORT`, `DATABASE_HOST/PORT`,
+`DB_HOST/PORT`) are infrastructure pointers, not schema inputs (COST-8548; see
+`migrationRuntimeOnlyEnv` in `internal/resources/migration_identity.go`). Editing
+them — a failover, a DNS move, a bundled/external switch, or an unreachable address
+under test — must not plan a quiesced migration upgrade, and restoring the original
+host must not leave one dangling. A change that points the database elsewhere is
+reported by the ordinary dependency gate (`DatabaseReady=False`/`DatabaseUnreachable`,
+`Available=False`/`DependencyNotReady`) on the still-serving revision; it does not
+stop `koku-api`. Migrations are idempotent and rerun on an application image,
+command, seed or database-binding change, never on a connection move.
+
+Consequence: a database restored from an older snapshot is **not** re-migrated by
+repointing the CR at it. Repair it through the recovery path below (`Retry` replays
+the migrations after writer exclusion; `ResumePrevious` attests an externally
+restored source). Operators upgrading from a build that still hashed the host see
+one idempotent migration re-run, because the recorded revision identity changes once.
 Mounted migration input changes require a script/seed revision.
 If a replacement operator changes those execution inputs during a saved
 operation, execution stops before target ConfigMaps or Jobs are changed. The

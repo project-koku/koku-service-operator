@@ -51,7 +51,7 @@ With no extra env vars beyond `E2E_CLUSTER=1`:
 | OP-E2E-001/004 (pause halts drift) | OP-E2E-005 (needs `E2E_KOKU_UPGRADE_TAG`) |
 | OP-E2E-002 (resume + drift correction) | OP-E2E-006 (needs `E2E_RBAC_UPGRADE_TAG`) |
 | OP-E2E-003 (drift correction) | OP-E2E-007b / 008b (need `E2E_BUNDLED_INFRA_PROBE=1`) |
-| OP-E2E-005b (downgrade gating, ~10–20 min) | OP-E2E-009 (blocked on COST-7694) |
+| OP-E2E-005b (downgrade gating + explicit recovery, ~10–20 min) | OP-E2E-009 (blocked on COST-7694) |
 | OP-E2E-007 / 008 (dependency validation) | |
 
 ## Operator vs application images
@@ -72,7 +72,7 @@ image tags on the CMSC. A new operator tag does not satisfy `E2E_KOKU_UPGRADE_TA
 |------|---------------------------|-------|
 | Default suite (no `E2E_*_UPGRADE_TAG`) | No | OP-E2E-005 and 006 skip; OP-E2E-005b runs if downgrade tag ≠ current Koku tag |
 | OP-E2E-005 (upgrade) | Yes — Koku | Set `E2E_KOKU_UPGRADE_TAG` to a pullable tag **different** from CMSC; migrate Job must succeed |
-| OP-E2E-005b (downgrade gating) | Yes — Koku | Uses `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); pass on migrate success or fail-closed |
+| OP-E2E-005b (downgrade gating) | Yes — Koku | Uses `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); passes on migrate success, or on `UpgradeFailed`/`RecoveryRequired` followed by explicit recovery to Ready |
 | OP-E2E-006 (RBAC upgrade) | Yes — RBAC | Set `E2E_RBAC_UPGRADE_TAG` to a pullable tag **different** from CMSC |
 
 Lab sample tags (BYOI CMSC): Koku `768be82`, RBAC `73870d8` — see
@@ -85,10 +85,10 @@ newly published tag for 005b; any **different** pullable tag is enough.
 |-------------|--------|
 | OwnNamespace | Operator, CMSC, and `NAMESPACE` env must match (e.g. `cost-onprem`) |
 | CMSC CRD + operator | Installed and watching the app namespace |
-| Day-one conditions | `BeforeSuite` waits for `SchemaUpToDate=True` and `Available=True` |
+| Day-one conditions | `BeforeSuite` waits for `SchemaUpToDate=True`, `Available=True`, `Phase=Ready` and **no** `status.upgrade.operation`. A leftover `RecoveryRequired`/`RolledBack` hold from an earlier run fails the gate — clear it first (see [Order independence](#order-independence-and-recovery)) |
 | `cost-onprem-koku-api` Deployment | Required for pause/drift specs (name = `{CMSC_NAME}-koku-api`) |
 | Active `oc` / `kubectl` session | Tests use the current kubeconfig context |
-| Time budget | Default suite **~15–25 min** on a warm lab cluster; upper bound **~35–45 min** if drift/migration waits max out. Quick pass (skip 005b): **~8–12 min** |
+| Time budget | Default suite **~15–25 min** on a warm lab cluster; upper bound **~35–45 min** if drift/migration waits max out (005b with recovery is the longest spec). Quick pass (skip 005b): **~8–12 min** |
 
 ## Environment variables
 
@@ -117,10 +117,10 @@ newly published tag for 005b; any **different** pullable tag is enough.
 | OP-E2E-002 | Resume + drift | Yes | Same; **~6 min** wait after resume |
 | OP-E2E-003 | Drift correction | Yes | Same; **~6 min** SSA requeue wait |
 | OP-E2E-005 | Koku **upgrade** migrate → rollout | **Skipped** | `E2E_KOKU_UPGRADE_TAG` = newer tag than CMSC; image pullable from cluster; migrate Job must **succeed** |
-| OP-E2E-005b | Koku **downgrade** gating | Yes | `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); accepts migrate **success or fail-closed**; **~10–20 min** |
+| OP-E2E-005b | Koku **downgrade** gating | Yes | `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); accepts migrate **success**, or **`UpgradeFailed` → `RecoveryRequired` → explicit recovery → Ready**; **~10–25 min** |
 | OP-E2E-006 | RBAC migrate → rollout | **Skipped** | `E2E_RBAC_UPGRADE_TAG`; `cost-onprem-rbac-api` Deployment |
-| OP-E2E-007 | DB dependency (validation) | Yes | Temporarily sets `database.deploy=false` + unreachable host; needs `cost-onprem-db-credentials` Secret (or `spec.database.secretName`) |
-| OP-E2E-008 | Cache dependency (validation) | Yes | Temporarily sets `cache.deploy=false` + unreachable host; creates `{CMSC_NAME}-cache-credentials` if needed (CEL requires `auth.secretName`) |
+| OP-E2E-007 | DB dependency (validation) | Yes | Temporarily sets `database.deploy=false` + unreachable host; needs `{CMSC_NAME}-db-credentials` Secret (or `spec.database.secretName`). Asserts **no upgrade operation** is planned |
+| OP-E2E-008 | Cache dependency (validation) | Yes | Temporarily sets `cache.deploy=false` + unreachable host; creates `{CMSC_NAME}-cache-credentials` if needed (CEL requires `auth.secretName`). Asserts **no upgrade operation** is planned |
 | OP-E2E-007b | Bundled DB pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `database.deploy=true`, `{CMSC_NAME}-database` StatefulSet |
 | OP-E2E-008b | Bundled cache pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `cache.deploy=true`, Valkey workload (Deployment by default) |
 | OP-E2E-009 | Secret rotation | **Skipped** | Blocked on [COST-7694](https://redhat.atlassian.net/browse/COST-7694) |
@@ -136,20 +136,88 @@ readiness, or the external-probe path above.
 
 While unreachable, OP-E2E-007/008 also assert top-level conditions:
 `Available=False` (`DependencyNotReady`) and `Degraded=True`
-(`DependencyUnreachable`). Both are restored in each spec's `defer`.
+(`DependencyUnreachable`). Both are restored in each spec's `defer`, which then
+waits for `Available=True`, `Phase=Ready` **and** no `status.upgrade.operation`.
+
+**Database host is not a migration input (COST-8548).** The migration execution
+identity (`resources.MigrationExecutionID`) ignores the database host and port
+(`DATABASE_SERVICE_HOST/PORT`, `DATABASE_HOST/PORT`, `DB_HOST/PORT`), exactly like the
+cache, Kafka and S3 endpoints. So the 007 injection (`deploy=false` + unreachable
+host) is a pure dependency failure: **no upgrade operation is planned, `koku-api`
+keeps serving, and restoring the spec returns to Ready with no recovery request.**
+Before this decision the host change re-planned a quiesced migration against the
+unreachable database, left `koku-api` at 0 replicas in `Migrating`/`UpgradeRetrying`
+even after the host was restored, and made 008 (and 002/003) fail by cascade. 007
+and 008 now both assert the absence of an operation, which guards the decision on a
+live cluster. A database *binding* change (name, user, credential Secret) or an
+image change still replays migrations. Rationale and risk:
+[application-upgrades.md](../design/application-upgrades.md#migration-identity).
 
 ### Notes on migration tests (005/005b/006)
 
 - Migration Jobs are keyed on the CMSC application image tag (see table above), via
   the Job annotation `koku.costmanagement.io/image-tag`.
 - Helpers wait for a **replacement** Job whose annotation matches the patched tag.
-  A prior succeeded Job for an older tag does not satisfy the wait.
+  A prior succeeded Job for an older tag does not satisfy the wait. Since COST-7693 the
+  Job starts only after the operator has quiesced the application Deployments and their
+  Pods drained, so that wait uses the 10-minute migration budget.
 - Tag must **change** from the value on the completed migrate Job annotation.
 - **Upgrade (005):** tag must exist in the registry and migrate Job must complete
   within the Job deadline (600s).
-- **Downgrade (005b):** schema downgrade may fail (e.g. `768be82` → `5432d06`);
-  test asserts fail-closed behavior (`MigrationFailed`, Deployment stays on prior image).
-- Tests **restore** the original CMSC image tag in `defer` after each migration spec.
+- **Downgrade (005b):** schema downgrade may fail (e.g. `768be82` → `5432d06`). A
+  started migration may have committed DDL, so the COST-7693 contract is **not**
+  "stay on the prior image":
+  1. `UpgradeFailed=True` and `RecoveryRequired=True`, `Available=False`
+     (`RecoveryRequired`), `Phase=Degraded`; the operation is in stage `RecoveryRequired`
+     with `schemaMutationPossible=true` and the source revision in its journal;
+  2. `koku-api` is held at **0 replicas** with the failed *target* image retained;
+  3. `spec.upgrade.recovery` `ResumePrevious` (bound to the operation ID) → stage
+     `RolledBack`: the source image serves again (`Available=True`) while `UpgradeFailed`
+     stays `True` and `Phase` stays `Degraded`;
+  4. restoring the source tag and submitting a bound `Retry` clears the hold →
+     `Phase=Ready`, `UpgradeFailed=False`, `RecoveryRequired=False`, no operation.
+
+  Restoring the image tag alone never clears `RolledBack`; only a bound `Retry` does.
+  If the lab database accepts the downgrade, the migration succeeds and the rollout
+  completes on the older image (the success branch).
+- Tests **restore** the original CMSC image tag in `defer` after each migration spec,
+  and that restore recovers any held operation with an explicit `Retry`.
+
+## Order independence and recovery
+
+Ginkgo randomizes spec order, so every spec must start from — and leave behind —
+`Available=True`, `Phase=Ready`, no `status.upgrade.operation`, and the baseline spec:
+
+- Each degrading spec restores its own injection in `defer` and waits for that state
+  (`waitForCMSCReadyAndNoUpgradeOperation`, or `waitCMSCReadyOrRecoveryAndRecover`
+  for specs that can leave an upgrade held).
+- `AfterEach` collects forensics **first** if the spec failed, then
+  `recoverCMSCToReady`: restores the baseline CMSC spec recorded in `BeforeSuite`
+  (keeping the live recovery request so a consumed one is not replayed), and if the
+  operation is parked in `RecoveryRequired`/`RolledBack`, submits a bound `Retry`.
+  It is a no-op when the stack is already settled. `AfterSuite` repeats this and
+  re-checks the day-one gate, so a run ends on the state it started from.
+- Recovery uses `Retry`, which re-runs the idempotent migrations for the baseline
+  images; it never edits the database. If the database really needs repair, the
+  recovery times out and the failure is reported instead of being masked.
+- To clear a stack left held by an aborted run before starting:
+
+  ```bash
+  oc -n "$NAMESPACE" get cmsc "$CMSC_NAME" -o jsonpath='{.status.upgrade.operation.id}{"\n"}'
+  oc -n "$NAMESPACE" patch cmsc "$CMSC_NAME" --type merge -p \
+    '{"spec":{"upgrade":{"recovery":{"operationID":"<id>","requestID":"manual-1","action":"Retry"}}}}'
+  ```
+
+  (restore the original image tags in the spec first — `Retry` applies the requested
+  spec).
+
+Verify order independence with two seeds, and single specs in isolation:
+
+```bash
+go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.seed=1234 -timeout 60m
+go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.seed=9999 -timeout 60m
+go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.focus='OP-E2E-008' -timeout 15m
+```
 
 ## Ginkgo labels
 
