@@ -115,7 +115,7 @@ newly published tag for 005b; any **different** pullable tag is enough.
 |----|------|------------------|---------------------|
 | OP-E2E-001/004 | Pause halts drift | Yes | `cost-onprem-koku-api` Deployment |
 | OP-E2E-002 | Resume + drift | Yes | Same; **~6 min** wait after resume |
-| OP-E2E-003 | Drift correction | Yes | Same; **~6 min** SSA requeue wait |
+| OP-E2E-003 | Drift correction | Yes | Same; revert is event-driven (sub-second); waits up to **~6 min** (5m `requeueDrift` backstop) |
 | OP-E2E-005 | Koku **upgrade** migrate → rollout | **Skipped** | `E2E_KOKU_UPGRADE_TAG` = newer tag than CMSC; image pullable from cluster; migrate Job must **succeed** |
 | OP-E2E-005b | Koku **downgrade** gating | Yes | `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); accepts migrate **success**, or **`UpgradeFailed` → `RecoveryRequired` → explicit recovery → Ready**; **~10–25 min** |
 | OP-E2E-006 | RBAC migrate → rollout | **Skipped** | `E2E_RBAC_UPGRADE_TAG`; `cost-onprem-rbac-api` Deployment |
@@ -124,6 +124,16 @@ newly published tag for 005b; any **different** pullable tag is enough.
 | OP-E2E-007b | Bundled DB pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `database.deploy=true`, `{CMSC_NAME}-database` StatefulSet |
 | OP-E2E-008b | Bundled cache pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `cache.deploy=true`, Valkey workload (Deployment by default) |
 | OP-E2E-009 | Secret rotation | **Skipped** | Blocked on [COST-7694](https://redhat.atlassian.net/browse/COST-7694) |
+
+### Notes on drift correction (003)
+
+The operator owns its Deployments, so a manual edit triggers a reconcile and is
+reverted by server-side apply in about a second on an idle stack; the 5-minute
+`requeueDrift` is only the backstop. A spec must therefore never re-read the
+Deployment to confirm its own manual edit: that read races the revert (seed
+`9999` exposed it as `Expected 1 to equal 3`). OP-E2E-003 proves the edit landed
+from the `Update` response (`spec.replicas`, `metadata.generation`) and proves the
+operator reverted it by waiting for `metadata.generation` to advance again.
 
 ### Notes on dependency tests (007/008)
 

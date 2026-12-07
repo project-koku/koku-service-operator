@@ -517,17 +517,36 @@ func statefulSetExists(name string) bool {
 }
 
 func deploymentReplicas(name string) int32 {
-	dep := getDeployment(name)
+	return deploymentReplicasOf(getDeployment(name))
+}
+
+// deploymentReplicasOf returns spec.replicas of dep, defaulting to 1 like the API server.
+func deploymentReplicasOf(dep *appsv1.Deployment) int32 {
 	if dep.Spec.Replicas == nil {
 		return 1
 	}
 	return *dep.Spec.Replicas
 }
 
-func scaleDeployment(name string, replicas int32) {
-	dep := getDeployment(name)
-	dep.Spec.Replicas = &replicas
-	Expect(cmscK8s.Update(cmscCtx, dep)).To(Succeed())
+// scaleDeployment sets spec.replicas and returns the Deployment exactly as the
+// API server stored it (the Update response). Callers assert the edit landed
+// from that response — its spec and metadata.generation — rather than
+// re-reading from the API, because a running operator may already have
+// reverted the edit by the time a second read happens. The Get+Update is
+// retried on conflict: Deployment status writes during a rollout bump the
+// resourceVersion between the two calls.
+func scaleDeployment(name string, replicas int32) *appsv1.Deployment {
+	var updated *appsv1.Deployment
+	Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		dep := getDeployment(name)
+		dep.Spec.Replicas = &replicas
+		if err := cmscK8s.Update(cmscCtx, dep); err != nil {
+			return err
+		}
+		updated = dep
+		return nil
+	})).To(Succeed(), "scale Deployment %s to %d", name, replicas)
+	return updated
 }
 
 func deploymentContainerImage(name, container string) string {
