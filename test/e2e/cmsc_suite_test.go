@@ -43,10 +43,23 @@ func TestCMSCE2E(t *testing.T) {
 var _ = BeforeSuite(func() {
 	initCMSCTestEnv()
 	waitCMSCHealthyGate()
+	recordCMSCBaseline()
 })
 
+// Specs run in random order, so each must leave the stack exactly as the next
+// one expects it: Available=True, Phase=Ready, no Upgrade.Operation, baseline
+// spec. A spec's own defer restores its injection; this hook is the safety net
+// for a spec that failed or crashed before (or while) restoring. It collects
+// forensics first so a failure's evidence is not erased by the recovery.
 var _ = AfterEach(func() {
 	if CurrentSpecReport().Failed() {
 		collectCMSCForensics()
 	}
+	recoverCMSCToReady(cmscMigrationWait + cmscMigrationDeadline)
+})
+
+// Last gate: the suite must end on the same Ready state it started from.
+var _ = AfterSuite(func() {
+	recoverCMSCToReady(cmscMigrationWait + cmscMigrationDeadline)
+	waitCMSCHealthyGate()
 })

@@ -1473,6 +1473,19 @@ func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 	if database == nil || database.Status != metav1.ConditionFalse || database.Reason != reasonDatabaseUnreachable {
 		t.Fatalf("unreachable external database must set DatabaseReady=False/DatabaseUnreachable: %+v", database)
 	}
+	for _, want := range []struct {
+		conditionType string
+		status        metav1.ConditionStatus
+		reason        string
+	}{
+		{cost.ConditionAvailable, metav1.ConditionFalse, "DependencyNotReady"},
+		{cost.ConditionDegraded, metav1.ConditionTrue, "DependencyUnreachable"},
+	} {
+		got := apimeta.FindStatusCondition(cfg.Status.Conditions, want.conditionType)
+		if got == nil || got.Status != want.status || got.Reason != want.reason {
+			t.Fatalf("%s = %+v, want %s/%s", want.conditionType, got, want.status, want.reason)
+		}
+	}
 	if cfg.Status.Phase == cost.PhaseReady {
 		t.Fatal("an unreachable database must not report Ready")
 	}
@@ -1566,6 +1579,13 @@ func TestFailedDowngradeFollowsRecoveryContractBackToReady(t *testing.T) {
 	}
 	if api := getAPI(); api.Spec.Replicas == nil || *api.Spec.Replicas != 0 {
 		t.Fatalf("koku-api must be held at zero replicas while recovery is required: %v", api.Spec.Replicas)
+	} else if got := api.Spec.Template.Spec.Containers[0].Image; got != op.Target.Images["koku"] {
+		// Documented hold: failed target images are retained on stopped Deployments;
+		// the source revision lives in the operation journal for ResumePrevious.
+		t.Fatalf("held koku-api image = %q, want the retained target image %q", got, op.Target.Images["koku"])
+	}
+	if op.Source == nil || op.Source.Images["koku"] != sourceImage {
+		t.Fatal("the operation journal must retain the source revision for ResumePrevious")
 	}
 
 	cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: op.ID, RequestID: "resume-source", Action: cost.RecoveryResumePrevious}

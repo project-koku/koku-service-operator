@@ -70,10 +70,18 @@ var _ = Describe("CMSC upgrade sequencing", Label("cmsc", "upgrade"), func() {
 		}, cmscMigrationWait, 15*time.Second).Should(Succeed())
 	})
 
-	// OP-E2E-005b — downgrade: migration must gate rollout even when schema migrate fails.
-	// On lab cluster, 768be82 → 5432d06 hits Job deadline (schema downgrade unsupported) but the
-	// operator must keep the Deployment on the prior image and surface MigrationFailed.
-	It("OP-E2E-005b: Koku downgrade migration gates rollout (success or fail-closed)", func() {
+	// OP-E2E-005b — downgrade: migration must gate rollout (COST-7693 contract).
+	// On lab clusters, 768be82 -> 5432d06 fails its migration Job (schema downgrade
+	// is unsupported). Because a migration may have committed DDL, the operator
+	// does NOT serve either revision: it records UpgradeFailed, parks the
+	// operation in RecoveryRequired and holds koku-api at zero replicas with the
+	// failed target retained. The way out is explicit and bound to the operation:
+	//   1. ResumePrevious attests the source is safe -> RolledBack (source serves,
+	//      Available=True, but still Degraded with the failed target reported);
+	//   2. a bound Retry of the restored source spec clears the hold -> Ready.
+	// If the lab database accepts the downgrade, the migration succeeds and the
+	// rollout simply completes on the older image.
+	It("OP-E2E-005b: Koku downgrade gates rollout (success, or UpgradeFailed + recovery)", func() {
 		downgradeTag := os.Getenv("E2E_KOKU_DOWNGRADE_TAG")
 		if downgradeTag == "" {
 			downgradeTag = "5432d06"
@@ -88,6 +96,8 @@ var _ = Describe("CMSC upgrade sequencing", Label("cmsc", "upgrade"), func() {
 		depName := kokuAPIDeploymentName()
 		originalImage := deploymentContainerImage(depName, "koku-api")
 
+		// Safety net: leaves the stack Ready even if an assertion below fails
+		// mid-recovery (restores the tag, then Retries any held operation).
 		defer restoreKokuImageTag(repo, originalTag)
 
 		By("patching CMSC Koku API image tag (downgrade)")
@@ -101,21 +111,54 @@ var _ = Describe("CMSC upgrade sequencing", Label("cmsc", "upgrade"), func() {
 			WithArguments(kokuMigrationJobName(), downgradeTag).Should(BeTrue())
 
 		if migrationJobCompleteForTag(kokuMigrationJobName(), downgradeTag) {
-			By("downgrade migration succeeded — Deployment may roll to older image")
+			By("downgrade migration succeeded — rollout completes on the older image")
 			waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait, "MigrationComplete")
 			Eventually(func(g Gomega) {
 				g.Expect(deploymentContainerImage(depName, "koku-api")).To(ContainSubstring(downgradeTag))
 			}, cmscMigrationWait, 15*time.Second).Should(Succeed())
-			waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
+			waitForCMSCReadyAndNoUpgradeOperation(cmscMigrationWait)
+			waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait)
 			return
 		}
 
-		By("downgrade migration failed — operator must stay fail-closed on prior image")
+		By("downgrade migration failed — UpgradeFailed, operation held in RecoveryRequired")
 		Expect(migrationJobFailedForTag(kokuMigrationJobName(), downgradeTag)).To(BeTrue())
-		waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionFalse), cmscMigrationWait, "MigrationFailed")
-		waitCMSCCondition(costv1alpha1.ConditionDegraded, string(metav1.ConditionTrue), cmscMigrationWait, "MigrationFailed")
+		op := waitCMSCUpgradeStage(costv1alpha1.UpgradeStageRecoveryRequired, cmscMigrationWait)
+		Expect(op.SchemaMutationPossible).To(BeTrue(), "a started migration must be recorded as possibly mutating the schema")
+		Expect(op.Source).NotTo(BeNil())
+		Expect(op.Source.Images["koku"]).To(Equal(originalImage), "the journal must retain the source revision")
+		waitCMSCCondition(costv1alpha1.ConditionUpgradeFailed, string(metav1.ConditionTrue), cmscMigrationWait, "UpgradeFailed")
+		waitCMSCCondition(costv1alpha1.ConditionRecoveryRequired, string(metav1.ConditionTrue), cmscMigrationWait, "RecoveryRequired")
+		waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionFalse), cmscMigrationWait,
+			costv1alpha1.UpgradeStageRecoveryRequired)
+		waitCMSCCondition(costv1alpha1.ConditionDegraded, string(metav1.ConditionTrue), cmscMigrationWait, "UpgradeFailed")
+		Expect(getCMSC().Status.Phase).To(Equal(costv1alpha1.PhaseDegraded))
+		By("verifying koku-api is held at zero replicas with the failed target retained")
+		Eventually(func(g Gomega) {
+			g.Expect(deploymentReplicas(depName)).To(BeZero(), "no revision may run against an unknown schema")
+			g.Expect(deploymentContainerImage(depName, "koku-api")).To(ContainSubstring(downgradeTag),
+				"failed target images are retained on the stopped Deployment")
+		}, cmscMigrationWait, 15*time.Second).Should(Succeed())
+
+		By("recovering explicitly: ResumePrevious serves the recorded source revision")
+		requestUpgradeRecovery(costv1alpha1.RecoveryResumePrevious, nil)
+		waitCMSCUpgradeStage(costv1alpha1.UpgradeStageRolledBack, cmscMigrationWait)
+		waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
+		waitCMSCCondition(costv1alpha1.ConditionUpgradeFailed, string(metav1.ConditionTrue), cmscMigrationWait, "UpgradeFailed")
+		Eventually(func(g Gomega) {
+			g.Expect(deploymentContainerImage(depName, "koku-api")).To(Equal(originalImage))
+			g.Expect(deploymentReplicas(depName)).To(BeNumerically(">", 0))
+		}, cmscMigrationWait, 15*time.Second).Should(Succeed())
+
+		By("clearing the RolledBack hold: restore the source tag and submit a bound Retry")
+		requestUpgradeRecovery(costv1alpha1.RecoveryRetry, func(c *costv1alpha1.CostManagementServiceConfig) {
+			c.Spec.CostManagement.API.Image.Tag = originalTag
+		})
+		waitForCMSCReadyAndNoUpgradeOperation(cmscMigrationWait + cmscMigrationDeadline)
+		waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait)
+		waitCMSCCondition(costv1alpha1.ConditionUpgradeFailed, string(metav1.ConditionFalse), cmscMigrationWait)
+		waitCMSCCondition(costv1alpha1.ConditionRecoveryRequired, string(metav1.ConditionFalse), cmscMigrationWait)
 		Expect(deploymentContainerImage(depName, "koku-api")).To(Equal(originalImage))
-		Expect(deploymentContainerImage(depName, "koku-api")).NotTo(ContainSubstring(downgradeTag))
 	})
 
 	// OP-E2E-006 — RBAC migrate Job sequencing.

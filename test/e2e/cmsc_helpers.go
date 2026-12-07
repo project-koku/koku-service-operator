@@ -31,11 +31,13 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
@@ -53,6 +55,9 @@ const (
 	cmscMigrationDeadline = 10 * time.Minute // matches resources.MigrationDeadlineSeconds
 	cmscDependencyWait    = 3 * time.Minute
 	cmscPauseSettleWait   = 2 * time.Minute
+	// A planned upgrade operation is persisted on the first reconcile after a
+	// spec edit; observing none for this long proves a dependency-only change.
+	cmscPlanSettleWait = 45 * time.Second
 
 	// Hostname with no endpoints — validation TCP probe fails quickly (BYOI path).
 	cmscUnreachableHost = "cmsc-e2e-dep-unreachable.invalid"
@@ -152,10 +157,15 @@ func boolPtr(v bool) *bool {
 	return &v
 }
 
+// updateCMSC applies mut to a fresh copy and updates it, retrying on conflict:
+// the operator patches status continuously, so a read-modify-write can race it.
 func updateCMSC(mut func(*costv1alpha1.CostManagementServiceConfig)) {
-	cfg := getCMSC()
-	mut(cfg)
-	Expect(cmscK8s.Update(cmscCtx, cfg)).To(Succeed())
+	err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		cfg := getCMSC()
+		mut(cfg)
+		return cmscK8s.Update(cmscCtx, cfg)
+	})
+	Expect(err).NotTo(HaveOccurred(), "update CMSC %s/%s", cmscNamespace, cmscName)
 }
 
 func waitCMSCCondition(condType, status string, timeout time.Duration, allowedReasons ...string) {
@@ -296,6 +306,158 @@ func waitCMSCHealthyGate() {
 	By("waiting for day-one CMSC gate (SchemaUpToDate=True, Available=True)")
 	waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait)
 	waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
+	// Start only from a clean, reconciled stack. A leftover RecoveryRequired or
+	// RolledBack hold from an earlier run must be cleared deliberately, not
+	// recorded as the baseline every later spec self-heals back to.
+	waitForCMSCReadyAndNoUpgradeOperation(cmscMigrationWait)
+}
+
+// cmscSettledReason reports whether the CR is in the terminal state every spec
+// must start from and leave behind: Available=True, Phase=Ready and no
+// Upgrade.Operation. A completed RolledBack hold serves traffic (Available=True)
+// but is Phase=Degraded and keeps its Operation, so it is deliberately not settled.
+// When it is not settled, the second value says why.
+func cmscSettledReason(cfg *costv1alpha1.CostManagementServiceConfig) (bool, string) {
+	if op := cfg.Status.Upgrade.Operation; op != nil {
+		return false, fmt.Sprintf("upgrade operation %s still present in stage %s", op.ID, op.Stage)
+	}
+	if cfg.Status.Phase != costv1alpha1.PhaseReady {
+		return false, fmt.Sprintf("phase is %q, want Ready", cfg.Status.Phase)
+	}
+	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionAvailable) {
+		return false, "Available is not True"
+	}
+	return true, ""
+}
+
+// waitForCMSCReadyAndNoUpgradeOperation waits for Available=True, Phase=Ready and
+// no Upgrade.Operation. Use it after restoring a degrading injection that must
+// not need explicit recovery (dependency outages, completed upgrades).
+func waitForCMSCReadyAndNoUpgradeOperation(timeout time.Duration) {
+	By("waiting for CMSC to be Ready (Available=True, Phase=Ready) with no upgrade operation")
+	Eventually(func(g Gomega) {
+		ok, why := cmscSettledReason(getCMSC())
+		g.Expect(ok).To(BeTrue(), "CMSC not settled: %s", why)
+	}, timeout, 10*time.Second).Should(Succeed())
+}
+
+// assertNoUpgradeOperationPlanned asserts that a dependency-only change does not
+// plan a migration upgrade (the database/cache endpoint is not a migration
+// input — see internal/resources/migration_identity.go) and leaves koku-api
+// serving at its prior replica count.
+func assertNoUpgradeOperationPlanned(duration time.Duration, wantAPIReplicas int32) {
+	By("verifying the dependency failure planned no upgrade operation and koku-api was not quiesced")
+	Consistently(func(g Gomega) {
+		cfg := getCMSC()
+		g.Expect(cfg.Status.Upgrade.Operation).To(BeNil(),
+			"a dependency-only change must not plan an upgrade operation")
+		schema := findCMSCCondition(cfg, costv1alpha1.ConditionSchemaUpToDate)
+		if schema != nil {
+			g.Expect(schema.Reason).NotTo(Equal("MigrationPending"))
+		}
+		g.Expect(deploymentReplicas(kokuAPIDeploymentName())).To(Equal(wantAPIReplicas),
+			"koku-api must stay at its serving replica count")
+	}, duration, 5*time.Second).Should(Succeed())
+}
+
+// waitCMSCUpgradeStage waits for Upgrade.Operation to reach stage and returns it.
+func waitCMSCUpgradeStage(stage string, timeout time.Duration) *costv1alpha1.UpgradeOperation {
+	var op *costv1alpha1.UpgradeOperation
+	Eventually(func(g Gomega) {
+		cur := getCMSC().Status.Upgrade.Operation
+		g.Expect(cur).NotTo(BeNil(), "an upgrade operation should exist")
+		g.Expect(cur.Stage).To(Equal(stage), "upgrade operation stage")
+		op = cur.DeepCopy()
+	}, timeout, 10*time.Second).Should(Succeed())
+	return op
+}
+
+// requestUpgradeRecovery submits a recovery request bound to the live
+// Upgrade.Operation (the only supported way out of RecoveryRequired/RolledBack).
+// mutate may adjust the requested spec in the same write, e.g. restore an image
+// tag before a Retry. Each call uses a fresh request ID so it is never mistaken
+// for an already-consumed request.
+func requestUpgradeRecovery(action string, mutate func(*costv1alpha1.CostManagementServiceConfig)) {
+	requestID := fmt.Sprintf("e2e-%s-%d", action, time.Now().UnixNano())
+	updateCMSC(func(c *costv1alpha1.CostManagementServiceConfig) {
+		op := c.Status.Upgrade.Operation
+		Expect(op).NotTo(BeNil(), "recovery needs an upgrade operation to bind to")
+		if mutate != nil {
+			mutate(c)
+		}
+		c.Spec.Upgrade.Recovery = &costv1alpha1.UpgradeRecoveryRequest{
+			OperationID: op.ID, RequestID: requestID, Action: action,
+		}
+	})
+}
+
+// upgradeRecoveryPending reports a request the operator has not accepted yet.
+func upgradeRecoveryPending(cfg *costv1alpha1.CostManagementServiceConfig) bool {
+	op, req := cfg.Status.Upgrade.Operation, cfg.Spec.Upgrade.Recovery
+	return op != nil && req != nil && req.OperationID == op.ID && req.RequestID != "" && req.RequestID != op.RecoveryRequestID
+}
+
+func upgradeHoldStage(stage string) bool {
+	return stage == costv1alpha1.UpgradeStageRecoveryRequired || stage == costv1alpha1.UpgradeStageRolledBack
+}
+
+// waitCMSCReadyOrRecoveryAndRecover waits for the settled state (Available=True,
+// Phase=Ready, no Upgrade.Operation). If the operation parks in a hold stage
+// (UpgradeFailed -> RecoveryRequired, or a completed RolledBack hold) it submits
+// an explicit bound Retry of the CURRENTLY REQUESTED spec, so the caller must
+// have restored the intended spec first. Retry removes failed migration Jobs
+// only after writer exclusion and re-runs the (idempotent) migrations.
+func waitCMSCReadyOrRecoveryAndRecover(timeout time.Duration) {
+	By("waiting for CMSC Ready, recovering explicitly if an upgrade is held")
+	deadline := time.Now().Add(timeout)
+	lastWhy := ""
+	for time.Now().Before(deadline) {
+		cfg := getCMSC()
+		ok, why := cmscSettledReason(cfg)
+		if ok {
+			return
+		}
+		lastWhy = why
+		if op := cfg.Status.Upgrade.Operation; op != nil && upgradeHoldStage(op.Stage) && !upgradeRecoveryPending(cfg) {
+			By(fmt.Sprintf("operation %s is held in %s — submitting explicit Retry", op.ID, op.Stage))
+			requestUpgradeRecovery(costv1alpha1.RecoveryRetry, nil)
+		}
+		time.Sleep(10 * time.Second)
+	}
+	Fail(fmt.Sprintf("CMSC did not return to Ready within %s: %s", timeout, lastWhy))
+}
+
+// cmscBaselineSpec is the reconciled spec the suite starts from. Specs mutate and
+// restore it; recoverCMSCToReady uses it to self-heal after a failed spec.
+var cmscBaselineSpec *costv1alpha1.CostManagementServiceConfigSpec
+
+func recordCMSCBaseline() {
+	cmscBaselineSpec = getCMSC().Spec.DeepCopy()
+}
+
+// recoverCMSCToReady returns the stack to the settled state after a spec: it
+// puts the baseline spec back (keeping the live recovery request so a consumed
+// one is not replayed), then recovers an upgrade hold if one remains. It is a
+// no-op when the stack is already settled and the spec is unchanged.
+func recoverCMSCToReady(timeout time.Duration) {
+	if cmscBaselineSpec == nil {
+		return
+	}
+	if cfg := getCMSC(); !apiequality.Semantic.DeepEqual(specWithoutRecovery(&cfg.Spec), specWithoutRecovery(cmscBaselineSpec)) {
+		By("restoring the baseline CMSC spec")
+		updateCMSC(func(c *costv1alpha1.CostManagementServiceConfig) {
+			recovery := c.Spec.Upgrade.Recovery
+			c.Spec = *cmscBaselineSpec.DeepCopy()
+			c.Spec.Upgrade.Recovery = recovery
+		})
+	}
+	waitCMSCReadyOrRecoveryAndRecover(timeout)
+}
+
+func specWithoutRecovery(spec *costv1alpha1.CostManagementServiceConfigSpec) costv1alpha1.CostManagementServiceConfigSpec {
+	cp := *spec.DeepCopy()
+	cp.Upgrade.Recovery = nil
+	return cp
 }
 
 func waitCMSCBlockingDependencyFailure(timeout time.Duration) {
@@ -306,6 +468,7 @@ func waitCMSCBlockingDependencyFailure(timeout time.Duration) {
 func waitCMSCHealthyAfterDependencyRestore(timeout time.Duration) {
 	waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), timeout)
 	waitCMSCCondition(costv1alpha1.ConditionDegraded, string(metav1.ConditionFalse), timeout)
+	waitForCMSCReadyAndNoUpgradeOperation(timeout)
 }
 
 func ensureCMSCNotPaused() {
@@ -423,7 +586,9 @@ func migrationJobTerminalForTag(jobName, wantTag string) bool {
 
 // waitMigrationJobStarted waits for the operator to recreate the stable-name migration
 // Job for wantTag and observe it running. A prior succeeded Job for an older tag does
-// not satisfy this helper.
+// not satisfy this helper. Since COST-7693 the Job only starts after the operator has
+// quiesced the application Deployments and their Pods have drained, so the budget is
+// the migration wait, not the dependency wait.
 func waitMigrationJobStarted(jobName, wantTag string) {
 	Eventually(func(g Gomega) {
 		job, err := getMigrationJob(jobName)
@@ -432,7 +597,7 @@ func waitMigrationJobStarted(jobName, wantTag string) {
 			"migration Job %s should be recreated for image tag %s", jobName, wantTag)
 		g.Expect(job.Status.Active).To(BeNumerically(">", 0),
 			"replacement migration Job %s should be running", jobName)
-	}, cmscDependencyWait, 10*time.Second).Should(Succeed())
+	}, cmscMigrationWait, 10*time.Second).Should(Succeed())
 }
 
 // assertRolloutBlockedDuringMigration waits for the tag-scoped migration Job to finish
@@ -453,16 +618,19 @@ func assertRolloutBlockedDuringMigration(jobName, wantTag, depName, container, w
 	}, cmscMigrationWait+cmscMigrationDeadline, 2*time.Second).Should(Succeed())
 }
 
+// restoreKokuImageTag puts the Koku image back and waits for the settled state,
+// recovering an upgrade that a spec left held (COST-7693) with an explicit Retry.
 func restoreKokuImageTag(repo, tag string) {
 	patchCMSCImageKoku(repo, tag)
+	waitCMSCReadyOrRecoveryAndRecover(cmscMigrationWait + cmscMigrationDeadline)
 	waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait)
-	waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
 }
 
+// restoreRBACImageTag is restoreKokuImageTag for the RBAC image.
 func restoreRBACImageTag(repo, tag string) {
 	patchCMSCImageRBAC(repo, tag)
+	waitCMSCReadyOrRecoveryAndRecover(cmscMigrationWait + cmscMigrationDeadline)
 	waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait)
-	waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
 }
 
 func patchCMSCImageKoku(repository, tag string) {
