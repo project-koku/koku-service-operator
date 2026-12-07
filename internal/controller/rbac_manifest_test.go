@@ -343,7 +343,7 @@ func TestManagerRole_TierAGrantsTrimmed(t *testing.T) {
 		{"CSV clusterPermissions", csvRules},
 	} {
 		// A1: no namespaced roles/rolebindings grant. (clusterroles/
-		// clusterrolebindings are separate exact strings and stay — Kruize.)
+		// clusterrolebindings are checked separately.)
 		assertNoGrant(t, tc.source, "rbac.authorization.k8s.io", "roles", tc.rules)
 		assertNoGrant(t, tc.source, "rbac.authorization.k8s.io", "rolebindings", tc.rules)
 

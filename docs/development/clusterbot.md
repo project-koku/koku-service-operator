@@ -5,9 +5,6 @@ Short path to get a `CostManagementServiceConfig` reconciling on a **Cluster Bot
 CMSC in every namespace. Suggested install NS is `cost-onprem`. BYOI infra
 may live elsewhere.
 
-**Beta:** ROS/Kruize are off by default (`spec.ros.enabled` defaults to `false`).
-Day-one success does not require ROS images or migrate Jobs.
-
 Customer install/config: [docs/install/](../install/README.md).
 
 For a fuller BYOI → UI walkthrough (AMQ Streams + Keycloak), see
@@ -88,7 +85,7 @@ If you already have AMQ Streams Kafka, point
 ## Stage checklist
 
 **Checkpoint (before Keycloak):** `SchemaUpToDate=True` and
-`CoreServicesReady=True` (RBAC API, Koku API, Masu, Listener; Kruize with ROS ready). This is an
+`CoreServicesReady=True` (RBAC API, Koku API, Masu, Listener). This is an
 intermediate signal only: `Available` stays `False`
 (`OAuthClientSecretMissing`, same as `UIReady`) and `status.phase` stays
 **`Progressing`** — `reconcileEdge` requeues until the UI OAuth Secret exists.
@@ -109,7 +106,6 @@ full BYOI→UI flow: [demo-preprod.sh.md](demo-preprod.sh.md)).
 | **Core services** | `CoreServicesReady=True` (`CoreServicesAvailable`) + core Deployments Ready | Checkpoint only — not product-available |
 | **Auth / UI** | `AuthenticationReady`, `UIReady` | Only until Keycloak + OAuth mirror are set up — required for `Available` |
 | **Available** | `Available=True` (`AllComponentsReady`), `Phase=Ready` | No — this is success |
-| **ROS** | `ROSEnabled=False` (CRD default / sample `ros.enabled: false`) | Expected for beta — no ROS/Kruize objects |
 
 The BYOI MinIO init Job creates the default Cost bucket (`koku-bucket`); a customer S3 must already have the bucket named in `spec.objectStorage.buckets.koku` or uploads return 500.
 

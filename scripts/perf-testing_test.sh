@@ -53,13 +53,14 @@ assert_contains "$out" '"profile":"large"' "large: patch sets profile large"
 assert_not_contains "$out" "oc scale" "large: no oc scale"
 assert_contains "$out" '"maxUploadSize":null' "large: nulls ingress maxUploadSize"
 assert_contains "$out" '"ocp":{"replicas":null,"resources":null}' "large: nulls ocp worker overrides"
-assert_not_contains "$out" '"kruize":{"replicas"' "large: kruize replicas not nulled"
-assert_contains "$out" "listener=3 ocp=3 summary=3 ros-processor=3 kruize=1" "large: expected replicas"
+assert_not_contains "$out" '"ros"' "large: removed ROS fields are not patched"
+assert_not_contains "$out" '"kruize"' "large: removed Kruize fields are not patched"
+assert_contains "$out" "listener=3 ocp=3 summary=3" "large: expected replicas"
 
 pj="$(patch_json "$out")"
 if ! jq -e '.spec.profile == "large"
-  and (.spec.kruize | has("replicas") | not)
-  and .spec.kruize.resources == null
+  and (.spec | has("ros") | not)
+  and (.spec | has("kruize") | not)
   and (.spec.ingress | has("maxUploadSize") and .maxUploadSize == null)
   and (.spec.costManagement.celery.workers.ocp | has("replicas") and .replicas == null)' <<<"$pj" >/dev/null; then
   echo "FAIL: large: patch JSON invalid or wrong shape: ${pj}" >&2; fail=1
@@ -76,15 +77,15 @@ assert_not_contains "$out" "oc patch" "unknown profile does not patch"
 
 out="$(run_profile baseline)"
 assert_contains "$out" '"profile":"small"' "baseline maps to small"
-assert_contains "$out" "listener=2 ocp=2 summary=2 ros-processor=1 kruize=1" "small: expected replicas"
+assert_contains "$out" "listener=2 ocp=2 summary=2" "small: expected replicas"
 
 out="$(run_profile medium)"
 assert_contains "$out" '"profile":"medium"' "medium: patch sets profile"
-assert_contains "$out" "listener=2 ocp=2 summary=2 ros-processor=2 kruize=1" "medium: expected replicas"
+assert_contains "$out" "listener=2 ocp=2 summary=2" "medium: expected replicas"
 
 out="$(run_profile xlarge)"
 assert_contains "$out" '"profile":"xlarge"' "xlarge: patch sets profile"
-assert_contains "$out" "listener=3 ocp=3 summary=3 ros-processor=3 kruize=1" "xlarge: expected replicas"
+assert_contains "$out" "listener=3 ocp=3 summary=3" "xlarge: expected replicas"
 
 if [[ $fail -ne 0 ]]; then
   echo "perf-testing_test.sh: FAILED" >&2

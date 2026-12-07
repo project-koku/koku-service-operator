@@ -15,7 +15,6 @@ func builderCfg(p costv1alpha1.Profile) *costv1alpha1.CostManagementServiceConfi
 	cfg := profileCfg(p)
 	cfg.Name = "cost-management"
 	cfg.Namespace = "cost-onprem"
-	cfg.Spec.ROS.Enabled = new(true)
 	return cfg
 }
 
@@ -32,22 +31,15 @@ func cronRes(c *batchv1.CronJob) corev1.ResourceRequirements {
 func builtResources(t *testing.T, cfg *costv1alpha1.CostManagementServiceConfig) map[Workload]corev1.ResourceRequirements {
 	t.Helper()
 	out := map[Workload]corev1.ResourceRequirements{
-		WorkloadKokuAPI:             depRes(KokuAPIDeployment(cfg)),
-		WorkloadMasu:                depRes(MasuDeployment(cfg)),
-		WorkloadListener:            depRes(ListenerDeployment(cfg)),
-		WorkloadCeleryBeat:          depRes(CeleryBeatDeployment(cfg)),
-		WorkloadRBACAPI:             depRes(RBACAPIDeployment(cfg)),
-		WorkloadRBACWorker:          depRes(RBACWorkerDeployment(cfg)),
-		WorkloadKeycloakSync:        cronRes(KeycloakSyncCronJob(cfg)),
-		WorkloadEnvoy:               depRes(EnvoyDeployment(cfg)),
-		WorkloadIngress:             depRes(IngressDeployment(cfg)),
-		WorkloadROSAPI:              depRes(ROSAPIDeployment(cfg)),
-		WorkloadROSPoller:           depRes(ROSPollerDeployment(cfg)),
-		WorkloadROSHousekeeper:      depRes(ROSHousekeeperDeployment(cfg)),
-		WorkloadROSProcessor:        depRes(ROSProcessorDeployment(cfg)),
-		WorkloadROSPartitionCleaner: cronRes(ROSPartitionCleanerCronJob(cfg)),
-		WorkloadKruize:              depRes(KruizeDeployment(cfg)),
-		WorkloadKruizePartitions:    cronRes(KruizeDeletePartitionsCronJob(cfg)),
+		WorkloadKokuAPI:      depRes(KokuAPIDeployment(cfg)),
+		WorkloadMasu:         depRes(MasuDeployment(cfg)),
+		WorkloadListener:     depRes(ListenerDeployment(cfg)),
+		WorkloadCeleryBeat:   depRes(CeleryBeatDeployment(cfg)),
+		WorkloadRBACAPI:      depRes(RBACAPIDeployment(cfg)),
+		WorkloadRBACWorker:   depRes(RBACWorkerDeployment(cfg)),
+		WorkloadKeycloakSync: cronRes(KeycloakSyncCronJob(cfg)),
+		WorkloadEnvoy:        depRes(EnvoyDeployment(cfg)),
+		WorkloadIngress:      depRes(IngressDeployment(cfg)),
 	}
 	for _, d := range CeleryWorkerDeployments(cfg) {
 		q := d.Spec.Template.Spec.Containers[0].Env
@@ -91,17 +83,6 @@ func TestBuildersApplySmallProfileResources(t *testing.T) {
 	}
 }
 
-func TestKruizePartitionsInitContainerUsesProfile(t *testing.T) {
-	d := KruizeDeployment(builderCfg(costv1alpha1.ProfileSmall))
-	for _, ic := range d.Spec.Template.Spec.InitContainers {
-		if ic.Name == "create-kruize-partitions" {
-			assertResources(t, ic.Name, ic.Resources, noReplicas(WorkloadKruizePartitions, "100m", "300m", "256Mi", "512Mi"))
-			return
-		}
-	}
-	t.Fatal("create-kruize-partitions init container not found")
-}
-
 func TestSaaSCeleryQueuesPassThroughEmpty(t *testing.T) {
 	for _, d := range CeleryWorkerDeployments(builderCfg(costv1alpha1.ProfileSmall)) {
 		for _, e := range d.Spec.Template.Spec.Containers[0].Env {
@@ -120,9 +101,7 @@ func TestBuildersApplyXLargeDeltas(t *testing.T) {
 		cell(CeleryWorkload("ocp"), 3, "1000m", "2000m", "2Gi", "4Gi"),
 		cell(CeleryWorkload("summary"), 3, "1000m", "2000m", "1Gi", "2Gi"),
 		noReplicas(WorkloadIngress, "500m", "1", "2Gi", "4Gi"),
-		noReplicas(WorkloadROSAPI, "500m", "1", "1Gi", "1Gi"),
 		cell(WorkloadListener, 3, "150m", "300m", "2Gi", "4Gi"),
-		cell(WorkloadKruize, 1, "1000m", "2000m", "2Gi", "4Gi"),
 	} {
 		assertResources(t, string(c.w), got[c.w], c)
 	}

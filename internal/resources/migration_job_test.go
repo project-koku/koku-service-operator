@@ -63,7 +63,6 @@ func TestMigrationJobNames(t *testing.T) {
 
 	tests := map[string]string{
 		"Koku": "cost-onprem-koku-migrate",
-		"ROS":  "cost-onprem-ros-migrate",
 		"RBAC": "cost-onprem-rbac-migrate",
 	}
 
@@ -72,8 +71,6 @@ func TestMigrationJobNames(t *testing.T) {
 		switch name {
 		case "Koku":
 			got = NameKokuMigration(cfg)
-		case "ROS":
-			got = NameROSMigration(cfg)
 		case "RBAC":
 			got = NameRBACMigration(cfg)
 		}

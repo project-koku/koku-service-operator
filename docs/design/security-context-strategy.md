@@ -1,5 +1,9 @@
 # Security Context Strategy
 
+> **Historical analysis:** ROS and Kruize references below describe the legacy
+> Helm stack or an earlier operator design. The current operator does not
+> deploy those workloads.
+
 Analysis of how the cost management stack should configure pod/container security
 contexts on OpenShift, based on four sources of evidence:
 

@@ -142,21 +142,6 @@ func TestMissingWorkloadImages_DoesNotRequireDatabaseOrCacheImages(t *testing.T)
 	}
 }
 
-func TestMissingWorkloadImages_ROSRequiresImages(t *testing.T) {
-	t.Parallel()
-	on := true
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: "cm"},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			ROS: costv1alpha1.ROSConfig{Enabled: &on},
-		},
-	}
-	missing := MissingWorkloadImages(cfg)
-	if !slices.Contains(missing, "spec.ros.image") || !slices.Contains(missing, "spec.kruize.image") {
-		t.Errorf("ROS enabled missing = %v, want spec.ros.image and spec.kruize.image", missing)
-	}
-}
-
 func TestMissingWorkloadImages_RejectsPartialMasuOverride(t *testing.T) {
 	t.Parallel()
 	for _, image := range []costv1alpha1.ImageSpec{

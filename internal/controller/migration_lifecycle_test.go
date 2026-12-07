@@ -74,24 +74,6 @@ func TestReconcileMigration_EmptyRBACImage_DegradedNoJob(t *testing.T) {
 	assertMigrationBlockedStatus(t, cfg, "ImageNotSet")
 }
 
-func TestReconcileMigration_ROSEnabledEmptyImage_DegradedNoJob(t *testing.T) {
-	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.ROS.Enabled = new(true)
-	cfg.Spec.ROS.Image = costv1alpha1.ImageSpec{}
-
-	result, err := r.reconcileMigration(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("reconcileMigration: %v", err)
-	}
-	if !result.Stop {
-		t.Fatal("expected Stop=true when ROS is enabled without an image")
-	}
-	if jobExists(c, testNamespace, resources.NameKokuMigration(cfg)) || jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("must not create migration Jobs when ROS image is unset")
-	}
-	assertMigrationBlockedStatus(t, cfg, "ImageNotSet")
-}
-
 func TestReconcileMigration_FirstReconcileCreatesKokuJob(t *testing.T) {
 	r, cfg, c := newMigrationTestReconciler(t)
 
@@ -112,14 +94,9 @@ func TestReconcileMigration_FirstReconcileCreatesKokuJob(t *testing.T) {
 	}
 
 	// RBAC Job should NOT exist yet (sequential: always after Koku)
-	// ROS Job should NOT exist yet (defaults to disabled via spec.ros.enabled=false)
 	if jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
 		t.Fatal("expected RBAC Job to NOT exist on first pass (sequential)")
 	}
-	if jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("expected ROS Job to NOT exist on first pass (sequential)")
-	}
-
 	cond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionSchemaUpToDate)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "MigrationRunning" {
 		t.Fatalf("expected SchemaUpToDate=False MigrationRunning, got %+v", cond)
@@ -303,72 +280,6 @@ func TestReconcileMigration_ImageTagChange_RecreatesJob(t *testing.T) {
 	}
 	if result.RequeueAfter == 0 {
 		t.Fatal("expected RequeueAfter for new Job")
-	}
-}
-
-func TestReconcileMigration_ROSDisabled_SkipsROSMigration(t *testing.T) {
-	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.ROS.Enabled = new(false)
-
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("koku: %v", err)
-	}
-	markJobComplete(t, c, testNamespace, resources.NameKokuMigration(cfg))
-
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("rbac: %v", err)
-	}
-
-	if jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("expected no ROS MigrationJob when ROS disabled")
-	}
-
-	if countJobs(c, testNamespace) != 2 {
-		t.Errorf("expected 2 jobs (Koku + RBAC), got %d", countJobs(c, testNamespace))
-	}
-}
-
-func TestReconcileMigration_ROSEnabled_IncludesROSMigration(t *testing.T) {
-	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.ROS.Enabled = new(true)
-	cfg.Spec.ROS.Image = costv1alpha1.ImageSpec{
-		Repository: "quay.io/test/ros",
-		Tag:        "v1",
-	}
-
-	// Step 1: Koku Job created
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("koku: %v", err)
-	}
-	if !jobExists(c, testNamespace, resources.NameKokuMigration(cfg)) {
-		t.Fatal("expected Koku Job on first pass")
-	}
-	if jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("ROS Job should not exist yet")
-	}
-	if jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
-		t.Fatal("RBAC Job should not exist yet (gated behind ROS)")
-	}
-
-	// Step 2: Complete Koku → ROS Job created
-	markJobComplete(t, c, testNamespace, resources.NameKokuMigration(cfg))
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("ros: %v", err)
-	}
-	if !jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("expected ROS MigrationJob after Koku complete")
-	}
-	if jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
-		t.Fatal("RBAC Job should not exist yet (gated behind ROS)")
-	}
-
-	// Step 3: Complete ROS → RBAC Job created
-	markJobComplete(t, c, testNamespace, resources.NameROSMigration(cfg))
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("rbac: %v", err)
-	}
-	if !jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
-		t.Fatal("expected RBAC MigrationJob after ROS complete")
 	}
 }
 

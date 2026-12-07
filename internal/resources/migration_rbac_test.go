@@ -63,7 +63,6 @@ func TestMigrationScriptsSyntax(t *testing.T) {
 	}
 	scripts := map[string]string{
 		"kokuMigrationScript": kokuMigrationScript(),
-		"rosMigrationScript":  rosMigrationScript(),
 		"rbacMigrationScript": rbacMigrationScript(),
 	}
 	for name, script := range scripts {

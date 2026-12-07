@@ -137,23 +137,12 @@ func TestReconcileDelete_RemovesClusterScopedResourcesAndFinalizer(t *testing.T)
 	cr := minimalCR(testCRName, testNamespace)
 	controllerutil.AddFinalizer(cr, finalizerName)
 
-	// Pre-create the ClusterRole and ClusterRoleBinding that Kruize creates.
-	// Use resources.NameKruizeClusterRole so the test follows the real naming
-	// function (which includes a namespace hash since the F1 fix).
-	kruizeName := resources.NameKruizeClusterRole(cr)
-	kruizeCR := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: kruizeName},
-	}
-	kruizeCRB := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: kruizeName},
-	}
-
 	now := metav1.Now()
 	cr.DeletionTimestamp = &now
 
 	c := fake.NewClientBuilder().
 		WithScheme(ownershipScheme(t)).
-		WithObjects(cr, kruizeCR, kruizeCRB).
+		WithObjects(cr).
 		Build()
 
 	r := &CostManagementServiceConfigReconciler{Client: c, Scheme: ownershipScheme(t)}
@@ -177,15 +166,6 @@ func TestReconcileDelete_RemovesClusterScopedResourcesAndFinalizer(t *testing.T)
 	}
 	// err == NotFound is also acceptable (fake client deleted it after last finalizer removed).
 
-	// ClusterRole should be gone.
-	if err := c.Get(context.Background(), types.NamespacedName{Name: kruizeName}, &rbacv1.ClusterRole{}); err == nil {
-		t.Error("KruizeClusterRole should have been deleted")
-	}
-
-	// ClusterRoleBinding should be gone.
-	if err := c.Get(context.Background(), types.NamespacedName{Name: kruizeName}, &rbacv1.ClusterRoleBinding{}); err == nil {
-		t.Error("KruizeClusterRoleBinding should have been deleted")
-	}
 }
 
 func TestReconcileDelete_ToleratesMissingResources(t *testing.T) {

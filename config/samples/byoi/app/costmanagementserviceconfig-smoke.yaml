@@ -49,7 +49,6 @@ spec:
     buckets:
       koku: "koku-bucket"
       ingress: "koku-upload-bucket"
-      ros: "ros-data"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -79,11 +78,6 @@ spec:
           replicas: 1
         costModel:
           replicas: 1
-
-  # Beta: ROS/Kruize out of scope — CRD default is false.
-  ros:
-    enabled: false
-
   rbac:
     image:
       repository: quay.io/project-koku/insights-rbac

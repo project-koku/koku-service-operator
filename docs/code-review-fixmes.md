@@ -1,4 +1,4 @@
-# Code Review — Open Issues (2026-08-15)
+# Code Review — Open Issues (snapshot from 2026-08-15; selected references updated 2026-12-08)
 
 Stable IDs in brackets (`[D1]`, `[F1]`, `[I7]`) come from the 2026-08-09/10
 reviews this file replaces. **D** = defect, **F** = finding, **I** =
@@ -9,12 +9,12 @@ gap-analysis notes (for example D11, D18, D20, F3, F4).
 
 #### 1. Ready ignores most workload health [D1] — **partially fixed**
 
-Fixed: core and worker waits use `notReadyWait` (RBAC API, Koku API, Masu,
-Listener, Kruize, ROS API/Processor — COST-7689 G2, COST-7686 G3); the UI is
-gated on its Deployment and on its OAuth client Secret and Route, all of which
-clear `Available` (COST-8103); the final `waitForApplicationRollout` phase
-(COST-7693) checks every application Deployment, including Celery beat/workers
-and the RBAC worker, for target images, replicas and terminated old Pods.
+Fixed: core and worker waits use `notReadyWait` (rbac-mini API, Koku API,
+Masu, Listener — COST-7689 G2, COST-7686 G3); the UI is gated on its Deployment
+and on its OAuth client Secret and Route, all of which clear `Available`
+(COST-8103); the final `waitForApplicationRollout` phase (COST-7693) checks
+every current application Deployment, including Celery beat/workers, for target
+images, replicas and terminated old Pods.
 
 Open: Ingress (`IngressReady`) and Envoy (`GatewayReady`) wait outside
 `notReadyWait` and stop the pass before the final rollout wait, without
@@ -49,7 +49,6 @@ pod plus a serving old pod passed the gate.
 
 #### 5. ConsoleLink name collides across namespaces [F1, partial]
 
-Kruize ClusterRole/Binding names now include a namespace hash — fixed. But
 `NameConsoleLink` still uses only `cfg.Name + "-cost-management"`. Two CRs
 with the same name in different namespaces collide. Finalizer deletion still
 does not verify ownership before deleting cluster-scoped resources.
@@ -84,10 +83,9 @@ longer a no-op (#195).
 
 Koku API, Masu and Ingress Services expose a dedicated `metrics` port scraped
 by the app ServiceMonitor (`df053d8`, `72ba854`); Celery workers have their
-own `metrics` port and ServiceMonitor; RBAC API is scraped on `http`
-(#144). The Kruize ServiceMonitor (`http`, `/q/metrics`) is defined but only
-used for cleanup until ROS scrape lands (COST-8054). The Listener exposes no
-ports and has no metrics endpoint, so it has nothing to scrape.
+own `metrics` port and ServiceMonitor; rbac-mini API is scraped on `http`
+(#144). The Listener exposes no ports and has no metrics endpoint, so it has
+nothing to scrape.
 
 ### P3 — Operational
 
@@ -99,10 +97,10 @@ PrometheusRules, or cluster-scoped resources. External deletion relies on the
 
 #### 12. Long CR names make generated resources invalid [D22] — **closed**
 
-The CRD rejects `metadata.name` longer than 33 characters (27 with
-`spec.ros.enabled`) via a root CEL rule — the longest generated CronJob names
-(`-rbac-keycloak-sync`, ROS `-kruize-delete-partitions`) must fit 52
-characters (COST-8521). `TestMaxCRNameFitsGeneratedNames` proves the caps are
-tight. Route host DNS labels also depend on the namespace and are documented
-in [prerequisites](install/prerequisites.md#cr-name-length), not enforced.
+The CRD rejects `metadata.name` longer than 33 characters via a root CEL rule;
+the longest current generated name, `-rbac-keycloak-sync`, must fit Kubernetes'
+52-character resource-name limit (COST-8521). `TestMaxCRNameFitsGeneratedNames`
+proves the cap. Route host DNS labels also depend on the namespace and are
+documented in [prerequisites](install/prerequisites.md#cr-name-length), not
+enforced.
 

@@ -506,7 +506,7 @@ EOF
     registry)
       cat <<EOF
   [4/${STEP_TOTAL}] Operator install (registry via OLM: CatalogSource, OperatorGroup, Subscription)
-  [5/${STEP_TOTAL}] Apply CR (clusterDomain + Keycloak issuerURL + insecureSkipVerify, ROS off)
+  [5/${STEP_TOTAL}] Apply CR (clusterDomain + Keycloak issuerURL + insecureSkipVerify)
   [6/${STEP_TOTAL}] Wait for UI Deployment + CMSC verification table
   [7/${STEP_TOTAL}] Bootstrap demo tenant (Customer + org schema) + API smoke check
   [8/${STEP_TOTAL}] open the UI Route
@@ -516,7 +516,7 @@ EOF
       cat <<EOF
   [4/${STEP_TOTAL}] Operator image (${BUILD_MODE}: docker or OpenShift binary build)
   [5/${STEP_TOTAL}] In-cluster operator (./scripts/deploy-incluster.sh)
-  [6/${STEP_TOTAL}] Apply CR (clusterDomain + Keycloak issuerURL + insecureSkipVerify, ROS off)
+  [6/${STEP_TOTAL}] Apply CR (clusterDomain + Keycloak issuerURL + insecureSkipVerify)
   [7/${STEP_TOTAL}] Wait for UI Deployment + CMSC verification table
   [8/${STEP_TOTAL}] Bootstrap demo tenant (Customer + org schema) + API smoke check
   [9/${STEP_TOTAL}] open the UI Route
@@ -973,7 +973,7 @@ kafka_ready() {
   # deploy-kafka.sh and leave the apps without their topics.
   [[ "$("$KUBECTL" -n "$KAFKA_NAMESPACE" get kafka "$KAFKA_CLUSTER_NAME" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)" == "True" ]] || return 1
   local topic
-  for topic in hccm.ros.events platform.sources.event-stream rosocp.kruize.recommendations platform.upload.announce platform.payload-status; do
+  for topic in platform.upload.announce; do
     "$KUBECTL" -n "$KAFKA_NAMESPACE" get kafkatopic "$topic" >/dev/null 2>&1 || return 1
   done
 }

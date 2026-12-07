@@ -27,10 +27,6 @@ kube() { kubectl --context="$KUBE_CONTEXT" "$@"; }
 # Database credentials
 POSTGRES_ADMIN_USER="postgres"
 POSTGRES_ADMIN_PASSWORD="postgres123"
-ROS_USER="ros_user"
-ROS_PASSWORD="ros_password"
-KRUIZE_USER="kruize_user"
-KRUIZE_PASSWORD="kruize_password"
 KOKU_USER="koku_user"
 KOKU_PASSWORD="koku_password"
 RBAC_USER="rbac_user"
@@ -79,24 +75,18 @@ data:
     
     echo "Creating users..."
     psql -v ON_ERROR_STOP=1 --username "\$POSTGRES_USER" --dbname postgres <<-EOSQL
-        CREATE USER $ROS_USER WITH PASSWORD '$ROS_PASSWORD';
-        CREATE USER $KRUIZE_USER WITH PASSWORD '$KRUIZE_PASSWORD';
         CREATE USER $KOKU_USER WITH PASSWORD '$KOKU_PASSWORD';
         CREATE USER $RBAC_USER WITH PASSWORD '$RBAC_PASSWORD';
     EOSQL
     
     echo "Creating databases..."
     psql -v ON_ERROR_STOP=1 --username "\$POSTGRES_USER" --dbname postgres <<-EOSQL
-        CREATE DATABASE costonprem_ros OWNER $ROS_USER;
-        CREATE DATABASE costonprem_kruize OWNER $KRUIZE_USER;
         CREATE DATABASE costonprem_koku OWNER $KOKU_USER;
         CREATE DATABASE costonprem_rbac OWNER $RBAC_USER;
     EOSQL
     
     echo "Granting privileges..."
     psql -v ON_ERROR_STOP=1 --username "\$POSTGRES_USER" --dbname postgres <<-EOSQL
-        GRANT ALL PRIVILEGES ON DATABASE costonprem_ros TO $ROS_USER;
-        GRANT ALL PRIVILEGES ON DATABASE costonprem_kruize TO $KRUIZE_USER;
         GRANT ALL PRIVILEGES ON DATABASE costonprem_koku TO $KOKU_USER;
         GRANT ALL PRIVILEGES ON DATABASE costonprem_rbac TO $RBAC_USER;
         ALTER USER $KOKU_USER CREATEDB CREATEROLE;
@@ -269,7 +259,7 @@ sleep 10
 
 # Verify databases were created
 log_info "Verifying database setup..."
-kube exec -n "$BYOI_NAMESPACE" postgresql-0 -- psql -U postgres -c "\l" | grep -E "costonprem_ros|costonprem_kruize|costonprem_koku|costonprem_rbac" || {
+kube exec -n "$BYOI_NAMESPACE" postgresql-0 -- psql -U postgres -c "\l" | grep -E "costonprem_koku|costonprem_rbac" || {
     log_error "Database initialization may have failed. Check pod logs:"
     log_error "  kubectl --context=$KUBE_CONTEXT logs -n $BYOI_NAMESPACE postgresql-0"
     exit 1
@@ -294,10 +284,6 @@ type: Opaque
 stringData:
   postgres-user: "$POSTGRES_ADMIN_USER"
   postgres-password: "$POSTGRES_ADMIN_PASSWORD"
-  ros-user: "$ROS_USER"
-  ros-password: "$ROS_PASSWORD"
-  kruize-user: "$KRUIZE_USER"
-  kruize-password: "$KRUIZE_PASSWORD"
   koku-user: "$KOKU_USER"
   koku-password: "$KOKU_PASSWORD"
   rbac-user: "$RBAC_USER"
@@ -311,8 +297,6 @@ echo "  PostgreSQL: postgresql.$BYOI_NAMESPACE.svc.cluster.local:5432"
 echo "  Valkey:     valkey.$BYOI_NAMESPACE.svc.cluster.local:6379"
 echo ""
 log_info "Databases created:"
-echo "  - costonprem_ros (owner: $ROS_USER)"
-echo "  - costonprem_kruize (owner: $KRUIZE_USER)"  
 echo "  - costonprem_koku (owner: $KOKU_USER)"
 echo ""
 log_info "Credentials secret created in $COST_NAMESPACE namespace"

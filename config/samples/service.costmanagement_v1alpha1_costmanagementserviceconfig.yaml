@@ -59,7 +59,7 @@ spec:
     buckets:
       # Required when objectStorage.secretName is set; otherwise resolved by
       # discovery. Ingress uploads inherit this bucket unless buckets.ingress is
-      # set. Add buckets.ros only when ros.enabled: true.
+
       koku: ""
 
   costManagement:
@@ -72,24 +72,10 @@ spec:
         repository: quay.io/project-koku/koku
         tag: "422f758"
 
-  # Beta: ROS and Kruize are out of scope — omit or keep enabled: false (CRD default).
-  # Set enabled: true and fill ros.image / kruize.image only when opting in.
-  ros:
-    enabled: false
-    image:
-      repository: quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend
-      tag: "ae8c990"
-
   rbac:
     image:
       repository: quay.io/project-koku/insights-rbac
       tag: "73870d8"
-
-  # Only applied when ros.enabled: true
-  kruize:
-    image:
-      repository: quay.io/redhat-services-prod/kruize-autotune-tenant/autotune
-      tag: "d1f0140"
 
   # Envoy JWT gateway requires a reachable Keycloak/RHBK JWKS endpoint.
   # Without it, gateway pods can become Ready while API calls return 401.

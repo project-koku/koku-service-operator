@@ -111,11 +111,6 @@ location /costManagement/ {
   try_files $uri $uri/ /index.html;
 }
 
-location /costManagementRos/ {
-  alias /opt/app-root/src/costManagementRos/;
-  try_files $uri $uri/ /index.html;
-}
-
 location /sources/ {
   alias /opt/app-root/src/sources/;
   try_files $uri $uri/ /index.html;

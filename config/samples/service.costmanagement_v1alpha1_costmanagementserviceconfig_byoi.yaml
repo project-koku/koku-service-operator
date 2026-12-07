@@ -12,7 +12,6 @@
 #     --from-literal=koku-password=<password> \
 #     --from-literal=rbac-user=rbac_user \
 #     --from-literal=rbac-password=<password>
-#   Add ros-* and kruize-* keys only when ros.enabled is true.
 #
 #   kubectl create secret generic my-s3-credentials \
 #     --from-literal=access-key=<key> \
@@ -80,7 +79,6 @@ spec:
       # the same bucket Koku reads). Set a distinct bucket only to route ingress
       # uploads separately — shown here to document the override.
       ingress: "koku-upload-bucket"
-      ros: "ros-data"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -110,15 +108,6 @@ spec:
       image:
         repository: quay.io/project-koku/koku
         tag: "422f758"
-
-  # Beta: ROS and Kruize are out of scope. Keep enabled: false (CRD default).
-  # Set enabled: true and fill images only when opting in.
-  ros:
-    enabled: false
-    image:
-      repository: quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend
-      tag: "ae8c990"
-
   rbac:
     image:
       repository: quay.io/project-koku/insights-rbac

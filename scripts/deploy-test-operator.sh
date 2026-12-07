@@ -93,7 +93,7 @@ Options:
   --tests-only           Skip all deploy steps; run pytest only
   --perf-only            Skip all deploy steps; run only performance tests
   --perf-profile PROFILE Performance profile: baseline, small, medium, large, xlarge (default: baseline)
-  --perf-suite SUITES    Suite(s): all, api, ros, ingestion, scale, soak, valkey, db, kafka, celery,
+  --perf-suite SUITES    Suite(s): all, api, ingestion, scale, soak, valkey, db, kafka, celery,
                          stress, stress_ramp, stress_recovery, rbac. Comma-separated for multiple.
   --listener-cpu LIMIT   Set listener CPU before tests: 500m, 1000m, max, none (default: from cluster)
   --skip-profile-config  Skip apply_perf_profile_config — test with cluster defaults

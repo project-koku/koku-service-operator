@@ -75,63 +75,16 @@ func TestKafkaTCPProbe(t *testing.T) {
 }
 
 func TestRequiredKafkaTopics(t *testing.T) {
-	t.Run("cost only", func(t *testing.T) {
-		cfg := &costv1alpha1.CostManagementServiceConfig{}
-		if got, want := requiredKafkaTopics(cfg), []string{"platform.upload.announce"}; !slices.Equal(got, want) {
-			t.Fatalf("requiredKafkaTopics() = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("ros enabled", func(t *testing.T) {
-		cfg := &costv1alpha1.CostManagementServiceConfig{}
-		cfg.Spec.ROS.Enabled = truePtr()
-		want := []string{
-			"platform.upload.announce",
-			"hccm.ros.events",
-			"rosocp.kruize.recommendations",
-			"platform.sources.event-stream",
-		}
-		if got := requiredKafkaTopics(cfg); !slices.Equal(got, want) {
-			t.Fatalf("requiredKafkaTopics() = %v, want %v", got, want)
-		}
-	})
+	if got, want := requiredKafkaTopics(), []string{kafkaTopicUpload}; !slices.Equal(got, want) {
+		t.Fatalf("requiredKafkaTopics() = %v, want %v", got, want)
+	}
 }
 
 func TestRequiredDBSecretKeys(t *testing.T) {
-	costOnly := []string{
-		"koku-user", "koku-password",
-		"rbac-user", "rbac-password",
+	want := []string{"koku-user", "koku-password", "rbac-user", "rbac-password"}
+	if got := requiredDBSecretKeys(); !slices.Equal(got, want) {
+		t.Fatalf("requiredDBSecretKeys() = %v, want %v", got, want)
 	}
-	rosOn := []string{
-		"koku-user", "koku-password",
-		"rbac-user", "rbac-password",
-		"ros-user", "ros-password",
-		"kruize-user", "kruize-password",
-	}
-
-	t.Run("cost only", func(t *testing.T) {
-		cfg := &costv1alpha1.CostManagementServiceConfig{}
-		if got := requiredDBSecretKeys(cfg); !slices.Equal(got, costOnly) {
-			t.Fatalf("requiredDBSecretKeys() = %v, want %v", got, costOnly)
-		}
-	})
-
-	t.Run("ros enabled false", func(t *testing.T) {
-		cfg := &costv1alpha1.CostManagementServiceConfig{}
-		cfg.Spec.ROS.Enabled = falsePtr()
-		if got := requiredDBSecretKeys(cfg); !slices.Equal(got, costOnly) {
-			t.Fatalf("requiredDBSecretKeys() = %v, want %v", got, costOnly)
-		}
-	})
-
-	t.Run("ros enabled", func(t *testing.T) {
-		cfg := &costv1alpha1.CostManagementServiceConfig{}
-		cfg.Spec.ROS.Enabled = truePtr()
-		got := requiredDBSecretKeys(cfg)
-		if !slices.Equal(got, rosOn) {
-			t.Fatalf("requiredDBSecretKeys() = %v, want %v", got, rosOn)
-		}
-	})
 }
 
 func TestTopicMissingFromPartitions(t *testing.T) {
@@ -1012,7 +965,7 @@ func costOnlyDBSecretData() map[string][]byte {
 	}
 }
 
-func TestReconcileValidation_CostOnlyDBSecretOmitsROSKeys(t *testing.T) {
+func TestReconcileValidation_DBSecretRequiresApplicationKeys(t *testing.T) {
 	ln := listenLocalTCP(t)
 	addr := ln.Addr().(*net.TCPAddr)
 
@@ -1039,137 +992,11 @@ func TestReconcileValidation_CostOnlyDBSecretOmitsROSKeys(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !result.IsZero() {
-		t.Errorf("expected zero result (cost-only secret valid), got %+v", result)
+		t.Errorf("expected zero result (database secret valid), got %+v", result)
 	}
 	dbCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDatabaseReady)
 	if dbCond == nil || dbCond.Status != metav1.ConditionTrue {
 		t.Errorf("expected DatabaseReady=True, got %+v", dbCond)
-	}
-}
-
-func TestReconcileValidation_ROSEnabledDBSecretRequiresROSKeys(t *testing.T) {
-	ln := listenLocalTCP(t)
-	addr := ln.Addr().(*net.TCPAddr)
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: testNamespace},
-		Data:       costOnlyDBSecretData(),
-	}
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{
-				Host:       localHost,
-				Port:       int32(addr.Port),
-				SecretName: testDBSecret,
-			},
-			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
-			ROS:   costv1alpha1.ROSConfig{Enabled: truePtr()},
-		},
-	}
-
-	r := newValidationReconciler(t, secret)
-	result, err := r.reconcileValidation(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter == 0 {
-		t.Error("expected requeue (ROS keys missing from secret)")
-	}
-	dbCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDatabaseReady)
-	if dbCond == nil || dbCond.Status != metav1.ConditionFalse || dbCond.Reason != "DatabaseSecretInvalid" {
-		t.Errorf("expected DatabaseReady=False DatabaseSecretInvalid, got %+v", dbCond)
-	}
-	if dbCond != nil && (!strings.Contains(dbCond.Message, "ros-user") || !strings.Contains(dbCond.Message, "kruize-user")) {
-		t.Errorf("expected missing ros/kruize keys in message, got %q", dbCond.Message)
-	}
-}
-
-func rosDBSecretData() map[string][]byte {
-	data := costOnlyDBSecretData()
-	data["ros-user"] = []byte("ros")
-	data["ros-password"] = []byte("rospass")
-	data["kruize-user"] = []byte("kruize")
-	data["kruize-password"] = []byte("kruizepass")
-	return data
-}
-
-func TestReconcileValidation_ROSEnabledDBSecretAcceptsROSKeys(t *testing.T) {
-	ln := listenLocalTCP(t)
-	addr := ln.Addr().(*net.TCPAddr)
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: testNamespace},
-		Data:       rosDBSecretData(),
-	}
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{
-				Host:       localHost,
-				Port:       int32(addr.Port),
-				SecretName: testDBSecret,
-			},
-			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
-			ROS:   costv1alpha1.ROSConfig{Enabled: truePtr()},
-		},
-	}
-
-	r := newValidationReconciler(t, secret)
-	result, err := r.reconcileValidation(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsZero() {
-		t.Errorf("expected zero result (ROS secret valid), got %+v", result)
-	}
-	dbCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDatabaseReady)
-	if dbCond == nil || dbCond.Status != metav1.ConditionTrue {
-		t.Errorf("expected DatabaseReady=True, got %+v", dbCond)
-	}
-}
-
-func TestReconcileValidation_ROSEnabledDBSecretMissingKruize(t *testing.T) {
-	ln := listenLocalTCP(t)
-	addr := ln.Addr().(*net.TCPAddr)
-
-	data := costOnlyDBSecretData()
-	data["ros-user"] = []byte("ros")
-	data["ros-password"] = []byte("rospass")
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: testNamespace},
-		Data:       data,
-	}
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{
-				Host:       localHost,
-				Port:       int32(addr.Port),
-				SecretName: testDBSecret,
-			},
-			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
-			ROS:   costv1alpha1.ROSConfig{Enabled: truePtr()},
-		},
-	}
-
-	r := newValidationReconciler(t, secret)
-	result, err := r.reconcileValidation(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter == 0 {
-		t.Error("expected requeue (kruize keys missing from secret)")
-	}
-	dbCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDatabaseReady)
-	if dbCond == nil || dbCond.Status != metav1.ConditionFalse || dbCond.Reason != "DatabaseSecretInvalid" {
-		t.Errorf("expected DatabaseReady=False DatabaseSecretInvalid, got %+v", dbCond)
-	}
-	if dbCond != nil && !strings.Contains(dbCond.Message, "kruize-user") {
-		t.Errorf("expected missing kruize-user in message, got %q", dbCond.Message)
 	}
 }
 

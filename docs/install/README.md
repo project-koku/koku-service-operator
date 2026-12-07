@@ -5,9 +5,9 @@ the operator, apply one `CostManagementServiceConfig` (short name `cmsc`), and
 the operator deploys the application stack against **your** PostgreSQL, Kafka,
 object storage, and OIDC.
 
-**Beta.** Resource Optimization (ROS) and Kruize are not supported. Leave
-`spec.ros.enabled: false` (the CRD default). These guides describe that
-Cost-only path.
+The operator manages the Cost Management application stack against your
+external infrastructure. ROS and Kruize workloads are not part of this
+operator.
 
 There is no OperatorHub catalog yet. The CSV advertises **AllNamespaces**
 (suggested install NS `cost-onprem`). OwnNamespace is not supported. See

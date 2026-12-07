@@ -3,7 +3,6 @@
 # ./scripts/deploy-byoi-infra.sh before applying this file.
 # The manager must run in-cluster so it can resolve *.svc.cluster.local hosts.
 #
-# This skips ROS and Kafka deployment. Listener and auth envoy use the small
 # profile defaults; without Kafka those pods may CrashLoopBackOff.
 #
 # For a custom Koku build, patch spec.costManagement.api/masu.image after push.
@@ -59,9 +58,6 @@ spec:
         costModel:
           replicas: 1
 
-  ros:
-    enabled: false
-
   rbac:
     image:
       repository: quay.io/project-koku/insights-rbac
@@ -70,9 +66,6 @@ spec:
       replicas: 1
     worker:
       replicas: 1
-
-  kruize:
-    replicas: 0
 
   ingress:
     image:

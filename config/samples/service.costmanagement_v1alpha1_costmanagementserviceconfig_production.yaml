@@ -13,8 +13,6 @@
 # Everything else (replicas, requests/limits) comes from the profile. Change
 # spec.profile to resize the whole stack; no per-component tuning is needed.
 #
-# Beta: ROS/Kruize are out of scope — ros.enabled stays false.
-#
 # Pre-create Secrets in the CR namespace before applying.
 # Start with the minimal sample commands, then add production-only Secrets:
 #
@@ -79,7 +77,6 @@ spec:
       koku: "koku-bucket"
       # buckets.ingress is optional and inherits buckets.koku; uploads land in the
       # same bucket Koku reads. See the _byoi sample to route uploads elsewhere.
-      ros: "ros-data"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -118,9 +115,6 @@ spec:
         limits:
           cpu: 1000m
           memory: 4Gi
-
-  ros:
-    enabled: false
 
   rbac:
     image:

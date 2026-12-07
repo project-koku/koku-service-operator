@@ -21,7 +21,6 @@ import requests
 import urllib3
 
 
-from ros_feature import detect_ros_enabled, ROS_DISABLED_SKIP_REASON
 from utils import (
     check_pod_exists,
     create_rh_identity_header,
@@ -178,23 +177,6 @@ def cluster_config() -> ClusterConfig:
         keycloak_namespace=os.environ.get("KEYCLOAK_NAMESPACE", "keycloak"),
         platform=os.environ.get("PLATFORM", "openshift"),
     )
-
-
-@pytest.fixture(scope="session")
-def ros_enabled(cluster_config: ClusterConfig) -> bool:
-    """Whether ROS/Kruize are enabled for the target stack (CMSC spec or workload)."""
-    return detect_ros_enabled(
-        namespace=cluster_config.namespace,
-        cr_name=cluster_config.helm_release_name,
-        helm_release_name=cluster_config.helm_release_name,
-    )
-
-
-@pytest.fixture(scope="session")
-def require_ros_enabled(ros_enabled: bool) -> None:
-    """Skip the test when spec.ros.enabled is false."""
-    if not ros_enabled:
-        pytest.skip(ROS_DISABLED_SKIP_REASON)
 
 
 @pytest.fixture(scope="session")
@@ -526,7 +508,6 @@ class DbHostLookup:
 
 
 _DB_HOST_LOOKUPS = [
-    DbHostLookup(label="app.kubernetes.io/component=ros-api", env_var="DB_HOST"),
     DbHostLookup(label="app.kubernetes.io/component=cost-management-api", env_var="DATABASE_SERVICE_HOST"),
     DbHostLookup(label="app.kubernetes.io/component=cost-processor", env_var="DATABASE_SERVICE_HOST"),
 ]
@@ -629,10 +610,10 @@ def _find_db_pod(namespace: str, service_name: str) -> Optional[str]:
 
 @pytest.fixture(scope="session")
 def database_deployed(cluster_config: ClusterConfig) -> bool:
-    """Detect whether the operator deployed a bundled database pod.
+    """Detect whether the Helm release includes a bundled database pod.
 
-    Returns True for default (bundled) deployments, False for BYOI.
-    Used only by tests that verify operator-created resources (pod exists, service exists).
+    Used by the Helm-specific deployment tests. The service operator requires an
+    externally managed database.
     """
     return check_pod_exists(
         cluster_config.namespace, "app.kubernetes.io/component=database"
@@ -699,43 +680,6 @@ def database_config(cluster_config: ClusterConfig) -> DatabaseConfig:
     return DatabaseConfig(
         pod_name=db_pod,
         namespace=db_namespace,
-        database=db_name,
-        user=db_user,
-        password=db_password,
-    )
-
-
-@pytest.fixture(scope="session")
-def kruize_database_config(
-    cluster_config: ClusterConfig, database_config: DatabaseConfig
-) -> DatabaseConfig:
-    """Get database configuration for Kruize.
-
-    Reuses the database pod discovered by database_config (same unified server)
-    and detects the Kruize database name from the Kruize deployment.
-    """
-    # Get Kruize credentials from secret (always in chart namespace)
-    secret_name = f"{cluster_config.helm_release_name}-db-credentials"
-    db_user = get_secret_value(cluster_config.namespace, secret_name, "kruize-user")
-    db_password = get_secret_value(cluster_config.namespace, secret_name, "kruize-password")
-
-    if not db_user:
-        db_user = "kruize_user"
-
-    # Detect actual database name from Kruize deployment
-    db_name_result = run_oc_command([
-        "get", "deployment", f"{cluster_config.helm_release_name}-kruize",
-        "-n", cluster_config.namespace,
-        "-o", "jsonpath={.spec.template.spec.containers[0].env[?(@.name=='database_name')].value}"
-    ], check=False)
-
-    db_name = db_name_result.stdout.strip() if db_name_result.returncode == 0 else ""
-    if not db_name:
-        db_name = "costonprem_kruize"  # Default from values.yaml
-
-    return DatabaseConfig(
-        pod_name=database_config.pod_name,
-        namespace=database_config.namespace,
         database=db_name,
         user=db_user,
         password=db_password,
@@ -838,7 +782,6 @@ def _resolve_deployed_bucket(
 def get_actual_bucket_names(cluster_config: ClusterConfig) -> List[str]:
     lookups = [
         ("koku-api", "REQUESTED_BUCKET"),
-        ("koku-api", "REQUESTED_ROS_BUCKET"),
         ("ingress", "INGRESS_STAGEBUCKET"),
     ]
     bucket_names = []
@@ -848,7 +791,7 @@ def get_actual_bucket_names(cluster_config: ClusterConfig) -> List[str]:
             bucket_names.append(name)
 
     if not bucket_names:
-        bucket_names = ["koku-bucket", "ros-data", "insights-upload-perma"]
+        bucket_names = ["koku-bucket", "insights-upload-perma"]
 
     return bucket_names
 
@@ -1528,18 +1471,6 @@ def internal_api_url(cluster_config: ClusterConfig) -> str:
     Format: http://{release}-koku-api.{namespace}.svc:8000
     """
     return f"http://{cluster_config.helm_release_name}-koku-api.{cluster_config.namespace}.svc:8000"
-
-
-@pytest.fixture(scope="session")
-def internal_ros_api_url(cluster_config: ClusterConfig) -> str:
-    """Internal ROS API URL (ClusterIP service).
-
-    Use this for tests that need to bypass the gateway and test
-    ROS API directly via internal service networking.
-
-    Format: http://{release}-ros-api.{namespace}.svc:8000
-    """
-    return f"http://{cluster_config.helm_release_name}-ros-api.{cluster_config.namespace}.svc:8000"
 
 
 # =============================================================================

@@ -35,7 +35,7 @@ const (
 	// application rollout wait.
 	ConditionRBACWorkerReady = "RBACWorkerReady"
 	// ConditionCoreServicesReady reports that the RBAC API, Koku API, Masu,
-	// Listener (and Kruize when ROS is enabled) Deployments are ready. It does
+	// and Listener Deployments are ready. It does
 	// not mean the product is serving: workers and Edge may still be rolling
 	// out. Use Available for that.
 	ConditionCoreServicesReady = "CoreServicesReady"
@@ -45,8 +45,6 @@ const (
 	ConditionGatewayReady = "GatewayReady"
 	// ConditionIngressReady reports insights-ingress-go Deployment readiness.
 	ConditionIngressReady = "IngressReady"
-	// ConditionROSEnabled reports whether ROS/Kruize are active per spec.ros.enabled.
-	ConditionROSEnabled = "ROSEnabled"
 	// ConditionPaused is True when reconciliation is halted via the pause annotation.
 	ConditionPaused = "Paused"
 )
@@ -146,8 +144,7 @@ type DatabaseConfig struct {
 	SSLMode string `json:"sslMode,omitempty"`
 
 	// Name of an existing Secret containing credentials for the external database.
-	// Required keys are koku-user and koku-password; the RBAC and ROS keys are
-	// required only while those integrations are enabled.
+	// Required keys are koku-user and koku-password.
 	SecretName string `json:"secretName,omitempty"`
 }
 
@@ -257,8 +254,6 @@ type ObjectStorageBucketsSpec struct {
 	// buckets.koku (or the discovered bucket). Set only to route uploads to a
 	// distinct bucket.
 	Ingress string `json:"ingress,omitempty"`
-	// ROS object-storage bucket. Required when ros.enabled is true.
-	ROS string `json:"ros,omitempty"`
 }
 
 type S3Options struct {
@@ -405,91 +400,6 @@ type IngressConfig struct {
 	// +kubebuilder:default:="hccm"
 	ValidTypes string                      `json:"validTypes,omitempty"`
 	Resources  corev1.ResourceRequirements `json:"resources,omitempty"`
-}
-
-// -----------------------------------------------------------------------------
-// KruizeConfig (resource optimization engine, used by ROS)
-// -----------------------------------------------------------------------------
-
-type KruizeConfig struct {
-	// +kubebuilder:validation:Minimum=0
-	// +kubebuilder:validation:Maximum=1
-	Replicas   *int32                      `json:"replicas,omitempty"`
-	Image      ImageSpec                   `json:"image,omitempty"`
-	Resources  corev1.ResourceRequirements `json:"resources,omitempty"`
-	Partitions KruizePartitionsSpec        `json:"partitions,omitempty"`
-}
-
-type KruizePartitionsSpec struct {
-	// +kubebuilder:default:=true
-	CreateEnabled *bool `json:"createEnabled,omitempty"`
-	// +kubebuilder:default:=true
-	DeleteEnabled *bool `json:"deleteEnabled,omitempty"`
-	// +kubebuilder:default:="0 0 * * *"
-	DeleteSchedule string `json:"deleteSchedule,omitempty"`
-	// +kubebuilder:default:="16"
-	DeletePartitionsThreshold string                      `json:"deletePartitionsThreshold,omitempty"`
-	Resources                 corev1.ResourceRequirements `json:"resources,omitempty"`
-}
-
-// -----------------------------------------------------------------------------
-// ROSConfig (Resource Optimization Service)
-// -----------------------------------------------------------------------------
-
-type ROSConfig struct {
-	// When false (the default), the operator skips ROS and Kruize (ROS-only
-	// dependency): migrations, Deployments/Services, CronJobs, NetworkPolicies,
-	// Envoy routes, and cluster-scoped Kruize RBAC.
-	// Beta ships Cost Management without ROS/Kruize — set enabled: true only when
-	// you intentionally opt in (and provide ROS/Kruize images).
-	// +kubebuilder:default:=false
-	Enabled *bool `json:"enabled,omitempty"`
-
-	Image                ImageSpec          `json:"image,omitempty"`
-	ServiceAccount       ServiceAccountSpec `json:"serviceAccount,omitempty"`
-	API                  ROSAPISpec         `json:"api,omitempty"`
-	Processor            ROSProcessorSpec   `json:"processor,omitempty"`
-	RecommendationPoller ROSPollerSpec      `json:"recommendationPoller,omitempty"`
-	Housekeeper          ROSHousekeeperSpec `json:"housekeeper,omitempty"`
-}
-
-// ROSEnabled reports whether ROS (and Kruize) should be deployed for this CR.
-// Omitted / nil defaults to false (beta: Cost-only).
-func ROSEnabled(cfg *CostManagementServiceConfig) bool {
-	return BoolVal(cfg.Spec.ROS.Enabled, false)
-}
-
-type ROSAPISpec struct {
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// +kubebuilder:default:=INFO
-	LogLevel string `json:"logLevel,omitempty"`
-}
-
-type ROSProcessorSpec struct {
-	// +kubebuilder:validation:Minimum=0
-	Replicas  *int32                      `json:"replicas,omitempty"`
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// +kubebuilder:default:=INFO
-	LogLevel string `json:"logLevel,omitempty"`
-}
-
-type ROSPollerSpec struct {
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// +kubebuilder:default:=INFO
-	LogLevel string `json:"logLevel,omitempty"`
-}
-
-type ROSHousekeeperSpec struct {
-	Resources        corev1.ResourceRequirements `json:"resources,omitempty"`
-	PartitionCleaner ROSPartitionCleanerSpec     `json:"partitionCleaner,omitempty"`
-}
-
-type ROSPartitionCleanerSpec struct {
-	// +kubebuilder:default:=true
-	Enabled *bool `json:"enabled,omitempty"`
-	// +kubebuilder:default:="0 0 */15 * *"
-	Schedule  string                      `json:"schedule,omitempty"`
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
@@ -681,8 +591,6 @@ type CostManagementServiceConfigSpec struct {
 	Auth           AuthConfig           `json:"auth,omitempty"`
 	RBAC           RBACConfig           `json:"rbac,omitempty"`
 	CostManagement CostManagementConfig `json:"costManagement,omitempty"`
-	ROS            ROSConfig            `json:"ros,omitempty"`
-	Kruize         KruizeConfig         `json:"kruize,omitempty"`
 	Ingress        IngressConfig        `json:"ingress,omitempty"`
 	UI             UIConfig             `json:"ui,omitempty"`
 	GatewayRoute   GatewayRouteConfig   `json:"gatewayRoute,omitempty"`
@@ -771,20 +679,16 @@ type CostManagementServiceConfigStatus struct {
 
 // Maximum CR name lengths. Generated resource names append suffixes to the CR
 // name; the tightest Kubernetes limit is a CronJob name (52 characters, Jobs
-// get a timestamp suffix): "-rbac-keycloak-sync" (19) leaves 33, and the
-// ROS-only "-kruize-delete-partitions" (25) leaves 27. Keep in sync with the
-// CEL rule on CostManagementServiceConfig and with TestMaxCRNameFits*.
-const (
-	MaxNameLength        = 33
-	MaxNameLengthWithROS = 27
-)
+// get a timestamp suffix): "-rbac-keycloak-sync" (19) leaves 33. Keep in sync
+// with the CEL rule on CostManagementServiceConfig and TestMaxCRNameFits*.
+const MaxNameLength = 33
 
 // CostManagementServiceConfig is the schema for the on-premise Cost Management deployment.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=cmsc
-// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= ((has(self.spec) && has(self.spec.ros) && has(self.spec.ros.enabled) && self.spec.ros.enabled) ? 27 : 33)",message="metadata.name must be at most 33 characters (27 when spec.ros.enabled is true) so generated resource names stay within Kubernetes limits"
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 33",message="metadata.name must be at most 33 characters so generated resource names stay within Kubernetes limits"
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Profile",type=string,JSONPath=`.status.profile`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

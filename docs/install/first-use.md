@@ -4,9 +4,8 @@ After the `CostManagementServiceConfig` reaches `Available=True` and you can
 log in to the UI, you still need data and a **cost model** before dollar
 amounts appear in Overview and Cost Explorer.
 
-**Beta.** These guides assume `spec.ros.enabled: false` (Cost-only). AWS, GCP,
-and Azure views require cloud integrations that are not part of the on-prem
-beta path.
+AWS, GCP, and Azure views require cloud integrations that are not part of
+this on-prem installation path.
 
 ## Data paths
 
@@ -34,9 +33,9 @@ Red Hat documents cost models in the
 
 ## Beta UI scope
 
-With ROS disabled on the CR, Resource Optimization pages and some SaaS-only
-navigation entries are not applicable. Errors on cloud provider pages when you
-have no AWS, GCP, or Azure sources are expected for an OpenShift-only deploy.
+The operator deploys Cost Management services; ROS APIs are not included.
+Errors on cloud provider pages without AWS, GCP, or Azure sources are expected
+for an OpenShift-only deploy.
 
 ## Next
 

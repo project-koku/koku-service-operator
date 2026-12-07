@@ -39,16 +39,10 @@ var (
 // database Secret (spec.database.secretName) must contain.
 //
 //nolint:goconst // Secret key names are intentionally literal.
-func requiredDBSecretKeys(cfg *costv1alpha1.CostManagementServiceConfig) []string {
+func requiredDBSecretKeys() []string {
 	keys := []string{
 		"koku-user", "koku-password",
 		"rbac-user", "rbac-password",
-	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		keys = append(keys,
-			"ros-user", "ros-password",
-			"kruize-user", "kruize-password",
-		)
 	}
 	return keys
 }
@@ -83,7 +77,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 			reasonDatabaseUnreachable, msg)
 		allReady = false
 	} else if cfg.Spec.Database.SecretName != "" {
-		if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Database.SecretName, requiredDBSecretKeys(cfg)); err != nil {
+		if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Database.SecretName, requiredDBSecretKeys()); err != nil {
 			r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
 				"DatabaseSecretInvalid", err.Error())
 			allReady = false

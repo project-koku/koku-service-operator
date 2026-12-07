@@ -374,7 +374,7 @@ def collect_queue_depths(namespace: str) -> Dict[str, int]:
 
         if result.returncode == 0:
             for line in result.stdout.strip().split("\n"):
-                if "koku" in line.lower() or "ros" in line.lower():
+                if "koku" in line.lower():
                     parts = line.split()
                     if len(parts) >= 6:
                         group = parts[0]
@@ -474,12 +474,10 @@ def upload_worker(
 
                 if nise_result:
                     pod_usage_files = nise_result.get("pod_usage_files", [])
-                    ros_usage_files = nise_result.get("ros_usage_files", [])
 
                     if pod_usage_files:
                         tar_path = create_upload_package_from_files(
                             pod_usage_files,
-                            ros_usage_files if ros_usage_files else [],
                             cluster_id,
                             start_date=start_date,
                             end_date=end_date,

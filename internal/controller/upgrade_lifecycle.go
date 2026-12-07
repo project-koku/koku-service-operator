@@ -123,9 +123,6 @@ func (r *CostManagementServiceConfigReconciler) rejectUpgradeTarget(
 func applicationRevision(cfg *cost.CostManagementServiceConfig, bundle release.Bundle) *cost.ApplicationRevision {
 	images := map[string]string{}
 	for key, image := range release.ImageFields(cfg) {
-		if (key == "ros" || key == "kruize") && !cost.ROSEnabled(cfg) {
-			continue
-		}
 		images[key], _ = resources.ImageRef(*image)
 	}
 	masu, ok := resources.ImageRef(cfg.Spec.CostManagement.Masu.Image)
@@ -150,12 +147,9 @@ func applicationRevision(cfg *cost.CostManagementServiceConfig, bundle release.B
 	}
 }
 
-// migrationJobs is the ordered migration pipeline: Koku, optional ROS, then RBAC.
+// migrationJobs is the ordered migration pipeline: Koku, then RBAC.
 func migrationJobs(cfg *cost.CostManagementServiceConfig) []*batchv1.Job {
 	jobs := []*batchv1.Job{resources.MigrationJob(cfg, cfg.Spec.CostManagement.API.Image.Tag)}
-	if cost.ROSEnabled(cfg) {
-		jobs = append(jobs, resources.ROSMigrationJob(cfg, cfg.Spec.ROS.Image.Tag))
-	}
 	return append(jobs, resources.RBACMigrationJob(cfg, cfg.Spec.RBAC.Image.Tag))
 }
 
@@ -519,7 +513,7 @@ func (r *CostManagementServiceConfigReconciler) safetyReader() client.Reader {
 	return r.Client
 }
 func migrationNames(cfg *cost.CostManagementServiceConfig) []string {
-	return []string{resources.NameKokuMigration(cfg), resources.NameROSMigration(cfg), resources.NameRBACMigration(cfg)}
+	return []string{resources.NameKokuMigration(cfg), resources.NameRBACMigration(cfg)}
 }
 
 func (r *CostManagementServiceConfigReconciler) legacyBaselineMatches(ctx context.Context, cfg *cost.CostManagementServiceConfig) (legacyBaselineCheck, error) {

@@ -162,8 +162,7 @@ oc login -u kubeadmin -p <password> https://api.crc.testing:6443 \
 
 This script installs the CRD and AllNamespaces RBAC: `manager-role` via a
 **ClusterRoleBinding**, plus `manager-cluster-role` via a ClusterRoleBinding
-(Ingress discovery, ConsoleLink, Kruize, narrow NooBaa
-`noobaa-admin` Secret get). Run it once per CRC restart.
+(Ingress discovery, ConsoleLink, narrow NooBaa `noobaa-admin` Secret get). Run it once per CRC restart.
 
 Alternatively, do it manually:
 
@@ -205,10 +204,9 @@ In-cluster OLM installs watch every namespace. See
 
 ## Apply a sample CR
 
-The default `small` profile now sets real resource requests (roughly 3.5 CPU and
-11 Gi of memory requested across the core operator-managed pods, about 6.5 CPU
-and 16 Gi with ROS and Kruize enabled), so small CRC VMs may leave pods `Pending`;
-use the `crc_minimal` sample or give the VM more CPU/memory.
+The default `small` profile requests roughly 3.5 CPU and 11 Gi of memory across
+the core operator-managed pods, so small CRC VMs may leave pods `Pending`; use
+the `crc_minimal` sample or give the VM more CPU/memory.
 
 | Goal | Sample |
 |------|--------|
@@ -263,9 +261,9 @@ Use the helper script (port-forward + skopeo):
 
 ### UI OAuth client Secret (Keycloak stays external)
 
-Bundled DB/cache does **not** include Keycloak. The UI needs a same-namespace
-Secret with keys `client-id` and `client-secret`. Until it exists, `UIReady`
-stays False. The **minimal CRC sample** sets `ui.replicaCount: 0` to skip UI.
+Keycloak remains external. The UI needs a same-namespace Secret with keys
+`client-id` and `client-secret`. Until it exists, `UIReady` stays False. The
+**minimal CRC sample** sets `ui.replicaCount: 0` to skip UI.
 
 ## Image note: arm64 vs amd64
 

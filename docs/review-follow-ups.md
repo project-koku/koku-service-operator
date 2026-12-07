@@ -21,8 +21,8 @@ track and auto-bump them. Priority: before GA.
 
 **Source:** [general comment](https://github.com/project-koku/koku-service-operator/pull/22#issuecomment-5253476144)
 
-Images constructed at runtime in `internal/resources/*.go` (Kruize, Koku,
-ROS, RBAC…) are not captured in the CSV
+Images constructed at runtime in `internal/resources/*.go` (Koku, RBAC,
+Ingress…) are not captured in the CSV
 `relatedImages` list, so airgapped/`oc-mirror` deployments cannot
 discover them. Needs a `RELATED_IMAGE_*` env-var convention on the
 manager Deployment + bundle generation integration.
@@ -74,7 +74,7 @@ template still has the gap.
 
 The CR finalizer
 `costmanagementserviceconfigs.service.costmanagement.openshift.io/cleanup`
-deletes cluster-scoped ConsoleLink and Kruize ClusterRole/Binding, then
+deletes the cluster-scoped ConsoleLink, then
 strips itself. That path is correct **when the CR is deleted and the
 manager is still running**.
 
@@ -103,13 +103,11 @@ is not worth it for beta.
 
 **Problem:** `notReadyWait` (5-minute `Available=False` clock →
 `Degraded=True` reason `DeploymentNotReady` + backoff) is used for Koku
-API, Masu, Listener, Kruize (when ROS is on), ROS API, and ROS
-Processor. Ingress, Envoy, and UI still requeue on a component condition
+API, Masu, and Listener. Ingress, Envoy, and UI still requeue on a component condition
 only (`IngressReady` / `GatewayReady` / `UIReady`) and never start that
 clock.
 
-Kruize is **not** in this gap — it is on the core wait list and uses
-`notReadyWait`. **UI is resolved** (COST-8103): `reconcileUI` gates
+**UI is resolved** (COST-8103): `reconcileUI` gates
 `UIReady` on the UI Deployment through `notReadyWait` (`WaitingForUI`),
 so a crash-looping oauth2-proxy flips `Available` to False and degrades
 after 5 minutes; a missing or invalid OAuth client Secret or an unadmitted UI
@@ -124,13 +122,13 @@ because these waits do not touch `Available`. Operators never get
 `Degraded=True` `DeploymentNotReady` for those components.
 
 **Suggested fix:** Route Ingress (and optionally Envoy) through
-`notReadyWait` with dedicated wait reasons, same as ROS API and UI, and add
+`notReadyWait` with dedicated wait reasons, same as UI, and add
 the reasons to `holdingWorkerReadinessWait`. Add tests that a 6-minute
 Ingress wait degrades and names the component (see
 `ui_readiness_test.go` for the UI equivalent).
 
 **Out of scope for PR #105** — COST-7686 G2/G3 cover the ticket-owned
-app Deployments (Koku API, Masu, Listener, optional Kruize/ROS). Ingress
+app Deployments (Koku API, Masu, Listener). Ingress
 is COST-7687; Envoy/UI are COST-7688.
 
 ---
@@ -147,7 +145,7 @@ calls `notReadyWait`, so a stuck RBAC API never becomes
 **Impact:** Same shape as Ingress/Envoy in #12: the CR stays
 `Progressing` and requeues every 30s forever. COST-7689 closed the
 `RBACReady` gate; it did not add the 5-minute named-component Degraded
-clock that COST-7686 added for Koku/Masu/Listener/ROS.
+clock that COST-7686 added for Koku/Masu/Listener.
 
 **Suggested fix:** Route the RBAC API wait through `notReadyWait` (same
 reasons `WaitingForRBAC` / component `"RBAC API"`). Leave the RBAC

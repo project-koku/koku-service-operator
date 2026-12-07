@@ -268,7 +268,7 @@ kubectl create secret generic cost-onprem-storage-credentials \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Required buckets: `koku-bucket`, `ros-data`, `insights-upload-perma`
+Required buckets: `koku-bucket`, `insights-upload-perma`
 (`deploy-s4-test.sh` does not create them).
 
 ### S3 buckets before CMSC (recommended)
@@ -288,7 +288,7 @@ s3 = boto3.client('s3',
   aws_access_key_id=os.environ['AWS_ACCESS_KEY_ID'],
   aws_secret_access_key=os.environ['AWS_SECRET_ACCESS_KEY'],
   verify=False)
-for b in ['koku-bucket', 'ros-data', 'insights-upload-perma']:
+for b in ['koku-bucket', 'insights-upload-perma']:
     try:
         s3.head_bucket(Bucket=b)
         print('exists', b)
@@ -474,11 +474,8 @@ of unrelated bugs:
 | **E2E pipeline** | manifest/masu timeout after upload | Cluster-bot processing slow or backlog |
 | **infra migration log** | missing string `Migrations completed successfully` | Brittle log assertion vs current koku wording |
 | **tagging skips** | no tags in DB | Expected without full ingestion |
-| **ROS recommendations API** | 404 on `/recommendations/openshift` | Expected when `spec.ros.enabled: false` (beta default). Pytest skips `suites/ros/` and E2E `test_09` when ROS is off — not product failures |
 
-**ROS API coverage:** Beta cluster-bot runs use `ros.enabled: false` on the CMSC
-sample. Recommendations API tests require `spec.ros.enabled: true` plus ROS/Kruize
-images and reconciliation — out of G0 beta scope.
+The operator path covers Cost Management and RBAC services. ROS recommendation tests are not part of this deployment path.
 
 ## Optional — UI login (`Phase=Ready`)
 

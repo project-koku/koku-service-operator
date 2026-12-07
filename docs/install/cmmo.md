@@ -5,8 +5,8 @@ Cost Management instance this operator deployed — not at `console.redhat.com`.
 
 CMMO is a **separate** product. This operator does not install or manage it.
 
-**Beta.** Disable Resource Optimization collection on CMMO. Do not enable
-`spec.ros.enabled` on the Cost Management CR.
+Keep Resource Optimization collection disabled in CMMO for this installation;
+the operator does not deploy ROS APIs.
 
 ### Upload URL status
 
@@ -166,8 +166,7 @@ certificates instead.
   same-cluster E2E helper (installs CMMO next to the stack, skips cert
   validation).
 - Do not leave `api_url` unset — CMMO then talks to hosted console.redhat.com.
-- Do not enable ROS collection against a Cost-only (`ros.enabled: false`)
-  instance.
+- Do not enable ROS collection against this instance; its operator stack has no ROS APIs.
 
 ## Upload timing
 

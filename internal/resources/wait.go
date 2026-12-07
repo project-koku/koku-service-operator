@@ -51,20 +51,6 @@ func waitForTCP(containerName, host, port string) corev1.Container {
 	}
 }
 
-// waitForHTTP returns an init container that blocks until a URL returns HTTP 200.
-// Use this instead of waitForTCP when the service requires a full HTTP handshake
-// before it is ready (e.g. Kruize, which needs the JVM fully initialised).
-// Note: wait4x.dev/v3 WithExpectStatusCode(200) accepts only 200, not the full
-// 2xx range. Use a URL that returns exactly 200 for readiness.
-func waitForHTTP(containerName, url string) corev1.Container {
-	return corev1.Container{
-		Name:            containerName,
-		Image:           OperatorImage,
-		Command:         []string{"/wait-for", "--interval=5s", "--timeout=10m", url},
-		SecurityContext: restrictedContainerSC(),
-	}
-}
-
 // waitForPostgres waits for the externally managed database's TCP endpoint.
 func waitForPostgres(dbHost, dbPort string) corev1.Container {
 	return waitForTCP("wait-for-db", dbHost, dbPort)

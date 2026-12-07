@@ -10,9 +10,10 @@ namespace.
 
 The CR carries a finalizer
 (`costmanagementserviceconfigs.service.costmanagement.openshift.io/cleanup`)
-that deletes cluster-scoped objects the operator created: the ConsoleLink, and
-(only if ROS was enabled) the Kruize ClusterRole and ClusterRoleBinding. That
-cleanup runs **only while the operator pod is still running**.
+that deletes the cluster-scoped ConsoleLink. That cleanup runs **only while the
+operator pod is still running**. Releases that supported ROS could also leave
+Kruize ClusterRoles and ClusterRoleBindings; remove those legacy objects
+manually when cleaning up an installation that used that feature.
 
 So delete the CR **while the operator pod is still running**, wherever that pod
 lives. Under AllNamespaces the manager runs cluster-wide and reconciles a CMSC
@@ -143,7 +144,7 @@ oc get mutatingwebhookconfiguration,validatingwebhookconfiguration -o name \
 # oc delete mutatingwebhookconfiguration/<name> validatingwebhookconfiguration/<name>
 ```
 
-Then retry the `oc patch` above, then ConsoleLink / Kruize RBAC.
+Then retry the `oc patch` above. Remove legacy Kruize RBAC only if it remains from a prior ROS-enabled release.
 
 ## Lab reset
 

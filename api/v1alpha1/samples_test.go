@@ -112,7 +112,7 @@ func TestSampleCRs_DefaultShowsObjectStorageBucketsShape(t *testing.T) {
 	}
 	// Decode into a generic mapping so key *presence* is distinguishable from an
 	// empty value: the default template must show koku as an explicit blank
-	// field while omitting the optional ingress/ros buckets. A typed decode
+	// field while omitting the optional ingress bucket. A typed decode
 	// collapses "" and omitted into the same zero value, so this inspects the
 	// parsed mapping keys rather than the raw text.
 	var doc map[string]any
@@ -128,16 +128,12 @@ func TestSampleCRs_DefaultShowsObjectStorageBucketsShape(t *testing.T) {
 	if koku != "" {
 		t.Fatalf("%s objectStorage.buckets.koku = %v, want an explicit blank field", sampleDefault, koku)
 	}
-	// ingress and ros buckets are optional (ingress inherits koku; ros only when
-	// ros.enabled). The default template omits them to avoid suggesting fields
+	// ingress is optional (it inherits koku). The default template omits it to
+	// avoid suggesting fields
 	// users would blindly fill in.
 	if _, ok := buckets["ingress"]; ok {
 		t.Fatalf("%s must omit objectStorage.buckets.ingress (optional, inherits koku)", sampleDefault)
 	}
-	if _, ok := buckets["ros"]; ok {
-		t.Fatalf("%s must omit objectStorage.buckets.ros (optional, only when ros.enabled)", sampleDefault)
-	}
-
 	// Legacy bucket fields are removed in favor of objectStorage.buckets.
 	if ingress := optionalMap(doc, "spec", "ingress"); ingress != nil {
 		if _, ok := ingress["stagingBucket"]; ok {

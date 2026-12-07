@@ -339,7 +339,6 @@ for i in range(clusters):
     files = generate_nise_data(cluster_id, start, end, tmp)
     pkg = create_upload_package_from_files(
         files.get("pod_usage_files", []),
-        files.get("ros_usage_files", []),
         cluster_id,
         start_date=start,
         end_date=end,

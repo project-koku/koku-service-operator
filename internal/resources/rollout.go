@@ -15,8 +15,7 @@ import (
 func ApplicationRollout(d *appsv1.Deployment) *appsv1.Deployment {
 	component := d.Labels[labelComponent]
 	worker := strings.HasPrefix(component, "cost-worker-") || component == "cost-scheduler" ||
-		component == "listener" || component == "rbac-worker" || component == "ros-processor" ||
-		component == "ros-recommendation-poller" || component == "ros-housekeeper"
+		component == "listener" || component == "rbac-worker"
 	surge, unavailable := intstr.FromString("25%"), intstr.FromString("25%")
 	grace := int64(60)
 	progressDeadline := int32(900)
@@ -45,9 +44,6 @@ func ApplicationDeployments(cfg *costv1alpha1.CostManagementServiceConfig) []*ap
 	deployments = append(deployments, CeleryBeatDeployment(cfg),
 		IngressDeployment(cfg), EnvoyDeployment(cfg), UIDeployment(cfg))
 	deployments = append(deployments, CeleryWorkerDeployments(cfg)...)
-	if costv1alpha1.ROSEnabled(cfg) {
-		deployments = append(deployments, KruizeDeployment(cfg), ROSAPIDeployment(cfg), ROSProcessorDeployment(cfg), ROSPollerDeployment(cfg), ROSHousekeeperDeployment(cfg))
-	}
 	return deployments
 }
 

@@ -248,41 +248,6 @@ func TestReconcileValidation_S3IngressBucketOnlyDoesNotPass(t *testing.T) {
 	}
 }
 
-func TestReconcileValidation_S3ROSBucketOnlyDoesNotPass(t *testing.T) {
-	srv := httptest.NewServer(fakeS3Buckets(http.StatusOK, map[string]int{
-		"/ros-only": http.StatusOK,
-	}))
-	t.Cleanup(srv.Close)
-
-	enabled := true
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
-		Status: costv1alpha1.CostManagementServiceConfigStatus{
-			DiscoveredConfig: &costv1alpha1.DiscoveredConfig{
-				S3: &costv1alpha1.DiscoveredS3{
-					Endpoint:   srv.URL,
-					SecretName: s3TestSecret,
-					Region:     "us-east-1",
-				},
-			},
-		},
-	}
-	cfg.Spec.ROS.Enabled = &enabled
-	cfg.Spec.ObjectStorage.Buckets.ROS = "ros-only"
-
-	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	_, _ = r.reconcileValidation(context.Background(), cfg)
-
-	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
-	if found == nil || found.Status != metav1.ConditionFalse {
-		t.Fatalf("expected StorageReady=False, got %+v", found)
-	}
-	if found.Reason != "StorageBucketConfigInvalid" {
-		t.Errorf("reason = %q, want StorageBucketConfigInvalid", found.Reason)
-	}
-}
-
 func TestReconcileValidation_S3ListBucketsUnreachableNonBlocking(t *testing.T) {
 	useSSL := false
 	cfg := &costv1alpha1.CostManagementServiceConfig{

@@ -73,7 +73,7 @@ Key conventions:
   every field it sets and will revert manual edits on the next reconcile.
 - **Secrets are create-only** — `r.ensureSecret()` creates if absent but
   never overwrites. This preserves generated credentials across reconciles.
-- **Cluster-scoped resources** (ConsoleLink, Kruize ClusterRole/Binding)
+- **Cluster-scoped resources** (ConsoleLink)
   cannot use `ownerReferences` for GC. They are cleaned up by the CR
   finalizer in `reconcileDelete()`. Any new cluster-scoped resource must
   be added to that list.

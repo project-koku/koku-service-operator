@@ -106,8 +106,7 @@ func TestMigrationJobs_RecordExecutionIdentity(t *testing.T) {
 	t.Parallel()
 	cfg := minimalCRForResources("cm", "ns")
 	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "r", Tag: "v1"}
-	cfg.Spec.ROS.Image = costv1alpha1.ImageSpec{Repository: "ros", Tag: "v1"}
-	for _, job := range []*batchv1.Job{MigrationJob(cfg, "v1"), RBACMigrationJob(cfg, "v1"), ROSMigrationJob(cfg, "v1")} {
+	for _, job := range []*batchv1.Job{MigrationJob(cfg, "v1"), RBACMigrationJob(cfg, "v1")} {
 		if got := job.Annotations[MigrationExecutionAnnotation]; len(got) != 64 || got != MigrationExecutionID(job) {
 			t.Errorf("%s execution annotation = %q; expected computed SHA-256", job.Name, got)
 		}

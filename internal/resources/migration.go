@@ -25,11 +25,6 @@ const (
 	MigrationImageTagAnnotation = "koku.costmanagement.io/image-tag"
 )
 
-// NameROSMigration returns the ROS migration Job name.
-func NameROSMigration(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ros-migrate"
-}
-
 // NameRBACMigration returns the RBAC migration Job name.
 func NameRBACMigration(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-rbac-migrate"
@@ -89,55 +84,6 @@ mkdir -p /tmp/prometheus
 cd /opt/koku/koku
 python manage.py migrate --noinput
 echo "=== Koku migrations completed ==="`
-}
-
-// -----------------------------------------------------------------------------
-// ROS migration
-// -----------------------------------------------------------------------------
-
-// ROSMigrationJob builds the ROS schema migration Job.
-// Returns nil when spec.ros.image repository or tag is unset.
-func ROSMigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string) *batchv1.Job {
-	image, ok := ImageRef(cfg.Spec.ROS.Image)
-	if !ok {
-		return nil
-	}
-
-	dbSecret := NameDBCredentials(cfg)
-	host := DatabaseHost(cfg)
-	port := cfg.Spec.Database.Port
-	if port == 0 {
-		port = 5432
-	}
-
-	env := []corev1.EnvVar{
-		EnvVal("CLOWDER_ENABLED", "false"),
-		EnvVal("DB_HOST", host),
-		EnvVal("DB_PORT", int32String(port)),
-		EnvVal("DB_NAME", rosDBName),
-		EnvFromSecret("DB_USER", dbSecret, "ros-user"),
-		EnvFromSecret("DB_PASSWORD", dbSecret, "ros-password"),
-		EnvVal("LOG_LEVEL", "INFO"),
-	}
-
-	vols := []corev1.Volume{{
-		Name:         "tmp",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-	}}
-	mounts := []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}}
-
-	return migrationJob(cfg, NameROSMigration(cfg), image, imageTag,
-		"ros-migration", rosMigrationScript(), env, mounts, vols,
-		[]corev1.Container{waitForPostgres(host, int32String(port))},
-	)
-}
-
-func rosMigrationScript() string {
-	// DB readiness is handled by the waitForPostgres init container.
-	return `set -e
-echo "=== ROS Database Migrations ==="
-./rosocp db migrate up
-echo "=== ROS migrations completed ==="`
 }
 
 // -----------------------------------------------------------------------------
@@ -304,8 +250,7 @@ func migrationJob(
 }
 
 // migrationServiceAccountName selects the family SA for a migration/bootstrap Job.
-// RBAC jobs share {cr}-rbac; Koku and ROS migrations keep {cr}-koku (ROS SA
-// wiring is COST-8054).
+// RBAC jobs share {cr}-rbac; Koku migrations use {cr}-koku.
 func migrationServiceAccountName(cfg *costv1alpha1.CostManagementServiceConfig, component string) string {
 	if strings.HasPrefix(component, "rbac-") {
 		return NameRBACServiceAccount(cfg)

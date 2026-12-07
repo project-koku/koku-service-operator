@@ -128,27 +128,3 @@ func TestWaitForTCP_InvalidHostFastFail(t *testing.T) {
 		t.Error("invalid host should produce --timeout=1s for fast failure")
 	}
 }
-
-func TestWaitForHTTP_UsesWaitForBinary(t *testing.T) {
-	old := OperatorImage
-	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
-	defer func() { OperatorImage = old }()
-
-	url := "http://cost-management-kruize:8080/listPerformanceProfiles"
-	c := waitForHTTP("wait-for-kruize", url)
-
-	if c.Name != "wait-for-kruize" {
-		t.Errorf("Name = %q", c.Name)
-	}
-	if c.Image != OperatorImage {
-		t.Errorf("Image = %q, want operator image", c.Image)
-	}
-	if len(c.Command) == 0 || c.Command[0] != "/wait-for" {
-		t.Errorf("Command[0] = %q, want /wait-for", c.Command[0])
-	}
-	// URL must appear as a CLI arg, not be embedded in shell script text.
-	lastArg := c.Command[len(c.Command)-1]
-	if lastArg != url {
-		t.Errorf("last arg = %q, want %q", lastArg, url)
-	}
-}

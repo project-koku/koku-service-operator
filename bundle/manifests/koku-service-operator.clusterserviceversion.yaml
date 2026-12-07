@@ -63,12 +63,6 @@ metadata:
             "kafka": {
               "bootstrapServers": ""
             },
-            "kruize": {
-              "image": {
-                "repository": "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune",
-                "tag": "d1f0140"
-              }
-            },
             "monitoring": {
               "enabled": true
             },
@@ -86,13 +80,6 @@ metadata:
               "image": {
                 "repository": "quay.io/project-koku/insights-rbac",
                 "tag": "73870d8"
-              }
-            },
-            "ros": {
-              "enabled": false,
-              "image": {
-                "repository": "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend",
-                "tag": "ae8c990"
               }
             },
             "ui": {
@@ -143,7 +130,6 @@ metadata:
               "enabled": true,
               "secretName": ""
             },
-            "deploy": false,
             "host": "",
             "port": 6379
           },
@@ -162,7 +148,6 @@ metadata:
             }
           },
           "database": {
-            "deploy": false,
             "host": "",
             "port": 5432,
             "secretName": "",
@@ -179,12 +164,6 @@ metadata:
           },
           "kafka": {
             "bootstrapServers": ""
-          },
-          "kruize": {
-            "image": {
-              "repository": "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune",
-              "tag": "d1f0140"
-            }
           },
           "monitoring": {
             "enabled": true
@@ -203,13 +182,6 @@ metadata:
             "image": {
               "repository": "quay.io/project-koku/insights-rbac",
               "tag": "73870d8"
-            }
-          },
-          "ros": {
-            "enabled": false,
-            "image": {
-              "repository": "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend",
-              "tag": "ae8c990"
             }
           },
           "ui": {
@@ -308,17 +280,6 @@ spec:
                 - console.openshift.io
               resources:
                 - consolelinks
-              verbs:
-                - create
-                - delete
-                - get
-                - patch
-                - update
-            - apiGroups:
-                - rbac.authorization.k8s.io
-              resources:
-                - clusterroles
-                - clusterrolebindings
               verbs:
                 - create
                 - delete
@@ -672,13 +633,9 @@ spec:
       image: "quay.io/iop/ingress:sha-6dde23d"
     - name: "koku"
       image: "quay.io/project-koku/koku:422f758"
-    - name: "kruize"
-      image: "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune:d1f0140"
     - name: "oauthProxy"
       image: "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0"
     - name: "rbac"
       image: "quay.io/project-koku/insights-rbac:34e25ed"
-    - name: "ros"
-      image: "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend:ae8c990"
     - name: "ui"
       image: "quay.io/insights-onprem/koku-ui-onprem:d64d393ede6ab625e53c63202a6bcdb6fa48e718"

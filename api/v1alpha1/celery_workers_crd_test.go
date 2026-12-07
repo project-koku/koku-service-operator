@@ -216,8 +216,6 @@ var noDefaultReplicaPaths = [][]string{
 	{"spec", "costManagement", "celery", "workers", "download", "replicas"},
 	{"spec", "rbac", "api", "replicas"},
 	{"spec", "rbac", "worker", "replicas"},
-	{"spec", "ros", "processor", "replicas"},
-	{"spec", "kruize", "replicas"},
 	{"spec", "auth", "envoy", "replicas"},
 	{"spec", "ui", "replicaCount"},
 }
@@ -261,20 +259,6 @@ func TestCRDReplicaFieldsHaveNoDefault(t *testing.T) {
 				if got := replicasDefault(t, workers, field); got != 0 {
 					t.Errorf("workers.%s.replicas default = %d, want 0", field, got)
 				}
-			}
-		})
-	}
-}
-
-func TestCRDKruizeReplicasMaximumOne(t *testing.T) {
-	t.Parallel()
-
-	for _, install := range crdInstallPaths {
-		t.Run(install.name, func(t *testing.T) {
-			t.Parallel()
-			f := navigateSchema(t, loadStoredSchema(t, install.path), "spec", "kruize", "replicas")
-			if f.Maximum == nil || *f.Maximum != 1 {
-				t.Errorf("spec.kruize.replicas maximum = %v, want 1", f.Maximum)
 			}
 		})
 	}

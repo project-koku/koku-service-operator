@@ -55,20 +55,12 @@ func serviceMonitor(cfg *costv1alpha1.CostManagementServiceConfig, name, portNam
 
 // AppServiceMonitor scrapes beta managed workloads that expose Prometheus
 // /metrics on a Service port named "metrics": Koku API, Masu, and Ingress.
-// Listener / ROS / Kruize / Gateway are intentionally excluded (no named metrics
-// port, wrong path, or out of beta).
+// Listener / Gateway are intentionally excluded (no named metrics port or
+// wrong path).
 func AppServiceMonitor(cfg *costv1alpha1.CostManagementServiceConfig) *unstructured.Unstructured {
 	return serviceMonitor(cfg, cfg.Name+"-app-metrics", "metrics", "/metrics", []string{
 		"cost-management-api", "cost-processor", "ingress",
 	})
-}
-
-// KruizeServiceMonitor watches Kruize's Quarkus metrics on the http Service
-// port (8080) at /q/metrics, matching the Helm chart. The Service has no
-// port named "metrics". Not applied in beta; retained for ROS cleanup when
-// ros.enabled flips false.
-func KruizeServiceMonitor(cfg *costv1alpha1.CostManagementServiceConfig) *unstructured.Unstructured {
-	return serviceMonitor(cfg, cfg.Name+"-kruize-metrics", "http", "/q/metrics", []string{"ros-optimization"})
 }
 
 // OperatorServiceMonitor watches the controller-manager metrics endpoint from

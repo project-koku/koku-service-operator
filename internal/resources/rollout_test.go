@@ -36,12 +36,9 @@ func TestApplicationDeploymentsOmitsRBACWorkerForGoBackend(t *testing.T) {
 
 func TestApplicationRolloutPolicies(t *testing.T) {
 	cfg := minimalCRForResources("cm", "ns")
-	cfg.Spec.ROS.Enabled = new(true)
 	cfg.Spec.RBAC.Image = cost.ImageSpec{Repository: "rbac", Tag: "v1"}
-	cfg.Spec.ROS.Image = cost.ImageSpec{Repository: "ros", Tag: "v1"}
 	workers := map[string]bool{
 		"cost-scheduler": true, "listener": true, "rbac-worker": true,
-		"ros-processor": true, "ros-recommendation-poller": true, "ros-housekeeper": true,
 		"cost-worker-celery": true, "cost-worker-priority": true, "cost-worker-summary": true,
 		"cost-worker-ocp": true, "cost-worker-cost-model": true, "cost-worker-refresh": true,
 		"cost-worker-hcs": true, "cost-worker-download": true,

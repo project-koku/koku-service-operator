@@ -590,9 +590,6 @@ create_kafka_topics() {
     echo_info "Creating Kafka topics with replication factor: $replication_factor"
 
     local required_topics=(
-        "hccm.ros.events:3:$replication_factor"
-        "platform.sources.event-stream:3:$replication_factor"
-        "rosocp.kruize.recommendations:3:$replication_factor"
         "platform.upload.announce:3:$replication_factor"
         "platform.payload-status:3:$replication_factor"
     )

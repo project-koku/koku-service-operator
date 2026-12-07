@@ -1,7 +1,7 @@
 # Cost On-Prem Performance Testing Plan
 
 **Date**: 2026-04-15 (updated 2026-08-11)  
-**Status**: Execution — Small through XLarge profiles validated; soak tests hardened and validated  
+**Status**: Historical chart plan — the results below record chart-era tests; the operator test inventory has since changed.
 **Epic**: [FLPATH-4036](https://redhat.atlassian.net/browse/FLPATH-4036) / [COST-7567](https://redhat.atlassian.net/browse/COST-7567) - CoP - Performance Tuning & Hardware Sizing Guidelines
 
 ---
@@ -711,9 +711,6 @@ SOAK_TESTS=true SOAK_CONDENSED=true \
   ./scripts/deploy-test-cost-onprem.sh --perf-only --perf-suite soak --listener-cpu none
 SOAK_TESTS=true SOAK_DURATION_HOURS=1 \
   ./scripts/deploy-test-cost-onprem.sh --perf-only --perf-suite soak --listener-cpu none
-
-# RBAC authorization tests
-./scripts/deploy-test-cost-onprem.sh --perf-only --perf-profile medium --perf-suite rbac
 
 # Via Jenkins
 # Job: flightpath-insights-onprem (RUN_PERF_TESTS=true, PERF_PROFILE=xlarge, PERF_SUITE=all)

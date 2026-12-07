@@ -60,9 +60,5 @@ func MissingWorkloadImages(cfg *costv1alpha1.CostManagementServiceConfig) []stri
 		require(cfg.Spec.RBAC.Image, "spec.rbac.image")
 	}
 	require(cfg.Spec.Ingress.Image, "spec.ingress.image")
-	if costv1alpha1.ROSEnabled(cfg) {
-		require(cfg.Spec.ROS.Image, "spec.ros.image")
-		require(cfg.Spec.Kruize.Image, "spec.kruize.image")
-	}
 	return missing
 }

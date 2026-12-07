@@ -19,10 +19,6 @@ rules:
 - apiGroups: [console.openshift.io]
   resources: [consolelinks]
   verbs: [create, delete, get, patch, update]
-# Kruize workload monitoring. list/watch omitted — SSA Patch; Get for delete.
-- apiGroups: [rbac.authorization.k8s.io]
-  resources: [clusterroles, clusterrolebindings]
-  verbs: [create, delete, get, patch, update]
 # NooBaa discovery: read only the named admin Secret in an allowlisted
 # namespace (openshift-storage or noobaa). Not a blanket secrets grant.
 # The CR may select between those namespaces; discoverNooBaa rejects others

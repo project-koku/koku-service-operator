@@ -135,25 +135,10 @@ func IngressNetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networ
 }
 
 // -----------------------------------------------------------------------------
-// Kruize (resource optimiser)
-// -----------------------------------------------------------------------------
-
-// KruizeNetworkPolicy allows ROS processor, recommendation-poller, and
-// housekeeper to reach Kruize REST endpoints.
-func KruizeNetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
-	const kruizePort = int32(8080)
-	return netpol(cfg, cfg.Name+"-kruize", "ros-optimization", []networkingv1.NetworkPolicyIngressRule{
-		podFrom(cfg, "ros-processor", kruizePort),
-		podFrom(cfg, "ros-recommendation-poller", kruizePort),
-		podFrom(cfg, "ros-housekeeper", kruizePort),
-	})
-}
-
-// -----------------------------------------------------------------------------
 // RBAC API
 // -----------------------------------------------------------------------------
 
-// RBACAPINetworkPolicy allows the gateway, koku-api, masu, and ros-api to
+// RBACAPINetworkPolicy allows the gateway, koku-api, and masu to
 // call the RBAC service for authorization checks, and Prometheus to scrape
 // its metrics endpoint.
 func RBACAPINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
@@ -161,23 +146,7 @@ func RBACAPINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networ
 		podFrom(cfg, "gateway", rbacAPIPort),
 		podFrom(cfg, "cost-management-api", rbacAPIPort),
 		podFrom(cfg, "cost-processor", rbacAPIPort),
-		podFrom(cfg, "ros-api", rbacAPIPort),
 		prometheusFrom(rbacAPIPort),
-	})
-}
-
-// -----------------------------------------------------------------------------
-// ROS API
-// -----------------------------------------------------------------------------
-
-// ROSAPINetworkPolicy restricts REST access to the ROS API to the Envoy
-// gateway (JWT), and allows Prometheus to scrape the metrics port. Without
-// the gateway rule, any pod in the namespace can reach ros-api:8000 and
-// bypass Envoy authentication.
-func ROSAPINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
-	return netpol(cfg, cfg.Name+"-ros-api", "ros-api", []networkingv1.NetworkPolicyIngressRule{
-		podFrom(cfg, "gateway", rosAPIPort),
-		monitoringFrom(rosMetricPort),
 	})
 }
 
@@ -263,7 +232,6 @@ func KokuAPINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networ
 	return netpol(cfg, cfg.Name+"-koku-api", "cost-management-api", []networkingv1.NetworkPolicyIngressRule{
 		podFrom(cfg, "gateway", kokuAPIPort),
 		podFrom(cfg, "cost-processor", kokuAPIPort),
-		podFrom(cfg, "ros-housekeeper", kokuAPIPort),
 		monitoringFrom(kokuMetricsPort),
 	})
 }

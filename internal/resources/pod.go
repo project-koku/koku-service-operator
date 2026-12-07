@@ -9,8 +9,8 @@ import (
 
 // Shared PodSpec helpers used by workload builders across this package.
 
-// CronJob defaults shared by all operator-managed CronJobs (Kruize partitions,
-// ROS partition cleaner, RBAC Keycloak sync). Centralised so scheduling and
+// CronJob defaults shared by all operator-managed CronJobs (RBAC Keycloak
+// sync). Centralised so scheduling and
 // retry behaviour stays consistent and future tuning only touches one place.
 var (
 	CronJobConcurrencyForbid       = batchv1.ForbidConcurrent

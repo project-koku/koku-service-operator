@@ -48,40 +48,34 @@ const (
 	oldPodTerminationTimeout = time.Hour + readinessTimeout
 
 	// Status condition reasons shared with tests so the strings cannot drift.
-	reasonWaitingForRBAC         = "WaitingForRBAC"
-	reasonRBACAvailable          = "RBACAvailable"
-	reasonWaitingForRBACWorker   = "WaitingForRBACWorker"
-	reasonRBACWorkerAvailable    = "RBACWorkerAvailable"
-	reasonWaitingForAPI          = "WaitingForAPI"
-	reasonWaitingForMasu         = "WaitingForMasu"
-	reasonWaitingForListener     = "WaitingForListener"
-	reasonWaitingForKruize       = "WaitingForKruize"
-	reasonWaitingForOldPods      = "WaitingForOldPodsToTerminate"
-	reasonWaitingForROSAPI       = "WaitingForROSAPI"
-	reasonWaitingForROSProcessor = "WaitingForROSProcessor"
-	reasonCoreServicesAvailable  = "CoreServicesAvailable"
-	reasonWaitingForComponents   = "WaitingForComponents"
-	reasonWaitingForUI           = "WaitingForUI"
-	reasonUIAvailable            = "UIAvailable"
-	reasonOAuthSecretMissing     = "OAuthClientSecretMissing"
-	reasonOAuthSecretInvalid     = "OAuthClientSecretInvalid"
-	reasonRouteNotAdmitted       = "RouteNotAdmitted"
-	reasonDeploymentNotReady     = "DeploymentNotReady"
-	reasonDeploymentReady        = "DeploymentReady"
-	reasonReconcileError         = "ReconcileError"
-	reasonImageNotSet            = "ImageNotSet"
-	msgWaitingForRBACAPI         = "waiting for RBAC API"
-	msgWaitingForRBACWorker      = "waiting for RBAC worker"
-	msgWaitingForKokuAPI         = "waiting for Koku API"
-	msgWaitingForMasu            = "waiting for Masu"
-	msgWaitingForListener        = "waiting for Listener"
-	msgWaitingForKruize          = "waiting for Kruize"
-	msgWaitingForROSAPI          = "waiting for ROS API"
-	msgWaitingForROSProcessor    = "waiting for ROS Processor"
-	msgCoreServicesAvailable     = "core services are ready"
-	msgWaitingForComponents      = "core services ready; waiting for workers and edge"
-	msgWaitingForUI              = "waiting for UI Deployment"
-	msgUIAvailable               = "UI Deployment is ready"
+	reasonWaitingForRBAC        = "WaitingForRBAC"
+	reasonRBACAvailable         = "RBACAvailable"
+	reasonWaitingForRBACWorker  = "WaitingForRBACWorker"
+	reasonRBACWorkerAvailable   = "RBACWorkerAvailable"
+	reasonWaitingForAPI         = "WaitingForAPI"
+	reasonWaitingForMasu        = "WaitingForMasu"
+	reasonWaitingForListener    = "WaitingForListener"
+	reasonWaitingForOldPods     = "WaitingForOldPodsToTerminate"
+	reasonCoreServicesAvailable = "CoreServicesAvailable"
+	reasonWaitingForComponents  = "WaitingForComponents"
+	reasonWaitingForUI          = "WaitingForUI"
+	reasonUIAvailable           = "UIAvailable"
+	reasonOAuthSecretMissing    = "OAuthClientSecretMissing"
+	reasonOAuthSecretInvalid    = "OAuthClientSecretInvalid"
+	reasonRouteNotAdmitted      = "RouteNotAdmitted"
+	reasonDeploymentNotReady    = "DeploymentNotReady"
+	reasonDeploymentReady       = "DeploymentReady"
+	reasonReconcileError        = "ReconcileError"
+	reasonImageNotSet           = "ImageNotSet"
+	msgWaitingForRBACAPI        = "waiting for RBAC API"
+	msgWaitingForRBACWorker     = "waiting for RBAC worker"
+	msgWaitingForKokuAPI        = "waiting for Koku API"
+	msgWaitingForMasu           = "waiting for Masu"
+	msgWaitingForListener       = "waiting for Listener"
+	msgCoreServicesAvailable    = "core services are ready"
+	msgWaitingForComponents     = "core services ready; waiting for workers and edge"
+	msgWaitingForUI             = "waiting for UI Deployment"
+	msgUIAvailable              = "UI Deployment is ready"
 )
 
 type CostManagementServiceConfigReconciler struct {
@@ -130,8 +124,8 @@ type CostManagementServiceConfigReconciler struct {
 // No roles/rolebindings grant: the operator constructs no namespaced Role or
 // RoleBinding. Under a cluster-wide ClusterRoleBinding, roles;rolebindings
 // create/update would be an escalation primitive (mint bindings in any
-// namespace) with no code path behind it. Kruize's cluster-scoped RBAC lives in
-// cluster_access_role.yaml. Re-add here only if a namespaced Role is introduced.
+// namespace) with no code path behind it. Re-add here only if a namespaced
+// Role is introduced.
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=events,verbs=create;patch
 // ObjectBucketClaims: namespaced Get/List during reconcile (findBoundOBC), not a watcher.
@@ -255,11 +249,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileDelete(ctx context.Cont
 
 	// All cluster-scoped resources the operator creates, keyed by type.
 	// Add entries here whenever a new cluster-scoped resource type is introduced.
-	clusterScoped := []client.Object{
-		resources.ConsoleLink(cfg),
-		resources.KruizeClusterRoleBinding(cfg),
-		resources.KruizeClusterRole(cfg),
-	}
+	clusterScoped := []client.Object{resources.ConsoleLink(cfg)}
 
 	for _, obj := range clusterScoped {
 		if err := r.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) {
@@ -362,9 +352,9 @@ type stackOptions struct {
 //  1. Discovery (cluster domain and S3)
 //  2. Shared configuration (ConfigMaps, Secrets, ServiceAccount)
 //  3. External dependency validation (DB/cache probes and Secret key checks)
-//  4. DB migration gate (Koku → ROS → RBAC)
+//  4. DB migration gate (Koku → RBAC)
 //  5. Core services (Koku API, Masu, Listener)
-//  6. Workers (Celery, ROS, Kruize)
+//  6. Workers (Celery)
 //  7. Edge (Envoy gateway, UI, Route)
 //  8. Monitoring
 //  9. Application rollout
@@ -561,7 +551,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx contex
 // -----------------------------------------------------------------------------
 
 // reconcileMigration runs migration Jobs sequentially:
-// Koku → ROS → RBAC migrate+seed.
+// Koku → RBAC migrate+seed.
 // Each Job must complete before the next is created. Previously-succeeded
 // Jobs are re-created only when their migration execution inputs changed.
 func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
@@ -578,7 +568,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.C
 	}
 
 	// Inspect the whole pipeline before replacing an earlier step. A new Koku
-	// target must not overlap an existing ROS/RBAC migration, including one
+	// target must not overlap an existing RBAC migration, including one
 	// whose component was just disabled in the CR.
 	if result, err := r.guardMigrationPipeline(ctx, cfg); err != nil || !result.IsZero() {
 		return result, err
@@ -605,7 +595,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.C
 	}
 	if !schemaWasReady && r.Recorder != nil {
 		r.Recorder.Event(cfg, corev1.EventTypeNormal, "MigrationsComplete",
-			"All schema migrations succeeded (Koku → ROS → RBAC)")
+			"All schema migrations succeeded (Koku → RBAC)")
 	}
 	return Result{}, nil
 }
@@ -617,11 +607,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.C
 func migrationImageError(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	if _, ok := resources.KokuImage(cfg); !ok {
 		return "spec.costManagement.api.image.repository and a valid tag or digest are required (Koku migration must use the same image as the API)"
-	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		if _, ok := resources.ImageRef(cfg.Spec.ROS.Image); !ok {
-			return "spec.ros.image.repository and a valid tag or digest are required when ROS is enabled"
-		}
 	}
 	if resources.RBACBackendIsGo(cfg) {
 		if resources.OperatorImage == "" {
@@ -703,34 +688,6 @@ func (r *CostManagementServiceConfigReconciler) runMigrationStep(
 // -----------------------------------------------------------------------------
 
 func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
-	// Bookkeeping first: when ROS is disabled, tear down leftover Kruize/ROS
-	// objects so a prior enabled install cannot block later stages.
-	if err := r.reconcileROSFeature(ctx, cfg); err != nil {
-		return Result{}, err
-	}
-
-	if costv1alpha1.ROSEnabled(cfg) {
-		// Kruize (needed by ROS Processor and Poller — deploy before ROS).
-		kruizeObjs := []client.Object{
-			resources.KruizeServiceAccount(cfg),
-			resources.KruizeConfigMap(cfg),
-			resources.KruizeDeployment(cfg),
-			resources.KruizeService(cfg),
-		}
-		for _, obj := range kruizeObjs {
-			if err := r.apply(ctx, cfg, obj); err != nil {
-				return Result{}, fmt.Errorf("kruize %s: %w", obj.GetName(), err)
-			}
-		}
-		// Kruize ClusterRole/ClusterRoleBinding are cluster-scoped — no ownerRef.
-		// Cleaned up by the CR finalizer in reconcileDelete().
-		for _, obj := range []client.Object{resources.KruizeClusterRole(cfg), resources.KruizeClusterRoleBinding(cfg)} {
-			if err := r.applyClusterScoped(ctx, obj); err != nil {
-				return Result{}, fmt.Errorf("kruize rbac %s: %w", obj.GetName(), err)
-			}
-		}
-	}
-
 	// RBAC API + worker (must be up before Koku API starts serving requests).
 	rbacObjs, err := r.rbacObjects(ctx, cfg)
 	if err != nil {
@@ -742,20 +699,13 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		}
 	}
 
-	// Koku core. ROS SA/config only when ROS is enabled.
+	// Koku core.
 	objs := []client.Object{
 		resources.KokuAPIDeployment(cfg),
 		resources.KokuAPIService(cfg),
 		resources.MasuDeployment(cfg),
 		resources.MasuService(cfg),
 		resources.ListenerDeployment(cfg),
-	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		// ROS ServiceAccount (skipped when ros.serviceAccount.create=false).
-		if err := r.ensureServiceAccount(ctx, cfg, cfg.Spec.ROS.ServiceAccount, resources.ROSServiceAccount(cfg)); err != nil {
-			return Result{}, fmt.Errorf("ros serviceaccount: %w", err)
-		}
-		objs = append([]client.Object{resources.CdappConfigMap(cfg)}, objs...)
 	}
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
@@ -829,9 +779,6 @@ func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx 
 		{resources.NameMasu(cfg), reasonWaitingForMasu, msgWaitingForMasu, "Masu"},
 		{resources.NameListener(cfg), reasonWaitingForListener, msgWaitingForListener, "Listener"},
 	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		waits = append(waits, deploymentWait{resources.NameKruize(cfg), reasonWaitingForKruize, msgWaitingForKruize, "Kruize"})
-	}
 	result, err := r.waitForDeployments(ctx, cfg, waits)
 	if err != nil {
 		return result, err
@@ -847,7 +794,7 @@ func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx 
 
 	// Workers and Edge have not run yet in this pass. Only reconcile() publishes
 	// Available=True (with the Ready event) once the whole pipeline succeeds.
-	// Leave Available alone when a later phase (ROS API/Processor) owns the
+	// Leave Available alone when a later phase owns the
 	// readiness-wait clock, or on a drift pass where it is already True.
 	if holdingWorkerReadinessWait(cfg) ||
 		apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionAvailable) {
@@ -872,36 +819,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 	objs = append(objs, resources.CeleryWorkersService(cfg))
 	for _, d := range workers {
 		objs = append(objs, d)
-	}
-
-	if costv1alpha1.ROSEnabled(cfg) {
-		objs = append(objs,
-			resources.ROSAPIDeployment(cfg),
-			resources.ROSAPIService(cfg),
-			resources.ROSProcessorDeployment(cfg),
-			resources.ROSPollerDeployment(cfg),
-			resources.ROSHousekeeperDeployment(cfg),
-		)
-
-		// Kruize delete-partitions CronJob — apply when enabled, delete when disabled.
-		if costv1alpha1.BoolVal(cfg.Spec.Kruize.Partitions.DeleteEnabled, true) {
-			objs = append(objs, resources.KruizeDeletePartitionsCronJob(cfg))
-		} else {
-			cj := resources.KruizeDeletePartitionsCronJob(cfg)
-			if err := r.Delete(ctx, cj); err != nil && !errors.IsNotFound(err) {
-				return Result{}, fmt.Errorf("delete kruize delete-partitions cronjob: %w", err)
-			}
-		}
-
-		// ROS partition-cleaner CronJob — apply when enabled, delete when disabled.
-		if costv1alpha1.BoolVal(cfg.Spec.ROS.Housekeeper.PartitionCleaner.Enabled, true) {
-			objs = append(objs, resources.ROSPartitionCleanerCronJob(cfg))
-		} else {
-			cj := resources.ROSPartitionCleanerCronJob(cfg)
-			if err := r.Delete(ctx, cj); err != nil && !errors.IsNotFound(err) {
-				return Result{}, fmt.Errorf("delete ros partition-cleaner cronjob: %w", err)
-			}
-		}
 	}
 
 	// RBAC Keycloak-to-RBAC principal sync CronJob.
@@ -953,15 +870,6 @@ func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx conte
 	r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionTrue,
 		"IngressReady", "Ingress upload Deployment is ready")
 
-	if costv1alpha1.ROSEnabled(cfg) {
-		rosWaits := []deploymentWait{
-			{resources.NameROSAPI(cfg), reasonWaitingForROSAPI, msgWaitingForROSAPI, "ROS API"},
-			{resources.NameROSProcessor(cfg), reasonWaitingForROSProcessor, msgWaitingForROSProcessor, "ROS Processor"},
-		}
-		if result, err := r.waitForDeployments(ctx, cfg, rosWaits); err != nil || !result.IsZero() {
-			return result, err
-		}
-	}
 	return Result{}, nil
 }
 
@@ -1054,12 +962,6 @@ func (r *CostManagementServiceConfigReconciler) applyNetworkPolicies(ctx context
 		resources.ListenerNetworkPolicy(cfg),
 		resources.MasuNetworkPolicy(cfg),
 		resources.CeleryWorkersNetworkPolicy(cfg),
-	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		netpols = append(netpols,
-			resources.KruizeNetworkPolicy(cfg),
-			resources.ROSAPINetworkPolicy(cfg),
-		)
 	}
 	for _, np := range netpols {
 		if err := r.apply(ctx, cfg, np); err != nil {
@@ -1166,9 +1068,7 @@ func (r *CostManagementServiceConfigReconciler) uiBlocked(cfg *costv1alpha1.Cost
 // default). Operator metrics and operator alerts are singleton bundle
 // resources in the operator namespace; they are not created from a CMSC.
 // This method removes the per-CMSC operator ServiceMonitor left by older
-// versions. Kruize ServiceMonitor is not applied in beta yet (COST-8054) but
-// is still deleted on disable so a future or manually present object does not
-// linger. CRDs absent → skip one resource and continue.
+// versions. CRDs absent → skip one resource and continue.
 func (r *CostManagementServiceConfigReconciler) reconcileMonitoring(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
 	logger := log.FromContext(ctx)
 	objs := []client.Object{
@@ -1186,10 +1086,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileMonitoring(ctx context.
 	}
 
 	if !costv1alpha1.BoolVal(cfg.Spec.Monitoring.Enabled, true) {
-		// Kruize SM is not in the apply set yet (COST-8054); still delete by
-		// name so disable cleans it up once ROS scrape lands (or if present).
-		toDelete := append(objs, resources.KruizeServiceMonitor(cfg))
-		for _, obj := range toDelete {
+		for _, obj := range objs {
 			obj.SetNamespace(cfg.Namespace)
 			if err := r.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) && !apimeta.IsNoMatchError(err) {
 				gvk := obj.GetObjectKind().GroupVersionKind()
@@ -1345,7 +1242,7 @@ type deploymentWait struct {
 	name, reason, message, component string
 }
 
-// holdingWorkerReadinessWait is true when a later phase (ROS workers, UI)
+// holdingWorkerReadinessWait is true when a later phase (UI)
 // already set Available=False for one of its Deployments or for a UI
 // configuration gate. Core must not overwrite that reason or wait clock. Keep
 // this reason list in sync with waitForWorkerReadiness and reconcileUI
@@ -1357,7 +1254,7 @@ func holdingWorkerReadinessWait(cfg *costv1alpha1.CostManagementServiceConfig) b
 		return false
 	}
 	switch existing.Reason {
-	case reasonWaitingForROSAPI, reasonWaitingForROSProcessor, reasonWaitingForApplicationRollout, reasonWaitingForUI,
+	case reasonWaitingForApplicationRollout, reasonWaitingForUI,
 		reasonOAuthSecretMissing, reasonOAuthSecretInvalid, reasonRouteNotAdmitted, reasonWaitingForOldPods:
 		return true
 	default:
@@ -1388,7 +1285,7 @@ func (r *CostManagementServiceConfigReconciler) waitForDeployments(
 			return r.notReadyWait(cfg, w.reason, w.message, w.component), nil
 		}
 	}
-	// A later phase's wait (ROS workers, UI) owns Available and the
+	// A later phase's wait (UI) owns Available and the
 	// DeploymentNotReady it raised. Clearing it here would only have that
 	// phase set it again in the same pass, resetting Degraded's
 	// LastTransitionTime (and patching status) on every reconcile.

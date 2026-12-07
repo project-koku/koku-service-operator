@@ -96,15 +96,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 	allErrs = append(allErrs, validateResourceRequirements(workers.Child("subsExtraction", "resources"), w.SubsExtraction.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(workers.Child("subsTransmission", "resources"), w.SubsTransmission.Resources)...)
 
-	ros := specPath.Child("ros")
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("api", "resources"), spec.ROS.API.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("processor", "resources"), spec.ROS.Processor.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("recommendationPoller", "resources"), spec.ROS.RecommendationPoller.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("housekeeper", "resources"), spec.ROS.Housekeeper.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("housekeeper", "partitionCleaner", "resources"), spec.ROS.Housekeeper.PartitionCleaner.Resources)...)
-
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("kruize", "resources"), spec.Kruize.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("kruize", "partitions", "resources"), spec.Kruize.Partitions.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ingress", "resources"), spec.Ingress.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ui", "oauthProxy", "resources"), spec.UI.OAuthProxy.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ui", "app", "resources"), spec.UI.App.Resources)...)
@@ -131,11 +122,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 		// buckets.ingress is optional: uploads inherit the koku bucket unless
 		// a distinct upload bucket is set.
 	}
-	if ROSEnabled(c) && strings.TrimSpace(spec.ObjectStorage.Buckets.ROS) == "" {
-		allErrs = append(allErrs, field.Required(specPath.Child("objectStorage", "buckets", "ros"),
-			"ros is required when ros.enabled is true"))
-	}
-
 	if len(allErrs) == 0 {
 		return nil
 	}

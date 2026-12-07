@@ -52,13 +52,6 @@ func smallCells() []profileCell {
 		cell(WorkloadUIOAuthProxy, 1, "50m", "100m", "64Mi", "128Mi"),
 		noReplicas(WorkloadUIApp, "50m", "100m", "64Mi", "128Mi"),
 		noReplicas(WorkloadIngress, "500m", "1", "1Gi", "1Gi"),
-		noReplicas(WorkloadROSAPI, "500m", "1", "1Gi", "1Gi"),
-		noReplicas(WorkloadROSPoller, "500m", "1", "1Gi", "1Gi"),
-		noReplicas(WorkloadROSHousekeeper, "500m", "1", "1Gi", "1Gi"),
-		cell(WorkloadROSProcessor, 1, "500m", "1", "1Gi", "1Gi"),
-		noReplicas(WorkloadROSPartitionCleaner, "100m", "300m", "256Mi", "512Mi"),
-		cell(WorkloadKruize, 1, "1000m", "2000m", "1Gi", "2Gi"),
-		noReplicas(WorkloadKruizePartitions, "100m", "300m", "256Mi", "512Mi"),
 	}
 }
 
@@ -82,8 +75,6 @@ func TestProfileTable(t *testing.T) {
 		cell(WorkloadListener, 2, "150m", "300m", "1Gi", "2Gi"),
 		cell(CeleryWorkload("ocp"), 2, "250m", "1000m", "512Mi", "2Gi"),
 		cell(CeleryWorkload("summary"), 2, "250m", "1000m", "1Gi", "2Gi"),
-		cell(WorkloadROSProcessor, 2, "500m", "1", "2Gi", "4Gi"),
-		cell(WorkloadKruize, 1, "1000m", "2000m", "1Gi", "2Gi"),
 		noReplicas(WorkloadIngress, "500m", "1", "1Gi", "2Gi"),
 	)
 	// large: spec section 5.3
@@ -91,8 +82,6 @@ func TestProfileTable(t *testing.T) {
 		cell(WorkloadListener, 3, "150m", "300m", "2Gi", "4Gi"),
 		cell(CeleryWorkload("ocp"), 3, "500m", "1000m", "1Gi", "2Gi"),
 		cell(CeleryWorkload("summary"), 3, "500m", "1000m", "1Gi", "2Gi"),
-		cell(WorkloadROSProcessor, 3, "500m", "1", "2Gi", "4Gi"),
-		cell(WorkloadKruize, 1, "1000m", "2000m", "2Gi", "4Gi"),
 		noReplicas(WorkloadIngress, "500m", "1", "2Gi", "4Gi"),
 	)
 	// xlarge: spec section 5.4 (large plus ocp/summary CPU and ocp memory)

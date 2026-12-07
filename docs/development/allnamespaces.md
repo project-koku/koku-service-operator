@@ -11,7 +11,7 @@ CatalogSource, Subscription, or ClusterExtension.
 | Informer cache | **Every** namespace unless `WATCH_NAMESPACE` is set |
 | CMSC / operands | `metadata.namespace` of each `CostManagementServiceConfig` (`cfg.Namespace`) |
 | BYOI infra (Postgres, Kafka, MinIO, …) | May live in **other** namespaces; connect via CR fields — do **not** own them |
-| Cluster-scoped exceptions | OpenShift Ingress discovery, ConsoleLink, Kruize ClusterRole/Binding, and a narrow `get` on Secret `noobaa-admin` (`spec.objectStorage.noobaaNamespace`: `openshift-storage` or `noobaa` only) |
+| Cluster-scoped exceptions | OpenShift Ingress discovery, ConsoleLink, and a narrow `get` on Secret `noobaa-admin` (`spec.objectStorage.noobaaNamespace`: `openshift-storage` or `noobaa` only) |
 
 Install vs watch are independent. Putting the operator pod in `cost-onprem`
 does not pin watch. A CMSC in another namespace still reconciles.

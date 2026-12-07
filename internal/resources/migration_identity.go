@@ -37,7 +37,7 @@ type migrationContainerInput struct {
 // identifies the execution, so unknown or new inputs conservatively rerun.
 var migrationRuntimeOnlyEnv = map[string]bool{
 	"S3_ENDPOINT": true, "S3_REGION": true, "S3_ACCESS_KEY": true, "S3_SECRET": true,
-	"REQUESTED_BUCKET": true, "REQUESTED_ROS_BUCKET": true,
+	"REQUESTED_BUCKET":  true,
 	"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_CONFIG_FILE": true,
 	"AWS_CA_BUNDLE": true, "REQUESTS_CA_BUNDLE": true,
 	"REDIS_HOST": true, "REDIS_PORT": true, "REDIS_USERNAME": true, "REDIS_PASSWORD": true,

@@ -202,9 +202,7 @@ def cost_validation_data(cluster_config, s3_config, keycloak_config, ingress_url
     - E2E_CLEANUP_BEFORE: Run cleanup before tests (default: true)
     - E2E_CLEANUP_AFTER: Run cleanup after tests (default: true)
     - NISE_IQE_TEMPLATE: Use a NISE template instead of default config.
-                         Example: "ocp_report_ros_0.yml" for ROS optimization testing
                          Available templates in tests/data/nise_templates/:
-                         - ocp_report_ros_0.yml: ROS optimization testing
                          - ocp_report_advanced.yml: Complex multi-node setup
                          See: tests/data/nise_templates/README.md
     """
@@ -304,7 +302,6 @@ def cost_validation_data(cluster_config, s3_config, keycloak_config, ingress_url
         
         package_path = create_upload_package_from_files(
             pod_usage_files=files["pod_usage_files"],
-            ros_usage_files=files["ros_usage_files"],
             cluster_id=cluster_id,
             start_date=start_date,
             end_date=end_date,

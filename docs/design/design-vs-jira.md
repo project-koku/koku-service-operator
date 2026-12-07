@@ -162,7 +162,7 @@ are sorted for stable SSA apply and duplicates replaced rather than appended.
 | Phase names | Discovering/Validating/Migrating/Deploying/Ready | Pending/Progressing/Ready/Degraded | ✅ Fixed |
 | Infrastructure | External-only | External connection fields and Secret references | ✅ Matches the JIRA contract |
 | CRD file split | 6 files + webhooks | Single file, webhooks pending | 🔄 Deferred |
-| Migration scope | Koku + ROS + RBAC sequential | All three Jobs implemented | ✅ Done (COST-7685) |
+| Migration scope | Koku + ROS + RBAC sequential | Koku and rbac-mini migration/seed Jobs; ROS migration removed by the simplification | ✅ Done (COST-7685) |
 | Migration `backoffLimit` | 3 | 3 | ✅ Done |
 | Migration `activeDeadlineSeconds` | 600 | 600 | ✅ Done |
 | Django key charset | `a-z0-9!@#$%^&*(-_=+)` | Correct charset | ✅ Done (PR #16) |

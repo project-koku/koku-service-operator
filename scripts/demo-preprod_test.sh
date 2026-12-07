@@ -98,7 +98,7 @@ assert_contains "$cr" 'clusterDomain: "apps.example.test"' "clusterDomain patche
 assert_not_contains "$cr" "apps.cluster.example.com" "placeholder domain gone"
 assert_contains "$cr" 'issuerURL: "https://keycloak-keycloak.apps.example.test"' "issuerURL set"
 assert_contains "$cr" "insecureSkipVerify: true" "skip-verify for lab router CA"
-assert_contains "$cr" $'  ros:\n    enabled: false' "ROS stays off (sample CR, not a demo env var)"
+assert_not_contains "$cr" $'  ros:' "CR omits the removed ROS configuration"
 rm -f "$tmp"
 
 # --- Demo uses the in-repo Keycloak provisioner by default ---
@@ -519,7 +519,6 @@ cat >"${vdir}/cmsc-alltrue.json" <<'EOF'
  {"type":"UIReady","status":"True","reason":"OAuthClientSecretReady"},
  {"type":"Progressing","status":"False","reason":"ReconcileComplete"},
  {"type":"Degraded","status":"False","reason":"ReconcileComplete"},
- {"type":"ROSEnabled","status":"False","reason":"Disabled"},
  {"type":"DiscoveryComplete","status":"True","reason":"Discovered"},
  {"type":"DatabaseReady","status":"True","reason":"DatabaseReachable"},
  {"type":"CacheReady","status":"True","reason":"CacheReachable"},
@@ -557,7 +556,7 @@ good_out="$(verify_conditions "${vdir}/oc-good" cost-demo cost-management)" && g
 assert_eq "$good_rc" "0" "all-True conditions pass"
 assert_contains "$good_out" "Available" "table lists Available"
 assert_contains "$good_out" "PASS" "table marks passes"
-assert_contains "$good_out" "INFO" "ROSEnabled is informational"
+assert_contains "$good_out" "RBACWorkerReady" "table prints informational worker readiness"
 assert_not_contains "$good_out" "FAIL" "no failures on the healthy fixture"
 
 bad_out="$(verify_conditions "${vdir}/oc-bad" cost-demo cost-management)" && bad_rc=0 || bad_rc=$?
@@ -1365,8 +1364,6 @@ case "\$*" in
   *postgres-user*) printf 'postgres' | base64 ;;
   *koku-user*) printf 'koku_user' | base64 ;;
   *rbac-user*) printf 'rbac_user' | base64 ;;
-  *ros-user*) printf 'ros_user' | base64 ;;
-  *kruize-user*) printf 'kruize_user' | base64 ;;
   *postgres-password*) printf 'pgpass123' | base64 ;;
   *part-of*) printf 'koku-service-operator-byoi' ;;
   exec*) cat >>"${td}/oc-stdin.log"; echo >>"${td}/oc-stdin.log" ;;
@@ -1384,7 +1381,7 @@ assert_contains "$db_args" "exec -i -n cost-byoi-infra deploy/postgresql" "datab
 assert_not_contains "$db_args" "pgpass123" "postgres password never appears in oc argv"
 assert_contains "$db_stdin" "DROP DATABASE IF EXISTS costonprem_koku WITH (FORCE)" "koku DB dropped with FORCE"
 assert_contains "$db_stdin" "CREATE DATABASE costonprem_rbac OWNER rbac_user" "rbac DB recreated with owner"
-assert_contains "$db_stdin" "DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE)" "kruize DB dropped"
+assert_contains "$db_stdin" "DROP DATABASE IF EXISTS costonprem_ros WITH (FORCE)" "legacy ros DB removed"
 assert_contains "$db_stdin" "CREATE EXTENSION IF NOT EXISTS pg_stat_statements" "pg_stat_statements extension restored (migration needs it)"
 assert_contains "$db_stdin" "pgpass123" "password travels via stdin"
 
@@ -1498,7 +1495,7 @@ for fail_bucket in 0 1; do
   if [[ "$fail_bucket" == 1 ]]; then
     assert_not_contains "$(cat "${td}/mc-output")" 'buckets cleared' "failed bucket deletion never reports success"
   else
-    assert_contains "$(cat "${td}/mc-calls")" 'rb --force local/ros-data' "successful wipe reaches all buckets"
+    assert_contains "$(cat "${td}/mc-calls")" 'rb --force local/ros-data' "legacy ROS bucket is cleared during reset"
   fi
 done
 
@@ -1714,8 +1711,6 @@ case "\$*" in
   *postgres-user*) printf 'postgres' | base64 ;;
   *koku-user*) printf 'koku_user' | base64 ;;
   *rbac-user*) printf 'rbac_user' | base64 ;;
-  *ros-user*) printf 'ros_user' | base64 ;;
-  *kruize-user*) printf 'kruize_user' | base64 ;;
   *postgres-password*) printf 'pgpass123' | base64 ;;
   *jsonpath*part-of*) printf 'some-other-owner' ;;
   *deploy\ postgresql*) exit 0 ;;

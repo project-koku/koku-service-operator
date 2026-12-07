@@ -68,7 +68,7 @@ CronJobs (resumed by the target rollout), scale application Deployments to zero,
 and earlier migration writers to stop. Database/cache infrastructure remains up.
 Target shared configuration is applied after quiescence.
 
-Koku, optional ROS and RBAC migrate/seed Jobs run sequentially. The controller
+Koku and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
 Migration identity includes image, command, database/input references and seed
@@ -169,7 +169,7 @@ readiness signal. A dependency-independent listener startup-readiness endpoint
 and a verified RBAC worker readiness contract remain open application-image
 integration work.
 Completion checks every enabled application Deployment, including UI, workers,
-Beat and optional ROS: target images, intended replica count, observed generation,
+Beat: target images, intended replica count, observed generation,
 updated/ready/available replicas and old ReplicaSet Pod termination. Zero-replica
 queues must have no remaining active Pods. Percentage settings alone do not
 promise zero downtime; schema maintenance deliberately interrupts service.
