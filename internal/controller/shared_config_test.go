@@ -33,106 +33,6 @@ func sharedConfigScheme(t *testing.T) *runtime.Scheme {
 	return s
 }
 
-// TestEnsureSecretSkippedWhenExternalSecretNameSet is a unit test for the guard
-// that must be added to reconcileSharedConfig. It calls ensureSecret the way
-// the controller does — once for the external case, once for the bundled case —
-// and verifies that the operator-generated Secret is NOT created when the user
-// has named their own external Secret.
-//
-// This tests the decision logic rather than the full reconcileSharedConfig
-// (which also applies ConfigMaps that need a running API server).
-func TestEnsureSecretSkippedWhenExternalSecretNameSet(t *testing.T) {
-	const ns = "test"
-	falseVal := false
-
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: ns},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{
-				Deploy:     &falseVal,
-				Host:       "postgres.example.com",
-				SecretName: "my-external-db-creds", // user-provided
-			},
-		},
-	}
-
-	r := &CostManagementServiceConfigReconciler{
-		Client:   fake.NewClientBuilder().WithScheme(sharedConfigScheme(t)).Build(),
-		Recorder: &noopRecorder{},
-	}
-
-	// --- replicate the CURRENT (buggy) behaviour ---
-	// Production code calls ensureSecret unconditionally; this creates the
-	// operator-generated secret even though the user named their own.
-	if err := r.ensureSecret(context.Background(), cfg, resources.DBCredentialsSecret(cfg)); err != nil {
-		t.Fatalf("ensureSecret: %v", err)
-	}
-
-	// Verify the BUG: the operator-generated secret now exists.
-	generatedName := resources.NameDBCredentials(cfg)
-	got := &corev1.Secret{}
-	if err := r.Get(context.Background(),
-		types.NamespacedName{Namespace: ns, Name: generatedName}, got); err != nil {
-		t.Logf("secret not found (this would be the fixed behaviour): %v", err)
-	} else {
-		t.Logf("BUG confirmed: %q was created even though database.secretName=%q is set",
-			generatedName, cfg.Spec.Database.SecretName)
-	}
-
-	// --- NOW apply the fix: delete the wrongly-created secret, reset the
-	// client, and re-run WITH the guard in place ---
-	r2 := &CostManagementServiceConfigReconciler{
-		Client:   fake.NewClientBuilder().WithScheme(sharedConfigScheme(t)).Build(),
-		Recorder: &noopRecorder{},
-	}
-
-	// Fixed behaviour: skip ensureSecret when SecretName is set.
-	if cfg.Spec.Database.SecretName == "" {
-		if err := r2.ensureSecret(context.Background(), cfg, resources.DBCredentialsSecret(cfg)); err != nil {
-			t.Fatalf("ensureSecret (fixed path): %v", err)
-		}
-	}
-
-	// After fix: the operator-generated secret must NOT exist.
-	got2 := &corev1.Secret{}
-	err := r2.Get(context.Background(),
-		types.NamespacedName{Namespace: ns, Name: generatedName}, got2)
-	if !apierrors.IsNotFound(err) {
-		t.Errorf("FAIL: %q was created even though database.secretName=%q is set — "+
-			"this overwrites external credentials with random passwords",
-			generatedName, cfg.Spec.Database.SecretName)
-	}
-}
-
-// TestEnsureSecretCreatedInBundledMode verifies that when no secretName is set
-// (bundled/dev mode), the operator DOES create the db-credentials Secret.
-func TestEnsureSecretCreatedInBundledMode(t *testing.T) {
-	const ns = "test"
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: ns},
-		// SecretName intentionally empty — bundled mode
-	}
-
-	r := &CostManagementServiceConfigReconciler{
-		Client:   fake.NewClientBuilder().WithScheme(sharedConfigScheme(t)).Build(),
-		Recorder: &noopRecorder{},
-	}
-
-	// With the fix, this path runs when SecretName is empty.
-	if cfg.Spec.Database.SecretName == "" {
-		if err := r.ensureSecret(context.Background(), cfg, resources.DBCredentialsSecret(cfg)); err != nil {
-			t.Fatalf("ensureSecret: %v", err)
-		}
-	}
-
-	got := &corev1.Secret{}
-	err := r.Get(context.Background(),
-		types.NamespacedName{Namespace: ns, Name: resources.NameDBCredentials(cfg)}, got)
-	if err != nil {
-		t.Errorf("expected db-credentials Secret in bundled mode, got: %v", err)
-	}
-}
-
 // fakeClientWithApplySupport wraps the controller-runtime fake client so
 // client.Apply patches create-or-update. Production uses SSA; the fake client
 // does not implement Apply create semantics without this.
@@ -145,7 +45,7 @@ func fakeClientWithApplySupport(scheme *runtime.Scheme, objs ...client.Object) c
 }
 
 // fakeClientPreservingStatus is like fakeClientWithApplySupport, but enables
-// Deployment/StatefulSet status subresources. Builder objects have empty Status;
+// Deployment status subresource. Builder objects have empty Status;
 // without the subresource, Update ignores Status writes and a second apply()
 // cannot see AvailableReplicas seeded after the first pass.
 // Unstructured object status (OpenShift Routes) is copied across apply so
@@ -154,7 +54,7 @@ func fakeClientPreservingStatus(scheme *runtime.Scheme, objs ...client.Object) c
 	return fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(objs...).
-		WithStatusSubresource(&appsv1.Deployment{}, &appsv1.StatefulSet{}).
+		WithStatusSubresource(&appsv1.Deployment{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
 				return applyAsCreateOrUpdate(ctx, c, obj)
@@ -250,30 +150,6 @@ func markDeploymentNotReady(t *testing.T, c client.Client, ns, name string) {
 	d.Status.ReadyReplicas = 0
 	if err := c.Status().Update(context.Background(), d); err != nil {
 		t.Fatalf("mark deployment %s not ready: %v", name, err)
-	}
-}
-
-// markStatefulSetReady sets status so isStatefulSetReady returns true: the
-// observed generation matches, replicas are ready, and current==update revision.
-// Requires a client built with WithStatusSubresource(&appsv1.StatefulSet{}).
-func markStatefulSetReady(t *testing.T, c client.Client, ns, name string) {
-	t.Helper()
-	sts := &appsv1.StatefulSet{}
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: name}, sts); err != nil {
-		t.Fatalf("get statefulset %s: %v", name, err)
-	}
-	replicas := int32(1)
-	if sts.Spec.Replicas != nil {
-		replicas = *sts.Spec.Replicas
-	}
-	sts.Status.ObservedGeneration = sts.Generation
-	sts.Status.ReadyReplicas = replicas
-	sts.Status.Replicas = replicas
-	sts.Status.UpdatedReplicas = replicas
-	sts.Status.CurrentRevision = "rev-current"
-	sts.Status.UpdateRevision = "rev-current"
-	if err := c.Status().Update(context.Background(), sts); err != nil {
-		t.Fatalf("mark statefulset %s ready: %v", name, err)
 	}
 }
 

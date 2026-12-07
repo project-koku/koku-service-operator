@@ -77,7 +77,7 @@ func MigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string
 		[]corev1.Container{
 			CACombineInitContainer(cfg),
 			// DB wait via init container — no /dev/tcp expansion in the script.
-			waitForPostgres(cfg, host, int32String(dbPort)),
+			waitForPostgres(host, int32String(dbPort)),
 		},
 	)
 }
@@ -128,7 +128,7 @@ func ROSMigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag str
 
 	return migrationJob(cfg, NameROSMigration(cfg), image, imageTag,
 		"ros-migration", rosMigrationScript(), env, mounts, vols,
-		[]corev1.Container{waitForPostgres(cfg, host, int32String(port))},
+		[]corev1.Container{waitForPostgres(host, int32String(port))},
 	)
 }
 
@@ -190,7 +190,7 @@ func RBACMigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag st
 	}
 	return migrationJob(cfg, NameRBACMigration(cfg), image, RBACSeedJobTag(imageTag),
 		"rbac-migration", script, env, mounts, vols,
-		[]corev1.Container{waitForPostgres(cfg, host, int32String(dbPort))},
+		[]corev1.Container{waitForPostgres(host, int32String(dbPort))},
 	)
 }
 

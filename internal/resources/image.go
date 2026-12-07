@@ -47,12 +47,6 @@ func MissingWorkloadImages(cfg *costv1alpha1.CostManagementServiceConfig) []stri
 		}
 	}
 
-	if costv1alpha1.BoolVal(cfg.Spec.Database.Deploy, false) {
-		require(cfg.Spec.Database.Image, "spec.database.image")
-	}
-	if costv1alpha1.BoolVal(cfg.Spec.Cache.Deploy, false) {
-		require(cfg.Spec.Cache.Image, "spec.cache.image")
-	}
 	require(cfg.Spec.Auth.Envoy.Image, "spec.auth.envoy.image")
 	require(cfg.Spec.UI.OAuthProxy.Image, "spec.ui.oauthProxy.image")
 	require(cfg.Spec.UI.App.Image, "spec.ui.app.image")

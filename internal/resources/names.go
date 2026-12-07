@@ -19,27 +19,11 @@ const (
 // Names derives resource names from the CR name so they are deterministic
 // and consistent across reconcile loops.
 
-func NameDatabase(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-database"
-}
-
-func NameValkey(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-valkey"
-}
-
-func NameValkeyPVC(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-valkey-data"
-}
-
 func NameDBCredentials(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	if cfg.Spec.Database.SecretName != "" {
 		return cfg.Spec.Database.SecretName
 	}
 	return cfg.Name + "-db-credentials"
-}
-
-func NameDBInitConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-db-init"
 }
 
 func NameDjangoSecret(cfg *costv1alpha1.CostManagementServiceConfig) string {
@@ -116,9 +100,6 @@ func DNS1123Label(s string) string {
 
 // DatabaseHost returns the hostname of the database that all services should connect to.
 func DatabaseHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if costv1alpha1.BoolVal(cfg.Spec.Database.Deploy, false) {
-		return NameDatabase(cfg)
-	}
 	return cfg.Spec.Database.Host
 }
 
@@ -132,9 +113,6 @@ func cachePortStr(cfg *costv1alpha1.CostManagementServiceConfig) string {
 
 // CacheHost returns the hostname of the Valkey/Redis instance.
 func CacheHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if costv1alpha1.BoolVal(cfg.Spec.Cache.Deploy, false) {
-		return NameValkey(cfg)
-	}
 	return cfg.Spec.Cache.Host
 }
 

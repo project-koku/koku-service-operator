@@ -29,5 +29,5 @@ prerequisites and the operator are in place.
 
 ## Not these guides
 
-Contributor and lab paths (Cluster Bot, CRC bundled Postgres, `demo-preprod.sh`)
+Contributor and lab paths (Cluster Bot, CRC external Postgres/Valkey, `demo-preprod.sh`)
 live under [docs/development/](../development/).

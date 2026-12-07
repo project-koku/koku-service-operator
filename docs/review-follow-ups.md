@@ -21,8 +21,8 @@ track and auto-bump them. Priority: before GA.
 
 **Source:** [general comment](https://github.com/project-koku/koku-service-operator/pull/22#issuecomment-5253476144)
 
-Images constructed at runtime in `internal/resources/*.go` (Postgres,
-Valkey, Kruize, Koku, ROS, RBAC…) are not captured in the CSV
+Images constructed at runtime in `internal/resources/*.go` (Kruize, Koku,
+ROS, RBAC…) are not captured in the CSV
 `relatedImages` list, so airgapped/`oc-mirror` deployments cannot
 discover them. Needs a `RELATED_IMAGE_*` env-var convention on the
 manager Deployment + bundle generation integration.
@@ -46,13 +46,10 @@ rbac-config JSON mounted into insights-rbac seed paths and a single
 
 ---
 
-## 5. Controller does not watch StorageClasses — **accepted (wontfix)**
+## 5. Controller does not watch StorageClasses — **resolved**
 
-No StorageClass `Watches()`. Discovery re-lists the cluster default on every
-reconcile; a default-SC change is picked up on the next CR event or the
-5-minute drift requeue. Production BYOI sets `spec.global.storageClass` or
-creates no PVCs (PVC builders read spec, not discovered status). Not worth a
-cluster-scoped watch.
+The operator no longer provisions PostgreSQL or Valkey PVCs, so it no longer
+discovers or consumes a StorageClass.
 
 ---
 

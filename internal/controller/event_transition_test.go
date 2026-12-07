@@ -21,10 +21,7 @@ import (
 func TestDiscoveryCompleteEvent_FiresOnce(t *testing.T) {
 	c := fake.NewClientBuilder().
 		WithScheme(testScheme(t)).
-		WithObjects(
-			openShiftIngress(testClusterDomain),
-			defaultStorageClass("gp3-csi"),
-		).
+		WithObjects(openShiftIngress(testClusterDomain)).
 		Build()
 
 	rec := record.NewFakeRecorder(10)
@@ -34,7 +31,6 @@ func TestDiscoveryCompleteEvent_FiresOnce(t *testing.T) {
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Global: costv1alpha1.GlobalConfig{
 				ClusterDomain: testClusterDomain,
-				StorageClass:  "gp3-csi",
 			},
 		},
 	}
@@ -68,33 +64,6 @@ func TestInfrastructureReadyEvent_ExternalInfra(t *testing.T) {
 	if got := countEvents(drainEvents(r), "InfrastructureReady"); got != 0 {
 		t.Fatalf("pass 2: InfrastructureReady events = %d, want 0", got)
 	}
-}
-
-func TestReconcileInfrastructure_DefaultsToExternalInfraWhenDeployUnset(t *testing.T) {
-	scheme := testScheme(t)
-	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-
-	rec := record.NewFakeRecorder(10)
-	r := &CostManagementServiceConfigReconciler{Client: c, Scheme: scheme, Recorder: rec}
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-	}
-
-	result, err := r.reconcileInfrastructure(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("pass 1: %v", err)
-	}
-	if !result.IsZero() {
-		t.Fatalf("expected zero result for default BYOI infra, got %+v", result)
-	}
-	// Unset deploy means BYOI: nothing is deployed and the conditions are left
-	// to the validation probes.
-	for _, typ := range []string{costv1alpha1.ConditionDatabaseReady, costv1alpha1.ConditionCacheReady} {
-		if cond := apimeta.FindStatusCondition(cfg.Status.Conditions, typ); cond != nil {
-			t.Fatalf("expected no %s from the infrastructure stage, got %+v", typ, cond)
-		}
-	}
-	assertNoEvent(t, rec, "InfrastructureReady")
 }
 
 // Core services becoming ready must not emit a success Event or publish

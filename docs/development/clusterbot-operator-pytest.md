@@ -330,11 +330,12 @@ oc -n cost-onprem logs deploy/koku-service-operator --tail=30
 
 ## Step 3 — CMSC + cluster-bot patches
 
-Apply the **community lab sample** (bundled Postgres/Valkey in `cost-onprem`) into
+The community lab sample connects to external PostgreSQL/Valkey in `byoi-infra`.
+Provision them with `scripts/deploy-byoi-infra.sh`, then apply the sample into
 **`cost-onprem`** (same NS as Step 2). Do **not** use
 `service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml` unedited —
-that file is a BYOI template (`database.deploy: false` / `cache.deploy: false`)
-and admission rejects it until hosts and secrets are filled in.
+that file is a BYOI template with empty required fields and admission rejects it
+until hosts and secrets are filled in.
 
 ```bash
 DOMAIN=$(oc get ingresses.config cluster -o jsonpath='{.spec.domain}')

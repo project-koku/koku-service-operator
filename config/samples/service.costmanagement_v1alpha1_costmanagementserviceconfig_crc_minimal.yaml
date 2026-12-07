@@ -1,24 +1,12 @@
-# DEV ONLY — bundled DB/cache, not a production TLS/at-rest profile.
-# Not for production. See docs/install/production.md and the _production sample.
+# Minimal Koku-on-CRC sample. PostgreSQL and Valkey are external services.
+# Start them with BYOI_NAMESPACE=byoi-infra COST_NAMESPACE=cost-onprem
+# ./scripts/deploy-byoi-infra.sh before applying this file.
+# The manager must run in-cluster so it can resolve *.svc.cluster.local hosts.
 #
-# CRC minimal sample — bundled DB/cache + koku API/celery only.
+# This skips ROS and Kafka deployment. Listener and auth envoy use the small
+# profile defaults; without Kafka those pods may CrashLoopBackOff.
 #
-# Use this for koku/operator dev on OpenShift Local (Apple Silicon). Skips ROS
-# and Kafka deployment. Listener and auth envoy are not pinned here, so they
-# take their replica counts from the default profile (small: 2 each); without
-# Kafka those pods may CrashLoopBackOff. An explicit replicas: 0 is honoured
-# (not remapped): kruize.replicas: 0 and ui.replicaCount: 0 below really
-# disable Kruize and the UI. The explicit 1-replica pins on celery summary/ocp
-# keep this footprint below the small profile.
-# KafkaReady/AuthenticationReady/UIReady may stay False; koku migrations and
-# API/celery pods can still run.
-#
-# Apply after ./scripts/deploy-crc.sh and NAMESPACE=cost-onprem make run:
-#   oc apply -n cost-onprem -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_crc_minimal.yaml
-#
-# For a custom koku build (e.g. feature branch):
-#   ./scripts/push-image-crc.sh default-route-openshift-image-registry.apps-crc.testing/cost-onprem/koku:my-tag
-#   then patch spec.costManagement.api/masu.image in this CR.
+# For a custom Koku build, patch spec.costManagement.api/masu.image after push.
 apiVersion: service.costmanagement.openshift.io/v1alpha1
 kind: CostManagementServiceConfig
 metadata:
@@ -26,23 +14,18 @@ metadata:
 spec:
   global:
     clusterDomain: ""
-    storageClass: ""
 
   database:
-    deploy: true
-    image:
-      repository: registry.redhat.io/rhel10/postgresql-16
-      tag: "10.1"
-    storage:
-      size: 10Gi
+    host: "postgresql.byoi-infra.svc.cluster.local"
+    port: 5432
+    sslMode: "disable"
+    secretName: "cost-onprem-db-credentials"
 
   cache:
-    deploy: true
-    image:
-      repository: registry.redhat.io/rhel10/valkey-8
-      tag: "10.1"
-    persistence:
-      size: 2Gi
+    host: "valkey.byoi-infra.svc.cluster.local"
+    port: 6379
+    auth:
+      enabled: false
 
   kafka:
     bootstrapServers: "cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"

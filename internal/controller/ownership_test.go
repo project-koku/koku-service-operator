@@ -16,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
-	"github.com/project-koku/koku-service-operator/internal/resources"
 )
 
 // ownershipScheme registers all types needed for ownership tests.
@@ -37,7 +36,6 @@ func ownershipScheme(t *testing.T) *runtime.Scheme {
 
 // minimalCR returns the smallest valid CostManagementServiceConfig with a fixed UID.
 func minimalCR(name, ns string) *costv1alpha1.CostManagementServiceConfig {
-	deploy := true
 	return &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
@@ -45,8 +43,8 @@ func minimalCR(name, ns string) *costv1alpha1.CostManagementServiceConfig {
 			UID:       "test-uid-1234",
 		},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: &deploy},
-			Cache:    costv1alpha1.CacheConfig{Deploy: &deploy},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Auth: costv1alpha1.AuthConfig{
 				Keycloak: costv1alpha1.KeycloakSpec{
 					URL: "https://keycloak.keycloak.svc.cluster.local",

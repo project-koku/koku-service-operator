@@ -19,17 +19,14 @@ metadata:
 spec:
   global:
     clusterDomain: "apps.cluster.example.com"
-    storageClass: ""
 
   database:
-    deploy: false
     host: "postgresql.cost-byoi-infra.svc.cluster.local"
     port: 5432
     sslMode: "disable"
     secretName: "byoi-db-credentials"
 
   cache:
-    deploy: false
     host: "valkey.cost-byoi-infra.svc.cluster.local"
     port: 6379
     auth:

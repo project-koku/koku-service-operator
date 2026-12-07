@@ -63,15 +63,6 @@ the database host, credentials Secret, or image repository while keeping the
 same tag skips migrations. Applications start against a potentially empty
 database.
 
-### P2 — Validation / discovery
-
-#### 7. BYOI deployments require a default StorageClass [D21] — **closed**
-
-Discovery requires a StorageClass only when bundled PostgreSQL or Valkey
-create PVCs (`database.deploy` / `cache.deploy`). A fully external install
-records the default StorageClass when one exists and otherwise continues
-(COST-8521), as [prerequisites](install/prerequisites.md#openshift) states.
-
 ### P2 — API contract
 
 #### 8. Accepted Route TLS modes cannot reach plaintext Envoy [D19] — **closed**

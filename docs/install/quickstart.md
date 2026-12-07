@@ -86,8 +86,7 @@ Replace at least:
   Route (UI oauth2-proxy needs the ingress CA — see [keycloak.md](keycloak.md))
 - Image `repository` / `tag` values for your environment
 
-Leave `spec.database.deploy` and `spec.cache.deploy` **false**. Leave
-monitoring off for this pass (`monitoring.enabled: false` in the sample). Do
+Leave monitoring off for this pass (`monitoring.enabled: false` in the sample). Do
 not add a `ros` block; the CRD default is `enabled: false`.
 
 Example shape (hosts are placeholders):
@@ -102,13 +101,11 @@ spec:
   global:
     clusterDomain: "apps.cluster.example.com"
   database:
-    deploy: false
     host: "postgresql.databases.svc.cluster.local"
     port: 5432
     sslMode: "require"
     secretName: "my-db-credentials"
   cache:
-    deploy: false
     host: "redis.cache.svc.cluster.local"
     port: 6379
     auth:

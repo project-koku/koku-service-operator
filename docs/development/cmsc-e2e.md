@@ -50,7 +50,6 @@ With no extra env vars beyond `E2E_CLUSTER=1`:
 |------|-------|
 | OP-E2E-001/004 (pause halts drift) | OP-E2E-005 (needs `E2E_KOKU_UPGRADE_TAG`) |
 | OP-E2E-002 (resume + drift correction) | OP-E2E-006 (needs `E2E_RBAC_UPGRADE_TAG`) |
-| OP-E2E-003 (drift correction) | OP-E2E-007b / 008b (need `E2E_BUNDLED_INFRA_PROBE=1`) |
 | OP-E2E-005b (downgrade gating, ~10–20 min) | OP-E2E-009 (blocked on COST-7694) |
 | OP-E2E-007 / 008 (dependency validation) | |
 
@@ -104,8 +103,6 @@ newly published tag for 005b; any **different** pullable tag is enough.
 | `E2E_KOKU_UPGRADE_TAG` | For OP-E2E-005 only | — | **Newer** pullable `spec.costManagement.api.image.tag`; spec **skipped** if unset |
 | `E2E_KOKU_DOWNGRADE_TAG` | No | `5432d06` | OP-E2E-005b downgrade target; must differ from current tag |
 | `E2E_RBAC_UPGRADE_TAG` | For OP-E2E-006 only | — | Pullable `spec.rbac.image.tag`; spec **skipped** if unset |
-| `E2E_BUNDLED_INFRA_PROBE` | For 007b/008b only | unset (off) | Set to `1` to run bundled pod-delete readiness specs |
-| `E2E_CACHE_WORKLOAD` | No | auto | `deployment` or `statefulset` for OP-E2E-008b when Valkey shape differs |
 
 `make test-e2e-cmsc` fails fast if `E2E_CLUSTER` is not `1`.
 
@@ -119,20 +116,15 @@ newly published tag for 005b; any **different** pullable tag is enough.
 | OP-E2E-005 | Koku **upgrade** migrate → rollout | **Skipped** | `E2E_KOKU_UPGRADE_TAG` = newer tag than CMSC; image pullable from cluster; migrate Job must **succeed** |
 | OP-E2E-005b | Koku **downgrade** gating | Yes | `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); accepts migrate **success or fail-closed**; **~10–20 min** |
 | OP-E2E-006 | RBAC migrate → rollout | **Skipped** | `E2E_RBAC_UPGRADE_TAG`; `cost-onprem-rbac-api` Deployment |
-| OP-E2E-007 | DB dependency (validation) | Yes | Temporarily sets `database.deploy=false` + unreachable host; needs `cost-onprem-db-credentials` Secret (or `spec.database.secretName`) |
-| OP-E2E-008 | Cache dependency (validation) | Yes | Temporarily sets `cache.deploy=false` + unreachable host; creates `{CMSC_NAME}-cache-credentials` if needed (CEL requires `auth.secretName`) |
-| OP-E2E-007b | Bundled DB pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `database.deploy=true`, `{CMSC_NAME}-database` StatefulSet |
-| OP-E2E-008b | Bundled cache pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `cache.deploy=true`, Valkey workload (Deployment by default) |
+| OP-E2E-007 | DB dependency (validation) | Yes | Temporarily sets an unreachable external host; retains the configured database Secret |
+| OP-E2E-008 | Cache dependency (validation) | Yes | Temporarily sets an unreachable external host; retains the configured cache authentication settings |
 | OP-E2E-009 | Secret rotation | **Skipped** | Blocked on [COST-7694](https://redhat.atlassian.net/browse/COST-7694) |
 
 ### Notes on dependency tests (007/008)
 
-The primary path simulates **BYOI validation** by patching CMSC to external mode
-with an unreachable hostname. It does **not** require a separate infra namespace.
-
-Scaling bundled Postgres/Valkey to **0 replicas does not flip conditions** — the
-operator treats zero replicas as ready. Use 007b/008b (pod delete) for bundled
-readiness, or the external-probe path above.
+The tests simulate dependency failures by patching the configured external
+hostname to an unreachable value. They do not require a separate infra
+namespace.
 
 While unreachable, OP-E2E-007/008 also assert top-level conditions:
 `Available=False` (`DependencyNotReady`) and `Degraded=True`

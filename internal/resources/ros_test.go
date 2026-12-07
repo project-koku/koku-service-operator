@@ -16,7 +16,6 @@ func rosCfg() *costv1alpha1.CostManagementServiceConfig {
 	cfg.Spec.ROS.Enabled = &enabled
 	cfg.Spec.ROS.Image.Repository = "quay.io/cloudservices/ros-ocp-backend"
 	cfg.Spec.ROS.Image.Tag = "latest"
-	cfg.Spec.Database.Deploy = &deploy
 	cfg.Spec.Database.Host = "postgres.example.svc"
 	cfg.Spec.Database.Port = 5432
 	cfg.Spec.Kafka.BootstrapServers = "kafka.example.com:9092"

@@ -160,11 +160,9 @@ Those images (Kruize: `quay.io/redhat-services-prod/...`, ROS: similar) should
 also follow the Red Hat arbitrary-UID convention. If either image fails at
 runtime with the injected UID, the fix is in the image, not an anyuid grant.
 
-The only legitimate `anyuid` need is for bundled PostgreSQL and Valkey in
-`deploy: true` mode — those are upstream Docker images (`postgres:16`,
-`valkey/valkey:8`) that hardcode specific UIDs without group-0 conventions.
-This is handled by granting anyuid to the `default` ServiceAccount in the
-`deploy-crc.sh` script (dev-only fixture; not part of the operator itself).
+The operator does not deploy PostgreSQL or Valkey, so it has no anyuid
+exception for database or cache workloads. External infrastructure follows
+the security policy of its own deployment.
 
 ### Implementation plan
 
@@ -174,8 +172,8 @@ This is handled by granting anyuid to the `default` ServiceAccount in the
    Kruize and ROS; remove `scc.go` or keep it as an emergency escape hatch
 3. **Test on CRC** — verify Koku migration completes, ROS processor starts,
    Kruize healthchecks pass — all without anyuid grants
-4. **Update `deploy-crc.sh`** — document that only `default` SA needs anyuid
-   (bundled mode only)
+4. **Update local deployment fixtures** — remove any remaining anyuid grants
+   for database or cache workloads.
 
 ### Risk
 

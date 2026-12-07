@@ -33,7 +33,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -118,40 +117,6 @@ func rbacMigrationJobImageTag(imageTag string) string {
 	return resources.RBACSeedJobTag(imageTag)
 }
 
-func databaseStatefulSetName() string {
-	return cmscName + "-database"
-}
-
-func valkeyWorkloadName() string {
-	return cmscName + "-valkey"
-}
-
-// bundledCacheWorkloadKind reports how the operator deploys bundled Valkey today.
-// The reconciler uses a Deployment (see internal/resources/cache.go). When/if the
-// operator adds a StatefulSet variant, set E2E_CACHE_WORKLOAD=statefulset to
-// exercise that path.
-func bundledCacheWorkloadKind() string {
-	if k := os.Getenv("E2E_CACHE_WORKLOAD"); k != "" {
-		return k
-	}
-	if statefulSetExists(valkeyWorkloadName()) {
-		return "statefulset"
-	}
-	return "deployment"
-}
-
-func databaseBundledDeployed(cfg *costv1alpha1.CostManagementServiceConfig) bool {
-	return costv1alpha1.BoolVal(cfg.Spec.Database.Deploy, true)
-}
-
-func cacheBundledDeployed(cfg *costv1alpha1.CostManagementServiceConfig) bool {
-	return costv1alpha1.BoolVal(cfg.Spec.Cache.Deploy, true)
-}
-
-func boolPtr(v bool) *bool {
-	return &v
-}
-
 func updateCMSC(mut func(*costv1alpha1.CostManagementServiceConfig)) {
 	cfg := getCMSC()
 	mut(cfg)
@@ -182,7 +147,6 @@ func injectExternalDatabaseUnreachable() func() {
 		secretName = cmscName + "-db-credentials"
 	}
 	updateCMSC(func(c *costv1alpha1.CostManagementServiceConfig) {
-		c.Spec.Database.Deploy = boolPtr(false)
 		c.Spec.Database.Host = cmscUnreachableHost
 		c.Spec.Database.Port = port
 		c.Spec.Database.SecretName = secretName
@@ -227,7 +191,6 @@ func injectExternalCacheUnreachable() func() {
 		createdSecret = ensureCacheCredentialsSecret(secretName)
 	}
 	updateCMSC(func(c *costv1alpha1.CostManagementServiceConfig) {
-		c.Spec.Cache.Deploy = boolPtr(false)
 		c.Spec.Cache.Host = cmscUnreachableHost
 		c.Spec.Cache.Port = port
 		c.Spec.Cache.Auth.SecretName = secretName
@@ -241,43 +204,6 @@ func injectExternalCacheUnreachable() func() {
 				ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: cmscNamespace},
 			}))).To(Succeed())
 		}
-	}
-}
-
-func deleteWorkloadPods(kind, name string) {
-	var selector map[string]string
-	switch kind {
-	case "statefulset":
-		sts := &appsv1.StatefulSet{}
-		err := cmscK8s.Get(cmscCtx, types.NamespacedName{Namespace: cmscNamespace, Name: name}, sts)
-		Expect(err).NotTo(HaveOccurred(), "get StatefulSet %s", name)
-		selector = sts.Spec.Selector.MatchLabels
-	case "deployment":
-		dep := getDeployment(name)
-		selector = dep.Spec.Selector.MatchLabels
-	default:
-		Fail(fmt.Sprintf("unsupported workload kind %q", kind))
-	}
-	sel := labels.SelectorFromSet(selector)
-	pods := &corev1.PodList{}
-	Expect(cmscK8s.List(cmscCtx, pods,
-		client.InNamespace(cmscNamespace),
-		client.MatchingLabelsSelector{Selector: sel},
-	)).To(Succeed())
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		Expect(cmscK8s.Delete(cmscCtx, pod)).To(Succeed())
-	}
-}
-
-func bundledWorkloadExists(kind, name string) bool {
-	switch kind {
-	case "statefulset":
-		return statefulSetExists(name)
-	case "deployment":
-		return deploymentExists(name)
-	default:
-		return false
 	}
 }
 
@@ -344,12 +270,6 @@ func getDeployment(name string) *appsv1.Deployment {
 func deploymentExists(name string) bool {
 	dep := &appsv1.Deployment{}
 	err := cmscK8s.Get(cmscCtx, types.NamespacedName{Namespace: cmscNamespace, Name: name}, dep)
-	return err == nil
-}
-
-func statefulSetExists(name string) bool {
-	sts := &appsv1.StatefulSet{}
-	err := cmscK8s.Get(cmscCtx, types.NamespacedName{Namespace: cmscNamespace, Name: name}, sts)
 	return err == nil
 }
 

@@ -68,8 +68,6 @@ The running decision log, with rationale and dates, is in
 - Sizing BYOI infrastructure (PostgreSQL, Kafka, object storage). The operator
   doesn't run it in production; tier numbers for it are customer guidance in
   docs only.
-- Sizing the bundled dev-only PostgreSQL/Valkey (`database.deploy` /
-  `cache.deploy`). Keep current minimal behaviour.
 - SaaS Celery queues (`hcs`, `subsExtraction`, `subsTransmission`) — stay at
   hard default 0 replicas, not profile-driven (COST-7687).
 - Celery `concurrency` — no tier changes it; stays a CRD default of 5.

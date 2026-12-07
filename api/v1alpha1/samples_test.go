@@ -61,28 +61,6 @@ func TestSampleCRs_DefaultAndProductionOauthAndEnvoyImages(t *testing.T) {
 	}
 }
 
-func TestSampleCRs_ProductionDoesNotBundleDBCache(t *testing.T) {
-	t.Parallel()
-	cfg := loadSampleCR(t, sampleProduction)
-	if BoolVal(cfg.Spec.Database.Deploy, true) {
-		t.Error("production database.deploy: want false (BYOI)")
-	}
-	if BoolVal(cfg.Spec.Cache.Deploy, true) {
-		t.Error("production cache.deploy: want false (BYOI)")
-	}
-}
-
-func TestSampleCRs_DefaultDoesNotBundleDBCache(t *testing.T) {
-	t.Parallel()
-	cfg := loadSampleCR(t, sampleDefault)
-	if BoolVal(cfg.Spec.Database.Deploy, true) {
-		t.Error("default sample database.deploy: want false (BYOI)")
-	}
-	if BoolVal(cfg.Spec.Cache.Deploy, true) {
-		t.Error("default sample cache.deploy: want false (BYOI)")
-	}
-}
-
 func TestSampleCRs_DefaultLeavesExternalDBCacheValuesBlank(t *testing.T) {
 	t.Parallel()
 	cfg := loadSampleCR(t, sampleDefault)
@@ -224,57 +202,6 @@ func TestSampleCRs_DefaultLeavesKafkaBootstrapBlank(t *testing.T) {
 	cfg := loadSampleCR(t, sampleDefault)
 	if cfg.Spec.Kafka.BootstrapServers != "" {
 		t.Fatalf("default sample kafka.bootstrapServers = %q, want empty string", cfg.Spec.Kafka.BootstrapServers)
-	}
-}
-
-func TestSampleCRs_CommunityPublicImages(t *testing.T) {
-	t.Parallel()
-	cfg := loadSampleCR(t, sampleCommunity)
-
-	oauth := cfg.Spec.UI.OAuthProxy.Image
-	if strings.Contains(oauth.Repository, redhatRegistry) {
-		t.Errorf("community oauth2-proxy repository = %q, must not use %s", oauth.Repository, redhatRegistry)
-	}
-	if oauth.Repository != "quay.io/oauth2-proxy/oauth2-proxy" || oauth.Tag != "v7.6.0" {
-		t.Errorf("community oauth2-proxy = %s:%s, want quay.io/oauth2-proxy/oauth2-proxy:v7.6.0", oauth.Repository, oauth.Tag)
-	}
-
-	envoy := cfg.Spec.Auth.Envoy.Image
-	if strings.Contains(envoy.Repository, redhatRegistry) {
-		t.Errorf("community envoy repository = %q, must not use %s", envoy.Repository, redhatRegistry)
-	}
-	if envoy.Repository != "docker.io/envoyproxy/envoy" || envoy.Tag != "v1.32.13" {
-		t.Errorf("community envoy = %s:%s, want docker.io/envoyproxy/envoy:v1.32.13", envoy.Repository, envoy.Tag)
-	}
-
-	db := cfg.Spec.Database.Image
-	if strings.Contains(db.Repository, redhatRegistry) {
-		t.Errorf("community database repository = %q, must not use %s", db.Repository, redhatRegistry)
-	}
-	if strings.Contains(db.Repository, "docker.io/library/postgres") {
-		t.Errorf("community database repository = %q is not SCL-compatible with DatabaseStatefulSet", db.Repository)
-	}
-	// c9s is the multi-arch (amd64+arm64) SCL build; c10s is amd64-only.
-	if db.Repository != "quay.io/sclorg/postgresql-16-c9s" || db.Tag != "c9s" {
-		t.Errorf("community database = %s:%s, want quay.io/sclorg/postgresql-16-c9s:c9s", db.Repository, db.Tag)
-	}
-
-	cache := cfg.Spec.Cache.Image
-	if strings.Contains(cache.Repository, redhatRegistry) {
-		t.Errorf("community cache repository = %q, must not use %s", cache.Repository, redhatRegistry)
-	}
-	if strings.Contains(cache.Repository, "docker.io/valkey/valkey") {
-		t.Errorf("community cache repository = %q does not match operator fsGroup 1000", cache.Repository)
-	}
-	if cache.Repository != "quay.io/sclorg/valkey-8-c10s" || cache.Tag != "c10s" {
-		t.Errorf("community cache = %s:%s, want quay.io/sclorg/valkey-8-c10s:c10s", cache.Repository, cache.Tag)
-	}
-
-	if !BoolVal(cfg.Spec.Database.Deploy, true) {
-		t.Error("community sample database.deploy: want true (bundled/dev path)")
-	}
-	if !BoolVal(cfg.Spec.Cache.Deploy, true) {
-		t.Error("community sample cache.deploy: want true (bundled/dev path)")
 	}
 }
 

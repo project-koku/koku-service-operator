@@ -628,11 +628,11 @@ func (r *CostManagementServiceConfigReconciler) migrateUpgrade(ctx context.Conte
 	if !quiet {
 		return ctrl.Result{RequeueAfter: requeueFast}, nil
 	}
-	// infrastructurePhases emits InfrastructureReady when a DB/cache outage
+	// dependencyValidationPhases emits InfrastructureReady when a DB/cache outage
 	// ends during the preflight, as it does in the regular pipeline.
 	preflight := append([]PhaseFn{
 		func() (Result, error) { return r.reconcileSharedConfig(ctx, cfg) },
-	}, r.infrastructurePhases(ctx, cfg)...)
+	}, r.dependencyValidationPhases(ctx, cfg)...)
 	for _, phase := range preflight {
 		result, err := phase()
 		if err != nil {

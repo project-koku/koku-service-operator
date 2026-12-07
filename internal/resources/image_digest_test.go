@@ -29,10 +29,6 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 	cfg.Spec.UI.App.Image = pin("ui")
 	cfg.Spec.UI.OAuthProxy.Image = pin("oauth-proxy")
 	cfg.Spec.Auth.Envoy.Image = pin("envoy")
-	cfg.Spec.Database.Image = pin("postgres")
-	cfg.Spec.Cache.Image = pin("cache")
-	cfg.Spec.Database.Deploy = new(true)
-	cfg.Spec.Cache.Deploy = new(true)
 	cfg.Spec.ROS.Enabled = new(true)
 
 	if missing := MissingWorkloadImages(cfg); len(missing) != 0 {
@@ -66,7 +62,6 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 		{ROSPollerDeployment(cfg), []string{"ros"}}, {ROSHousekeeperDeployment(cfg), []string{"ros"}},
 		{KruizeDeployment(cfg), []string{"kruize"}}, {IngressDeployment(cfg), []string{"ingress"}},
 		{UIDeployment(cfg), []string{"ui", "oauth-proxy"}}, {EnvoyDeployment(cfg), []string{"envoy"}},
-		{CacheDeployment(cfg), []string{"cache"}},
 	} {
 		assertImages(workload.deployment.Name, workload.deployment.Spec.Template.Spec.Containers, workload.components...)
 	}
@@ -88,6 +83,4 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 	} {
 		assertImages(workload.job.Name, workload.job.Spec.Template.Spec.Containers, workload.component)
 	}
-	assertImages("database", DatabaseStatefulSet(cfg).Spec.Template.Spec.Containers, "postgres")
-	assertImages("bundled database wait", []corev1.Container{waitForPostgres(cfg, "postgres", "5432")}, "postgres")
 }

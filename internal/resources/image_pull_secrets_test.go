@@ -36,8 +36,6 @@ func TestImagePullSecretsAppliedToWorkloads(t *testing.T) {
 	}{
 		{"koku-api", KokuAPIDeployment(cfg).Spec.Template.Spec.ImagePullSecrets},
 		{"envoy", EnvoyDeployment(cfg).Spec.Template.Spec.ImagePullSecrets},
-		{"database", DatabaseStatefulSet(cfg).Spec.Template.Spec.ImagePullSecrets},
-		{"cache", CacheDeployment(cfg).Spec.Template.Spec.ImagePullSecrets},
 		{"migration", MigrationJob(cfg, "test").Spec.Template.Spec.ImagePullSecrets},
 	}
 	for _, tc := range checks {

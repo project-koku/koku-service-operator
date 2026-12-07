@@ -50,30 +50,11 @@ func TestIngressNetworkPolicy_GatewayAndMonitoring(t *testing.T) {
 	}
 }
 
-func TestKruizeNetworkPolicy(t *testing.T) {
-	cfg := testCfg()
-	np := KruizeNetworkPolicy(cfg)
-	assertIngressOnly(t, np)
-	wantFrom := []string{"ros-processor", "ros-recommendation-poller", "ros-housekeeper"}
-	for _, comp := range wantFrom {
-		found := false
-		for _, rule := range np.Spec.Ingress {
-			if peerHasComponent(rule, comp) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("missing peer component %q", comp)
-		}
-	}
-}
-
 func TestRBACAPINetworkPolicy(t *testing.T) {
 	cfg := testCfg()
 	np := RBACAPINetworkPolicy(cfg)
 	assertIngressOnly(t, np)
-	wantFrom := []string{"gateway", "cost-management-api", "cost-processor", "ros-api"}
+	wantFrom := []string{"gateway", "cost-management-api", "cost-processor"}
 	for _, comp := range wantFrom {
 		found := false
 		for _, rule := range np.Spec.Ingress {
@@ -214,101 +195,6 @@ func TestKokuAPINetworkPolicy(t *testing.T) {
 	}
 }
 
-func TestCacheNetworkPolicy(t *testing.T) {
-	wantFrom := []string{
-		"cost-management-api", "cost-processor", "listener", "cost-scheduler",
-		"cost-worker-celery", "cost-worker-priority", "cost-worker-summary",
-		"cost-worker-ocp", "cost-worker-cost-model", "cost-worker-refresh",
-		"cost-worker-hcs", "cost-worker-download",
-		"cost-worker-subs-extraction", "cost-worker-subs-transmission",
-		"rbac-api", "rbac-worker", "rbac-keycloak-sync",
-	}
-
-	cfg := testCfg()
-	np := CacheNetworkPolicy(cfg)
-	if np.Name != cfg.Name+"-cache" {
-		t.Errorf("Name = %q", np.Name)
-	}
-	assertIngressOnly(t, np)
-	if got := np.Spec.PodSelector.MatchLabels[labelComponent]; got != "cache" {
-		t.Errorf("podSelector component = %q, want cache", got)
-	}
-	if len(np.Spec.Ingress) != len(wantFrom) {
-		t.Fatalf("ingress rules = %d, want %d", len(np.Spec.Ingress), len(wantFrom))
-	}
-	for _, comp := range wantFrom {
-		found := false
-		for _, rule := range np.Spec.Ingress {
-			if peerHasComponent(rule, comp) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("missing peer component %q", comp)
-		}
-	}
-	if !ruleAllowsPort(np.Spec.Ingress, 6379) {
-		t.Error("missing default cache port 6379")
-	}
-
-	cfgCustom := testCfg()
-	cfgCustom.Spec.Cache.Port = 6380
-	npCustom := CacheNetworkPolicy(cfgCustom)
-	if !ruleAllowsPort(npCustom.Spec.Ingress, 6380) {
-		t.Errorf("missing custom cache port 6380")
-	}
-}
-
-func TestDatabaseNetworkPolicy(t *testing.T) {
-	wantFrom := []string{
-		"cost-management-api", "cost-processor", "cost-management-migration",
-		"listener", "cost-scheduler",
-		"cost-worker-celery", "cost-worker-priority", "cost-worker-summary",
-		"cost-worker-ocp", "cost-worker-cost-model", "cost-worker-refresh",
-		"cost-worker-hcs", "cost-worker-download",
-		"cost-worker-subs-extraction", "cost-worker-subs-transmission",
-		"rbac-api", "rbac-worker", "rbac-migration", "rbac-keycloak-sync",
-		"ros-api", "ros-processor", "ros-recommendation-poller",
-		"ros-housekeeper", "ros-optimization", "ros-migration",
-	}
-
-	cfg := testCfg()
-	np := DatabaseNetworkPolicy(cfg)
-	if np.Name != cfg.Name+"-database" {
-		t.Errorf("Name = %q", np.Name)
-	}
-	assertIngressOnly(t, np)
-	if got := np.Spec.PodSelector.MatchLabels[labelComponent]; got != "database" {
-		t.Errorf("podSelector component = %q, want database", got)
-	}
-	if len(np.Spec.Ingress) != len(wantFrom) {
-		t.Fatalf("ingress rules = %d, want %d", len(np.Spec.Ingress), len(wantFrom))
-	}
-	for _, comp := range wantFrom {
-		found := false
-		for _, rule := range np.Spec.Ingress {
-			if peerHasComponent(rule, comp) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("missing peer component %q", comp)
-		}
-	}
-	if !ruleAllowsPort(np.Spec.Ingress, 5432) {
-		t.Error("missing default database port 5432")
-	}
-
-	cfgCustom := testCfg()
-	cfgCustom.Spec.Database.Port = 5433
-	npCustom := DatabaseNetworkPolicy(cfgCustom)
-	if !ruleAllowsPort(npCustom.Spec.Ingress, 5433) {
-		t.Errorf("missing custom database port 5433")
-	}
-}
-
 func TestUINetworkPolicy(t *testing.T) {
 	cfg := testCfg()
 	np := UINetworkPolicy(cfg)
@@ -346,53 +232,6 @@ func TestListenerNetworkPolicy(t *testing.T) {
 	}
 	if len(np.Spec.Ingress) != 0 {
 		t.Errorf("Listener Ingress = %+v, want empty (deny all inbound)", np.Spec.Ingress)
-	}
-}
-
-func TestROSAPINetworkPolicy_GatewayAndMonitoring(t *testing.T) {
-	// Gateway on 8000 (JWT-authenticated API traffic) plus Prometheus scrape
-	// of the metrics port (matches chart ros-api-metrics NetworkPolicy).
-	cfg := testCfg()
-	np := ROSAPINetworkPolicy(cfg)
-	assertIngressOnly(t, np)
-	if len(np.Spec.Ingress) != 2 {
-		t.Fatalf("expected gateway + monitoring rules, got %d", len(np.Spec.Ingress))
-	}
-
-	var gateway, mon *networkingv1.NetworkPolicyIngressRule
-	for i := range np.Spec.Ingress {
-		r := &np.Spec.Ingress[i]
-		if peerHasComponent(*r, "gateway") {
-			gateway = r
-		}
-		if ruleHasNamespaceLabel(*r, "network.openshift.io/policy-group", "monitoring") {
-			mon = r
-		}
-	}
-	if gateway == nil {
-		t.Fatal("missing gateway ingress rule")
-	}
-	if mon == nil {
-		t.Fatal("missing monitoring ingress rule")
-	}
-	if gateway == mon {
-		t.Fatal("gateway and monitoring must be separate ingress rules")
-	}
-
-	if !ingressRuleAllowsPort(*gateway, rosAPIPort) {
-		t.Errorf("gateway rule missing ros API port %d", rosAPIPort)
-	}
-	if ingressRuleAllowsPort(*gateway, rosMetricPort) {
-		t.Errorf("gateway rule must not allow metrics port %d", rosMetricPort)
-	}
-	if !ingressRuleAllowsPort(*mon, rosMetricPort) {
-		t.Errorf("monitoring rule missing ros metrics port %d", rosMetricPort)
-	}
-	if ingressRuleAllowsPort(*mon, rosAPIPort) {
-		t.Errorf("monitoring rule must not allow API port %d", rosAPIPort)
-	}
-	if len(mon.From) != 3 {
-		t.Fatalf("expected 3 monitoring namespace peers, got %d", len(mon.From))
 	}
 }
 

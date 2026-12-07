@@ -313,8 +313,6 @@ func TestReconcileUI_Degraded_StableAcrossCorePass(t *testing.T) {
 func TestReconcileUI_Degraded_StableAcrossMigrationPass(t *testing.T) {
 	r, cfg, c := uiReadyFixture(t)
 	// Same spec as newMigrationTestReconciler so the migration stage runs Jobs.
-	cfg.Spec.Database.Deploy = new(true)
-	cfg.Spec.Cache.Deploy = new(true)
 	cfg.Spec.CostManagement.API.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/koku", Tag: "v1"}
 	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/rbac", Tag: "v1"}
 

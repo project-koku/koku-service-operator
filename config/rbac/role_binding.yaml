@@ -4,7 +4,7 @@
 # reconcilable. CSV installModes advertise AllNamespaces only (OwnNamespace
 # is not supported — do not require it for CatalogSource).
 #
-# Cluster-scoped permissions (StorageClass, ConsoleLink, Kruize ClusterRole,
+# Cluster-scoped permissions (ConsoleLink, Kruize ClusterRole,
 # NooBaa admin Secret get) come from cluster_access_role_binding.yaml.
 #
 # Suggested install NS is cost-onprem (CSV operatorframework.io/suggested-namespace).

@@ -17,7 +17,7 @@ Use
 [`config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_production.yaml`](../../config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_production.yaml)
 as the template. It demonstrates:
 
-- External DB, cache, Kafka, S3, OIDC (`deploy: false`)
+- External DB, cache, Kafka, S3, OIDC
 - `spec.profile: large` (see [Sizing profile](#sizing-profile))
 - `monitoring.enabled: true`
 - A single explicit `resources` override on the listener (no replica counts; replicas come from the profile)
@@ -34,8 +34,7 @@ It sizes the Cost workloads the operator runs: CPU/memory requests and limits, r
 ingress upload limits (`spec.ingress.maxUploadSize`, `spec.ingress.maxMemory`),
 Envoy ingress timeouts (`spec.auth.envoy.ingressTimeout`,
 `spec.auth.envoy.ingressPerTryTimeout`), and the HAProxy route timeout. The
-tier whose sized workloads were applied is reported in `status.profile`. BYOI infrastructure, the
-dev-only bundled DB/cache, migration Jobs, and SaaS Celery queues are outside
+tier whose sized workloads were applied is reported in `status.profile`. BYOI infrastructure, migration Jobs, and SaaS Celery queues are outside
 profiles; ROS API/poller/housekeeper stay at `small`. The exact set is in
 [design §5](../design/profile-sizing-maps.md).
 
@@ -117,8 +116,8 @@ CR; the TLS settings above only protect data in transit.
 Do not put database, cache, Kafka, or S3 passwords in the CR spec. Use
 `database.secretName`, `cache.auth.secretName`, `kafka.sasl.existingSecret`,
 and `objectStorage.secretName` to reference Kubernetes Secrets. Bundled
-`database.deploy` / `cache.deploy` volumes are for lab and CI; they are not a
-production at-rest story.
+PostgreSQL and cache storage are external and must follow your database and
+storage encryption policies.
 
 ## NetworkPolicies
 
@@ -136,9 +135,8 @@ It does **not** cover Celery workers/beat. External Postgres, Kafka, cache, and
 S3 in other namespaces are **your** NetworkPolicies (the operator does not
 watch those namespaces).
 
-Bundled DB/cache NetworkPolicies exist only when `database.deploy` /
-`cache.deploy` are true (dev). Production BYOI should restrict those services
-on the infrastructure side.
+The operator does not manage NetworkPolicies for external PostgreSQL or cache
+services. Restrict those services on the infrastructure side.
 
 ROS/Kruize policies are applied only when `ros.enabled` is true — leave them
 off for beta.

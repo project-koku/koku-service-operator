@@ -5,18 +5,20 @@ import (
 	"testing"
 )
 
-func TestWaitForPostgres_UsesDatabaseImage(t *testing.T) {
-	cfg := testCfg()
-	deploy := true
-	cfg.Spec.Database.Deploy = &deploy
-	cfg.Spec.Database.Image.Repository = "quay.io/sclorg/postgresql-16-c9s"
-	cfg.Spec.Database.Image.Tag = "c9s"
-	c := waitForPostgres(cfg, "db.svc", "5432")
-	if c.Image != "quay.io/sclorg/postgresql-16-c9s:c9s" {
-		t.Errorf("bundled wait-for-postgres image = %q", c.Image)
+func TestWaitForPostgres_UsesExternalTCPWait(t *testing.T) {
+	old := OperatorImage
+	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+	defer func() { OperatorImage = old }()
+
+	c := waitForPostgres("db.svc", "5432")
+	if c.Name != "wait-for-db" {
+		t.Errorf("Name = %q, want wait-for-db", c.Name)
 	}
-	if c.Name != "wait-for-postgres" {
-		t.Errorf("Name = %q", c.Name)
+	if c.Image != OperatorImage {
+		t.Errorf("Image = %q, want operator image", c.Image)
+	}
+	if got := strings.Join(c.Command, " "); !strings.Contains(got, "-- db.svc 5432") {
+		t.Errorf("Command = %v, want TCP wait for db.svc:5432", c.Command)
 	}
 }
 

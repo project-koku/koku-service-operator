@@ -12,7 +12,7 @@ import (
 )
 
 // longNameCfg enables every feature that adds a length-sensitive child
-// resource (bundled database, Keycloak sync CronJob, ROS/Kruize CronJobs).
+// resource (Keycloak sync CronJob, ROS/Kruize CronJobs).
 func longNameCfg(n int, ros bool) *costv1alpha1.CostManagementServiceConfig {
 	cfg := keycloakSyncCfg()
 	cfg.Name = strings.Repeat("a", n)
@@ -48,9 +48,6 @@ func nameViolations(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 		check("Service", ROSAPIService(cfg).Name, validation.IsDNS1035Label(ROSAPIService(cfg).Name))
 		check("Service", KruizeService(cfg).Name, validation.IsDNS1035Label(KruizeService(cfg).Name))
 	}
-	// StatefulSet pods carry controller-revision-hash = "<name>-<hash>" (≤63).
-	sts := DatabaseStatefulSet(cfg).Name
-	check("StatefulSet", sts, validation.IsValidLabelValue(sts+"-0123456789"))
 	// Jobs carry job-name = <name> as a label.
 	for _, j := range []string{NameKokuMigration(cfg), NameRBACMigration(cfg)} {
 		check("Job", j, validation.IsValidLabelValue(j))
@@ -59,7 +56,7 @@ func nameViolations(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 	// (<name>-<hash>) are too, and generated Pod names are truncated by the
 	// apiserver. Container names and Pod labels are DNS-1123 labels (≤63).
 	deployments := append([]*appsv1.Deployment{
-		CacheDeployment(cfg), CeleryBeatDeployment(cfg), EnvoyDeployment(cfg),
+		CeleryBeatDeployment(cfg), EnvoyDeployment(cfg),
 		IngressDeployment(cfg), KokuAPIDeployment(cfg), ListenerDeployment(cfg),
 		MasuDeployment(cfg), RBACAPIDeployment(cfg), RBACWorkerDeployment(cfg),
 		UIDeployment(cfg),
@@ -82,8 +79,7 @@ func nameViolations(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 		}
 	}
 	for _, svc := range []string{
-		CacheService(cfg).Name, CeleryWorkersService(cfg).Name, DatabaseService(cfg).Name,
-		EnvoyService(cfg).Name, IngressService(cfg).Name, KokuAPIService(cfg).Name,
+		CeleryWorkersService(cfg).Name, EnvoyService(cfg).Name, IngressService(cfg).Name, KokuAPIService(cfg).Name,
 		MasuService(cfg).Name, RBACAPIService(cfg).Name, UIService(cfg).Name,
 	} {
 		check("Service", svc, validation.IsDNS1035Label(svc))

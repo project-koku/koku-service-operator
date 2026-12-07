@@ -36,10 +36,7 @@ var (
 )
 
 // requiredDBSecretKeys returns the credential keys an externally-provided
-// database Secret (spec.database.secretName) must contain. Cost-only installs
-// need koku and rbac. ROS/Kruize keys are required only when ros.enabled is
-// true. postgres-user/password are omitted: they exist for bundled Postgres
-// init and Kruize partition init, not the BYOI Secret contract.
+// database Secret (spec.database.secretName) must contain.
 //
 //nolint:goconst // Secret key names are intentionally literal.
 func requiredDBSecretKeys(cfg *costv1alpha1.CostManagementServiceConfig) []string {
@@ -73,67 +70,57 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 	allReady := true
 
 	// --- External DB ---
-	// Bundled DB is already gated in reconcileInfrastructure; probe only when external.
-	if !costv1alpha1.BoolVal(cfg.Spec.Database.Deploy, false) {
-		host := resources.DatabaseHost(cfg)
-		port := cfg.Spec.Database.Port
-		if port == 0 {
-			port = 5432
-		}
-		addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-		if err := tcpProbe(addr, validationTimeout); err != nil {
-			msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
-			r.emitDependencyFailed(cfg, costv1alpha1.ConditionDatabaseReady, msg)
+	host := resources.DatabaseHost(cfg)
+	port := cfg.Spec.Database.Port
+	if port == 0 {
+		port = 5432
+	}
+	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	if err := r.probeTCP(addr, validationTimeout); err != nil {
+		msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
+		r.emitDependencyFailed(cfg, costv1alpha1.ConditionDatabaseReady, msg)
+		r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
+			reasonDatabaseUnreachable, msg)
+		allReady = false
+	} else if cfg.Spec.Database.SecretName != "" {
+		if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Database.SecretName, requiredDBSecretKeys(cfg)); err != nil {
 			r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
-				reasonDatabaseUnreachable, msg)
+				"DatabaseSecretInvalid", err.Error())
 			allReady = false
 		} else {
-			// Validate secret keys when the user provided their own secret.
-			if cfg.Spec.Database.SecretName != "" {
-				if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Database.SecretName, requiredDBSecretKeys(cfg)); err != nil {
-					r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
-						"DatabaseSecretInvalid", err.Error())
-					allReady = false
-				} else {
-					r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionTrue,
-						"DatabaseReachable", addr)
-				}
-			} else {
-				r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionTrue,
-					"DatabaseReachable", addr)
-			}
+			r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionTrue,
+				"DatabaseReachable", addr)
 		}
+	} else {
+		r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionTrue,
+			"DatabaseReachable", addr)
 	}
 
 	// --- External Cache ---
-	if !costv1alpha1.BoolVal(cfg.Spec.Cache.Deploy, false) {
-		host := resources.CacheHost(cfg)
-		port := cfg.Spec.Cache.Port
-		if port == 0 {
-			port = 6379
-		}
-		addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-		if err := tcpProbe(addr, validationTimeout); err != nil {
-			msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
-			r.emitDependencyFailed(cfg, costv1alpha1.ConditionCacheReady, msg)
+	host = resources.CacheHost(cfg)
+	port = cfg.Spec.Cache.Port
+	if port == 0 {
+		port = 6379
+	}
+	addr = net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	if err := r.probeTCP(addr, validationTimeout); err != nil {
+		msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
+		r.emitDependencyFailed(cfg, costv1alpha1.ConditionCacheReady, msg)
+		r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse,
+			reasonCacheUnreachable, msg)
+		allReady = false
+	} else if cfg.Spec.Cache.Auth.SecretName != "" {
+		if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Cache.Auth.SecretName, []string{"redis-password"}); err != nil {
 			r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse,
-				reasonCacheUnreachable, msg)
+				"CacheSecretInvalid", err.Error())
 			allReady = false
 		} else {
-			if cfg.Spec.Cache.Auth.SecretName != "" {
-				if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Cache.Auth.SecretName, []string{"redis-password"}); err != nil {
-					r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse,
-						"CacheSecretInvalid", err.Error())
-					allReady = false
-				} else {
-					r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue,
-						"CacheReachable", addr)
-				}
-			} else {
-				r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue,
-					"CacheReachable", addr)
-			}
+			r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue,
+				"CacheReachable", addr)
 		}
+	} else {
+		r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue,
+			"CacheReachable", addr)
 	}
 
 	// --- Kafka (always external; non-blocking) ---
@@ -159,6 +146,13 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
 	return Result{}, nil
+}
+
+func (r *CostManagementServiceConfigReconciler) probeTCP(addr string, timeout time.Duration) error {
+	if r.dependencyProbe != nil {
+		return r.dependencyProbe(addr, timeout)
+	}
+	return tcpProbe(addr, timeout)
 }
 
 // validateOIDC probes the configured Keycloak JWKS endpoint. It is

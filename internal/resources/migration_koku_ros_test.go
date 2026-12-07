@@ -23,9 +23,7 @@ func TestMigrationJobBuildsValidJob(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "cost-onprem", Namespace: "cost-tests"},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{
-				Deploy: &deploy,
-			},
+			Database: costv1alpha1.DatabaseConfig{},
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{
 					Image: costv1alpha1.ImageSpec{Repository: "quay.io/example/koku", Tag: "v1"},
@@ -207,9 +205,8 @@ func TestMigrationJobExternalDB(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "cm", Namespace: "ns"},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy: &f,
-				Host:   "external-pg.example.com",
-				Port:   15432,
+				Host: "external-pg.example.com",
+				Port: 15432,
 			},
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{
@@ -261,9 +258,7 @@ func TestMigrationJobDefaultPort(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "cm", Namespace: "ns"},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{
-				Deploy: &deploy,
-			},
+			Database: costv1alpha1.DatabaseConfig{},
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{
 					Image: costv1alpha1.ImageSpec{Repository: "koku", Tag: "v1"},
@@ -300,9 +295,7 @@ func TestROSMigrationJobBuildsValidJob(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "cost-onprem", Namespace: "cost-tests"},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{
-				Deploy: &deploy,
-			},
+			Database: costv1alpha1.DatabaseConfig{},
 			ROS: costv1alpha1.ROSConfig{
 				Image: costv1alpha1.ImageSpec{Repository: "quay.io/example/ros", Tag: "v2"},
 			},
@@ -417,9 +410,8 @@ func TestROSMigrationJobExternalDB(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "cm", Namespace: "ns"},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy: &f,
-				Host:   "ext-db.example.com",
-				Port:   25432,
+				Host: "ext-db.example.com",
+				Port: 25432,
 			},
 			ROS: costv1alpha1.ROSConfig{
 				Image: costv1alpha1.ImageSpec{Repository: "ros", Tag: "v1"},

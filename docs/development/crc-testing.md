@@ -8,7 +8,7 @@ Two paths:
 | Path | What it exercises | Section |
 |------|-------------------|---------|
 | **`./scripts/demo-preprod.sh --crc`** | Full BYOI stack (AMQ Streams + Keycloak + koku + RBAC + ingress + Envoy + UI) with the operator from the published registry (default) or built locally — the same flow as any other cluster, on the local arm64 node | [Full BYOI demo on CRC](#full-byoi-demo-on-crc) |
-| **`make run` + a bundled sample CR** | Operator out-of-cluster, operator-provisioned Postgres/Valkey, no Kafka/Keycloak | rest of this document |
+| **`make run` + the CRC minimal sample** | Operator out-of-cluster with external PostgreSQL and Valkey; no Kafka/Keycloak | rest of this document |
 
 **Scope:** use the minimal koku-only path for **operator + koku API/celery**
 iteration. For full UI, Kafka, Keycloak, and nginx timeout E2E, use the
@@ -33,7 +33,7 @@ make crc-operator-image CRC_NAMESPACE=cost-onprem
 # 3. Terminal A — operator
 NAMESPACE=cost-onprem IMG=default-route-openshift-image-registry.apps-crc.testing/cost-onprem/koku-service-operator:dev make run
 
-# 4. Terminal B — minimal CR (bundled DB/cache; no UI/Kafka/Keycloak)
+# 4. Terminal B — minimal CR (external DB/cache; no UI/Kafka/Keycloak)
 oc apply -n cost-onprem \
   -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_crc_minimal.yaml
 
@@ -162,7 +162,7 @@ oc login -u kubeadmin -p <password> https://api.crc.testing:6443 \
 
 This script installs the CRD and AllNamespaces RBAC: `manager-role` via a
 **ClusterRoleBinding**, plus `manager-cluster-role` via a ClusterRoleBinding
-(StorageClass/Ingress discovery, ConsoleLink, Kruize, narrow NooBaa
+(Ingress discovery, ConsoleLink, Kruize, narrow NooBaa
 `noobaa-admin` Secret get). Run it once per CRC restart.
 
 Alternatively, do it manually:
@@ -207,26 +207,25 @@ In-cluster OLM installs watch every namespace. See
 
 The default `small` profile now sets real resource requests (roughly 3.5 CPU and
 11 Gi of memory requested across the core operator-managed pods, about 6.5 CPU
-and 16 Gi with ROS and Kruize enabled, before the bundled DB/cache), so small CRC VMs may leave pods `Pending`; use the `crc_minimal`
-sample or give the VM more CPU/memory.
+and 16 Gi with ROS and Kruize enabled), so small CRC VMs may leave pods `Pending`;
+use the `crc_minimal` sample or give the VM more CPU/memory.
 
 | Goal | Sample |
 |------|--------|
 | Koku API + celery only (recommended on CRC) | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_crc_minimal.yaml` |
 | BYOI template — fill in external infra (Kafka, Keycloak, S3, UI secrets) before applying; rejected by admission unedited | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml` |
-| Turnkey bundled stack (Postgres/Valkey + public images) | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml` |
+| External Postgres/Valkey + public images | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml` |
 | BYOI smoke | `config/samples/byoi/app/costmanagementserviceconfig-smoke.yaml` |
 
 ```bash
 eval "$(crc oc-env)"
 
-# Bundled mode (DB + Cache provisioned by operator — dev only). The community
-# sample (name: cost-onprem-community) is turnkey: bundled Postgres/Valkey +
-# public images + discovery-resolved storage.
+# Provision external PostgreSQL/Valkey, then apply the public-image sample.
+BYOI_NAMESPACE=byoi-infra COST_NAMESPACE=cost-onprem ./scripts/deploy-byoi-infra.sh
 oc apply -n cost-onprem \
   -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml
 
-# The default sample is a BYOI template with empty external-infra fields and is
+# The default sample is a BYOI template with empty required fields and is
 # rejected by admission until you fill them in — do not apply it unedited.
 
 # Watch reconciliation
@@ -288,10 +287,11 @@ When building locally: `docker build --platform linux/arm64 …`
 For **clusterbot / typical OpenShift** (amd64 nodes), build with
 `--platform linux/amd64`. See [demo-preprod.sh.md](demo-preprod.sh.md).
 
-## Storage class
+## Storage
 
-CRC's default storage class is `crc-csi-hostpath-provisioner`. Leave
-`global.storageClass` empty in the CR.
+The operator does not use a StorageClass. Test infrastructure such as
+PostgreSQL, Kafka, or S4 may create PVCs and needs a working cluster default;
+the CRC default is `crc-csi-hostpath-provisioner`.
 
 ## CRC vs cluster-bot
 
@@ -313,7 +313,7 @@ CRC's default storage class is `crc-csi-hostpath-provisioner`. Leave
 | Registry push TLS / EOF | Route cert / podman VM networking | `./scripts/push-image-crc.sh` |
 | Kafka brokers `Pending` forever | 100Gi PVC on CRC disk | `KAFKA_BROKER_STORAGE=20Gi` + `CRC=1` |
 | Kafka pods never created | Missing `strimzi.io/node-pools: enabled` | Fixed in `deploy-kafka.sh` |
-| BYOI CR `Progressing`, no pods | External DB/Kafka hosts don't exist | Delete stale CRs; use bundled or minimal sample |
+| BYOI CR `Progressing`, no pods | External DB/Kafka hosts don't exist | Delete stale CRs; configure the external endpoints used by the sample |
 | `StorageReady` False | No S3/ODF on CRC | Expected for minimal dev; koku may still run migrations |
 | Listener `CrashLoopBackOff` / `Available=False` | No Kafka on CRC minimal sample | Expected; koku API/celery can still run migrations and serve API |
 | Migrate job not deleted after image patch | Wrong Job label selector | `oc delete job -n cost-onprem cost-management-koku-migrate --ignore-not-found` |

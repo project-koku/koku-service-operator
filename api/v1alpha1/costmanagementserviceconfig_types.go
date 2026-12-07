@@ -2,7 +2,6 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -122,30 +121,21 @@ type GlobalConfig struct {
 	// +kubebuilder:default:=IfNotPresent
 	PullPolicy corev1.PullPolicy `json:"pullPolicy,omitempty"`
 	// ImagePullSecrets are applied to every Pod the operator creates (Deployments,
-	// StatefulSets, Jobs, CronJobs) so workloads can pull from private registries.
+	// Jobs, CronJobs) so workloads can pull from private registries.
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 	// Cluster base domain used for Route hostname generation.
 	// Auto-detected by the Discovery phase when empty.
 	// +kubebuilder:default:="apps.cluster.local"
 	ClusterDomain string `json:"clusterDomain,omitempty"`
-	// StorageClass for all PVCs. Auto-detected by the Discovery phase when empty.
-	StorageClass string `json:"storageClass,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
 // DatabaseConfig
 // -----------------------------------------------------------------------------
 
-// +kubebuilder:validation:XValidation:rule="self.deploy != false || (size(self.host) > 0 && size(self.secretName) > 0)",message="host and secretName are required when database.deploy is false"
+// +kubebuilder:validation:XValidation:rule="size(self.host) > 0 && size(self.secretName) > 0",message="host and secretName are required for the external database"
 type DatabaseConfig struct {
-	// Deploy the bundled PostgreSQL StatefulSet (dev/CI only — not for production).
-	// Set false to connect to an external database.
-	// +kubebuilder:default:=false
-	Deploy  *bool               `json:"deploy,omitempty"`
-	Image   ImageSpec           `json:"image,omitempty"`
-	Storage DatabaseStorageSpec `json:"storage,omitempty"`
-
-	// Host for an external PostgreSQL instance (only used when Deploy is false).
+	// Host for the externally managed PostgreSQL instance.
 	Host string `json:"host,omitempty"`
 	// +kubebuilder:default:=5432
 	// +kubebuilder:validation:Minimum=1
@@ -155,47 +145,27 @@ type DatabaseConfig struct {
 	// +kubebuilder:validation:Enum=disable;require;verify-ca;verify-full
 	SSLMode string `json:"sslMode,omitempty"`
 
-	// Name of an existing Secret containing DB credentials.
-	// Always required: koku-user, koku-password, rbac-user, rbac-password.
-	// When spec.ros.enabled is true, also require ros-user, ros-password,
-	// kruize-user, and kruize-password.
-	// postgres-user and postgres-password are used only by bundled Postgres
-	// init and Kruize partition init; they are not required on this Secret
-	// for BYOI.
-	// When empty the operator generates credentials into <cr-name>-db-credentials.
+	// Name of an existing Secret containing credentials for the external database.
+	// Required keys are koku-user and koku-password; the RBAC and ROS keys are
+	// required only while those integrations are enabled.
 	SecretName string `json:"secretName,omitempty"`
-
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-}
-
-type DatabaseStorageSpec struct {
-	// +kubebuilder:default:="30Gi"
-	Size resource.Quantity `json:"size,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
 // CacheConfig (Valkey / Redis)
 // -----------------------------------------------------------------------------
 
-// +kubebuilder:validation:XValidation:rule="self.deploy != false || (size(self.host) > 0 && has(self.auth.secretName) && size(self.auth.secretName) > 0)",message="host and auth.secretName are required when cache.deploy is false"
+// +kubebuilder:validation:XValidation:rule="size(self.host) > 0 && (!has(self.auth) || !has(self.auth.enabled) || !self.auth.enabled || (has(self.auth.secretName) && size(self.auth.secretName) > 0))",message="host is required; auth.secretName is required when cache authentication is enabled"
 type CacheConfig struct {
-	// Deploy the bundled Valkey instance (dev/CI only — not for production).
-	// Set false to connect to an external Redis/Valkey endpoint.
-	// +kubebuilder:default:=false
-	Deploy *bool     `json:"deploy,omitempty"`
-	Image  ImageSpec `json:"image,omitempty"`
-
-	// Host for an external cache (only used when Deploy is false).
+	// Host for the externally managed Redis/Valkey instance.
 	Host string `json:"host,omitempty"`
 	// +kubebuilder:default:=6379
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	Port int32 `json:"port,omitempty"`
 
-	Auth        CacheAuthSpec               `json:"auth,omitempty"`
-	TLS         CacheTLSSpec                `json:"tls,omitempty"`
-	Persistence CachePersistenceSpec        `json:"persistence,omitempty"`
-	Resources   corev1.ResourceRequirements `json:"resources,omitempty"`
+	Auth CacheAuthSpec `json:"auth,omitempty"`
+	TLS  CacheTLSSpec  `json:"tls,omitempty"`
 }
 
 type CacheAuthSpec struct {
@@ -208,11 +178,6 @@ type CacheTLSSpec struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// Name of a Secret with key ca.crt for certificate verification.
 	CACertSecretName string `json:"caCertSecretName,omitempty"`
-}
-
-type CachePersistenceSpec struct {
-	// +kubebuilder:default:="5Gi"
-	Size resource.Quantity `json:"size,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
@@ -753,8 +718,6 @@ const (
 type DiscoveredConfig struct {
 	// ClusterDomain detected from the OpenShift cluster configuration.
 	ClusterDomain string `json:"clusterDomain,omitempty"`
-	// StorageClass detected as the cluster default.
-	StorageClass string `json:"storageClass,omitempty"`
 	// S3 holds resolved object storage connection details.
 	S3 *DiscoveredS3 `json:"s3,omitempty"`
 }

@@ -15,12 +15,11 @@ import (
 // against a real API server (envtest), using server-side dry-run creates.
 var _ = Describe("Envoy ingress timeout CRD validation", func() {
 	newCR := func(timeout, perTry string) *costv1alpha1.CostManagementServiceConfig {
-		deploy := true
 		return &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "envoy-duration-probe", Namespace: "default"},
 			Spec: costv1alpha1.CostManagementServiceConfigSpec{
-				Database: costv1alpha1.DatabaseConfig{Deploy: &deploy},
-				Cache:    costv1alpha1.CacheConfig{Deploy: &deploy},
+				Database: costv1alpha1.DatabaseConfig{Host: "postgresql.example.svc", SecretName: "database-credentials"},
+				Cache:    costv1alpha1.CacheConfig{Host: "valkey.example.svc"},
 				Auth: costv1alpha1.AuthConfig{
 					Keycloak: costv1alpha1.KeycloakSpec{URL: "http://keycloak.example.svc:8080"},
 					Envoy: costv1alpha1.EnvoySpec{

@@ -28,7 +28,6 @@ metadata:
                 "enabled": true,
                 "secretName": ""
               },
-              "deploy": false,
               "host": "",
               "port": 6379
             },
@@ -47,15 +46,13 @@ metadata:
               }
             },
             "database": {
-              "deploy": false,
               "host": "",
               "port": 5432,
               "secretName": "",
               "sslMode": "require"
             },
             "global": {
-              "clusterDomain": "apps.cluster.local",
-              "storageClass": ""
+              "clusterDomain": "apps.cluster.local"
             },
             "ingress": {
               "image": {
@@ -108,121 +105,6 @@ metadata:
               "oauthProxy": {
                 "image": {
                   "repository": "registry.redhat.io/rhceph/oauth2-proxy-rhel9",
-                  "tag": "v7.6.0"
-                }
-              }
-            }
-          }
-        },
-        {
-          "apiVersion": "service.costmanagement.openshift.io/v1alpha1",
-          "kind": "CostManagementServiceConfig",
-          "metadata": {
-            "name": "cost-onprem-community",
-            "namespace": "cost-onprem"
-          },
-          "spec": {
-            "auth": {
-              "envoy": {
-                "image": {
-                  "repository": "docker.io/envoyproxy/envoy",
-                  "tag": "v1.32.13"
-                }
-              },
-              "keycloak": {
-                "audiences": [
-                  "cost-management-operator",
-                  "cost-management-ui"
-                ],
-                "realm": "kubernetes",
-                "url": "http://keycloak-service.keycloak.svc.cluster.local:8080"
-              }
-            },
-            "cache": {
-              "deploy": true,
-              "image": {
-                "repository": "quay.io/sclorg/valkey-8-c10s",
-                "tag": "c10s"
-              },
-              "persistence": {
-                "size": "5Gi"
-              }
-            },
-            "costManagement": {
-              "api": {
-                "image": {
-                  "repository": "quay.io/project-koku/koku",
-                  "tag": "422f758"
-                }
-              },
-              "masu": {
-                "image": {
-                  "repository": "quay.io/project-koku/koku",
-                  "tag": "422f758"
-                }
-              }
-            },
-            "database": {
-              "deploy": true,
-              "image": {
-                "repository": "quay.io/sclorg/postgresql-16-c9s",
-                "tag": "c9s"
-              },
-              "storage": {
-                "size": "30Gi"
-              }
-            },
-            "global": {
-              "clusterDomain": "apps.cluster.local",
-              "storageClass": ""
-            },
-            "ingress": {
-              "image": {
-                "repository": "quay.io/iop/ingress",
-                "tag": "sha-6dde23d"
-              }
-            },
-            "kafka": {
-              "bootstrapServers": "cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
-            },
-            "kruize": {
-              "image": {
-                "repository": "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune",
-                "tag": "d1f0140"
-              }
-            },
-            "monitoring": {
-              "enabled": true
-            },
-            "objectStorage": {
-              "endpoint": "s3.openshift-storage.svc.cluster.local",
-              "port": 443,
-              "useSSL": true
-            },
-            "profile": "small",
-            "rbac": {
-              "image": {
-                "repository": "quay.io/project-koku/insights-rbac",
-                "tag": "34e25ed"
-              }
-            },
-            "ros": {
-              "enabled": false,
-              "image": {
-                "repository": "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend",
-                "tag": "ae8c990"
-              }
-            },
-            "ui": {
-              "app": {
-                "image": {
-                  "repository": "quay.io/insights-onprem/koku-ui-onprem",
-                  "tag": "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-                }
-              },
-              "oauthProxy": {
-                "image": {
-                  "repository": "quay.io/oauth2-proxy/oauth2-proxy",
                   "tag": "v7.6.0"
                 }
               }
@@ -287,8 +169,7 @@ metadata:
             "sslMode": "require"
           },
           "global": {
-            "clusterDomain": "apps.cluster.local",
-            "storageClass": ""
+            "clusterDomain": "apps.cluster.local"
           },
           "ingress": {
             "image": {
@@ -424,14 +305,6 @@ spec:
               verbs:
                 - get
             - apiGroups:
-                - storage.k8s.io
-              resources:
-                - storageclasses
-              verbs:
-                - get
-                - list
-                - watch
-            - apiGroups:
                 - console.openshift.io
               resources:
                 - consolelinks
@@ -464,7 +337,6 @@ spec:
                 - ""
               resources:
                 - configmaps
-                - persistentvolumeclaims
                 - serviceaccounts
                 - services
               verbs:
@@ -504,7 +376,6 @@ spec:
                 - apps
               resources:
                 - deployments
-                - statefulsets
               verbs:
                 - create
                 - delete

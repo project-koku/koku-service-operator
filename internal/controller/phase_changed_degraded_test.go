@@ -56,17 +56,14 @@ func TestReconcile_EmitsPhaseChangedOnValidationDegraded(t *testing.T) {
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Global: costv1alpha1.GlobalConfig{
 				ClusterDomain: "apps.example.com",
-				StorageClass:  "gp3",
 			},
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy: falsePtr(),
-				Host:   "127.0.0.1",
-				Port:   1,
+				Host: "127.0.0.1",
+				Port: 1,
 			},
 			Cache: costv1alpha1.CacheConfig{
-				Deploy: falsePtr(),
-				Host:   "127.0.0.1",
-				Port:   1,
+				Host: "127.0.0.1",
+				Port: 1,
 			},
 			ObjectStorage: costv1alpha1.ObjectStorageConfig{SecretName: "s3-creds"},
 			Kafka:         costv1alpha1.KafkaConfig{BootstrapServers: ""},

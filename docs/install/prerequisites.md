@@ -17,7 +17,7 @@ Companion guides: [quickstart](quickstart.md), [production](production.md),
 
 | Dependency | Who owns it | Operator role |
 |------------|-------------|----------------|
-| OpenShift cluster | You | Discovers cluster domain and default StorageClass |
+| OpenShift cluster | You | Discovers cluster domain |
 | PostgreSQL | You | TCP probe + credentials; runs schema Jobs |
 | Redis-compatible cache (Valkey/Redis) | You | TCP probe + credentials |
 | Kafka (AMQ Streams recommended) | You | TCP probe; Listener consumes `platform.upload.announce` |
@@ -25,8 +25,7 @@ Companion guides: [quickstart](quickstart.md), [production](production.md),
 | OIDC (Keycloak / RHBK) | You | JWKS probe; Envoy + UI oauth2-proxy |
 | This operator | You | Deploys Cost Management application services (AllNamespaces) |
 
-`spec.database.deploy: true` and `spec.cache.deploy: true` are for local
-development and CI only. Do not use them in production. Kafka is never bundled.
+PostgreSQL and Valkey are always external dependencies managed by you. Kafka is also external.
 
 ## OpenShift
 
@@ -34,9 +33,6 @@ development and CI only. Do not use them in production. Kafka is never bundled.
   namespace
 - Ability to pull application images (`registry.redhat.io`, Quay) via the
   cluster pull secret
-- A default StorageClass is only required if you later enable bundled
-  Postgres/Valkey (dev). Production BYOI does not need it for Cost Management
-  itself
 
 This operator is installed via OLM (CatalogSource on OLMv0 / ClusterExtension
 on OLMv1). Runtime is AllNamespaces even though a published OperatorHub catalog
@@ -45,7 +41,7 @@ is not available yet. See [quickstart.md](quickstart.md#install-the-operator).
 ## PostgreSQL
 
 The operator connects to a single host (`spec.database.host`, default port
-`5432`). `spec.database.deploy` defaults to `false`. Application workloads use
+`5432`). Application workloads use
 **named databases** with **separate application users**. They do **not** use
 PostgreSQL's maintenance database `postgres`.
 
@@ -60,10 +56,7 @@ Beta (`ros.enabled: false`) needs only the koku and rbac databases. Do not
 create `postgres`, `costonprem_ros`, or `costonprem_kruize` as Cost Management
 application databases.
 
-`postgres-user` / `postgres-password` are an admin/bootstrap pair for bundled
-DB init and Kruize partition init — not a fifth database. They are not
-required on an external `spec.database.secretName` Secret. Schema migration
-Jobs use the application users (`koku-user`, `rbac-user`).
+Schema migration Jobs use the application users (`koku-user`, `rbac-user`).
 
 `spec.database.sslMode` is one of `disable`, `require`, `verify-ca`,
 `verify-full` (CRD default `disable`). Use `require` or stricter in production.

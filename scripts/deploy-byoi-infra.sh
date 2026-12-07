@@ -18,7 +18,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BYOI_NAMESPACE="${BYOI_NAMESPACE:-byoi-infra}"
-COST_NAMESPACE="${COST_NAMESPACE:-cost-onprem}"
+COST_NAMESPACE=$(printenv COST_NAMESPACE || true)
+if [[ -z "$COST_NAMESPACE" ]]; then COST_NAMESPACE=cost-onprem; fi
+KUBE_CONTEXT=$(printenv KUBE_CONTEXT || true)
+if [[ -z "$KUBE_CONTEXT" ]]; then KUBE_CONTEXT="$(kubectl config current-context)"; fi
+kube() { kubectl --context="$KUBE_CONTEXT" "$@"; }
 
 # Database credentials
 POSTGRES_ADMIN_USER="postgres"
@@ -29,6 +33,8 @@ KRUIZE_USER="kruize_user"
 KRUIZE_PASSWORD="kruize_password"
 KOKU_USER="koku_user"
 KOKU_PASSWORD="koku_password"
+RBAC_USER="rbac_user"
+RBAC_PASSWORD="rbac_password"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -43,8 +49,8 @@ log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 cleanup() {
     log_info "Cleaning up BYOI infrastructure..."
-    kubectl delete ns "$BYOI_NAMESPACE" --wait=false 2>/dev/null || true
-    kubectl delete secret cost-onprem-db-credentials -n "$COST_NAMESPACE" 2>/dev/null || true
+    kube delete ns "$BYOI_NAMESPACE" --wait=false 2>/dev/null || true
+    kube delete secret cost-onprem-db-credentials -n "$COST_NAMESPACE" 2>/dev/null || true
     log_success "Cleanup complete"
 }
 
@@ -56,11 +62,11 @@ fi
 log_info "Deploying BYOI infrastructure to namespace: $BYOI_NAMESPACE"
 
 # Create namespace
-kubectl create namespace "$BYOI_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+kube create namespace "$BYOI_NAMESPACE" --dry-run=client -o yaml | kube apply -f -
 
 # Create PostgreSQL init script
 log_info "Creating PostgreSQL initialization ConfigMap..."
-kubectl apply -f - <<EOF
+kube apply -f - <<EOF
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -76,6 +82,7 @@ data:
         CREATE USER $ROS_USER WITH PASSWORD '$ROS_PASSWORD';
         CREATE USER $KRUIZE_USER WITH PASSWORD '$KRUIZE_PASSWORD';
         CREATE USER $KOKU_USER WITH PASSWORD '$KOKU_PASSWORD';
+        CREATE USER $RBAC_USER WITH PASSWORD '$RBAC_PASSWORD';
     EOSQL
     
     echo "Creating databases..."
@@ -83,6 +90,7 @@ data:
         CREATE DATABASE costonprem_ros OWNER $ROS_USER;
         CREATE DATABASE costonprem_kruize OWNER $KRUIZE_USER;
         CREATE DATABASE costonprem_koku OWNER $KOKU_USER;
+        CREATE DATABASE costonprem_rbac OWNER $RBAC_USER;
     EOSQL
     
     echo "Granting privileges..."
@@ -90,6 +98,7 @@ data:
         GRANT ALL PRIVILEGES ON DATABASE costonprem_ros TO $ROS_USER;
         GRANT ALL PRIVILEGES ON DATABASE costonprem_kruize TO $KRUIZE_USER;
         GRANT ALL PRIVILEGES ON DATABASE costonprem_koku TO $KOKU_USER;
+        GRANT ALL PRIVILEGES ON DATABASE costonprem_rbac TO $RBAC_USER;
         ALTER USER $KOKU_USER CREATEDB CREATEROLE;
     EOSQL
     
@@ -103,7 +112,7 @@ EOF
 
 # Create PostgreSQL credentials secret in byoi-infra namespace
 log_info "Creating PostgreSQL credentials secret..."
-kubectl apply -f - <<EOF
+kube apply -f - <<EOF
 apiVersion: v1
 kind: Secret
 metadata:
@@ -117,7 +126,7 @@ EOF
 
 # Deploy PostgreSQL StatefulSet
 log_info "Deploying PostgreSQL StatefulSet..."
-kubectl apply -f - <<EOF
+kube apply -f - <<EOF
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -201,7 +210,7 @@ EOF
 
 # Deploy Valkey
 log_info "Deploying Valkey..."
-kubectl apply -f - <<EOF
+kube apply -f - <<EOF
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -252,7 +261,7 @@ EOF
 
 # Wait for PostgreSQL to be ready
 log_info "Waiting for PostgreSQL to be ready..."
-kubectl rollout status statefulset/postgresql -n "$BYOI_NAMESPACE" --timeout=300s
+kube rollout status statefulset/postgresql -n "$BYOI_NAMESPACE" --timeout=300s
 
 # Wait for init scripts to complete (extra time for DB creation)
 log_info "Waiting for database initialization..."
@@ -260,22 +269,22 @@ sleep 10
 
 # Verify databases were created
 log_info "Verifying database setup..."
-kubectl exec -n "$BYOI_NAMESPACE" postgresql-0 -- psql -U postgres -c "\l" | grep -E "costonprem_ros|costonprem_kruize|costonprem_koku" || {
+kube exec -n "$BYOI_NAMESPACE" postgresql-0 -- psql -U postgres -c "\l" | grep -E "costonprem_ros|costonprem_kruize|costonprem_koku|costonprem_rbac" || {
     log_error "Database initialization may have failed. Check pod logs:"
-    log_error "  kubectl logs -n $BYOI_NAMESPACE postgresql-0"
+    log_error "  kubectl --context=$KUBE_CONTEXT logs -n $BYOI_NAMESPACE postgresql-0"
     exit 1
 }
 
 # Wait for Valkey to be ready
 log_info "Waiting for Valkey to be ready..."
-kubectl rollout status deployment/valkey -n "$BYOI_NAMESPACE" --timeout=120s
+kube rollout status deployment/valkey -n "$BYOI_NAMESPACE" --timeout=120s
 
 # Create cost-onprem namespace if it doesn't exist
-kubectl create namespace "$COST_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+kube create namespace "$COST_NAMESPACE" --dry-run=client -o yaml | kube apply -f -
 
 # Create the database credentials secret in the cost-onprem namespace
 log_info "Creating database credentials secret in $COST_NAMESPACE namespace..."
-kubectl apply -f - <<EOF
+kube apply -f - <<EOF
 apiVersion: v1
 kind: Secret
 metadata:
@@ -291,6 +300,8 @@ stringData:
   kruize-password: "$KRUIZE_PASSWORD"
   koku-user: "$KOKU_USER"
   koku-password: "$KOKU_PASSWORD"
+  rbac-user: "$RBAC_USER"
+  rbac-password: "$RBAC_PASSWORD"
 EOF
 
 log_success "BYOI infrastructure deployed successfully!"

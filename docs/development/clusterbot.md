@@ -11,8 +11,8 @@ Day-one success does not require ROS images or migrate Jobs.
 Customer install/config: [docs/install/](../install/README.md).
 
 For a fuller BYOI → UI walkthrough (AMQ Streams + Keycloak), see
-[demo-preprod.sh.md](demo-preprod.sh.md). For laptop **CRC** with bundled DB,
-see [crc-testing.md](crc-testing.md).
+[demo-preprod.sh.md](demo-preprod.sh.md). For laptop **CRC** development with external DB/cache fixtures, see
+[crc-testing.md](crc-testing.md).
 
 ## Do not use laptop `make run` / `go run` against Cluster Bot BYOI
 
@@ -23,7 +23,7 @@ stay False forever.
 Use **`./scripts/deploy-incluster.sh`** so the manager runs inside the cluster.
 
 `make run` is for CRC / local kubeconfig when dependencies are reachable from
-the host (or you use bundled `database.deploy: true`).
+the host.
 
 ## Happy path (Redpanda — no AMQ Streams)
 

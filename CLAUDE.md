@@ -50,14 +50,9 @@ ln -s <main-checkout>/bin <worktree>/bin
 
 ## Production design target
 
-**All infrastructure is external (BYOI).** In production, PostgreSQL, Kafka,
-and object storage are the customer's responsibility. The operator connects to
-them via connection details and `credentialsSecretRef` fields in the CR.
-
-The `database.deploy: true` and `cache.deploy: true` options exist **for
-local development and CI only** — no HA, no backup, no day-2 operations.
-Kafka cannot be bundled at all (always AMQ Streams). Do not design features
-or reconciler logic around the bundled path.
+**All infrastructure is external (BYOI).** PostgreSQL, Valkey, Kafka, and
+object storage are managed outside the operator. The operator connects to
+them using the connection fields and Secret references in the CR.
 
 See [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md) for the full rationale.
 
@@ -113,7 +108,7 @@ Full analysis in [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md).
 | Decision | Why |
 |----------|-----|
 | Conditions over phase enum | Kubernetes API conventions; phases are linear, conditions compose |
-| Bundled infra is dev-only | JIRAs are correct — production is BYOI |
+| Infrastructure is external | Keep database, cache, Kafka, and object storage lifecycle outside this operator |
 | `*bool` needed for opt-out fields | `bool+omitempty+default:true` loses `false` on marshal |
 | No passwords in CR spec | etcd stores CR plaintext; use Secret references |
 | Finalizers required for cluster-scoped resources | `ownerReferences` don't work cross-namespace |

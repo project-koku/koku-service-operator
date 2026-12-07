@@ -21,8 +21,8 @@ var _ = Describe("CMSC metadata.name length (CRD CEL)", func() {
 		return &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: strings.Repeat("n", nameLen), Namespace: "default"},
 			Spec: costv1alpha1.CostManagementServiceConfigSpec{
-				Database: costv1alpha1.DatabaseConfig{Deploy: &deployTrue},
-				Cache:    costv1alpha1.CacheConfig{Deploy: &deployTrue},
+				Database: costv1alpha1.DatabaseConfig{Host: "postgresql.example.svc", SecretName: "database-credentials"},
+				Cache:    costv1alpha1.CacheConfig{Host: "valkey.example.svc"},
 				Auth: costv1alpha1.AuthConfig{
 					Keycloak: costv1alpha1.KeycloakSpec{URL: "http://keycloak.example.svc:8080"},
 				},

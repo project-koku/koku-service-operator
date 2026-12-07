@@ -190,7 +190,7 @@ the operator and leaves the CR finalizer stuck. Full order and recovery:
 [uninstall.md](../install/uninstall.md).
 
 ```bash
-# --all covers both samples in this file (bundled `cost-onprem`, BYOI `cost-management`)
+# --all covers the sample CMSCs in this file
 oc delete cmsc -n cost-onprem --all --timeout=180s --ignore-not-found
 # Fail closed: if the list itself fails (auth, API down), do NOT fall through
 # to bundle-cleanup on an empty-because-errored result.

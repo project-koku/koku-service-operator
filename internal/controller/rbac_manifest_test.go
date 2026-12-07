@@ -509,7 +509,7 @@ func TestManagerRole_NoClusterScopedResources(t *testing.T) {
 	assertNoClusterScopedResources(t, "manager-role", cr.Rules)
 
 	// Leader-election RoleBinding stays namespaced. Cluster-scoped kinds
-	// (consolelinks, storageclasses, …) must not appear there.
+	// (consolelinks, clusterroles, …) must not appear there.
 	var csv olmCSVInstallPermissions
 	decodeYAMLFile(t, bundleCSVPath(t), &csv)
 	if len(csv.Spec.Install.Spec.Permissions) == 0 {

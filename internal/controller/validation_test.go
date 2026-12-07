@@ -300,11 +300,14 @@ func newValidationReconciler(t *testing.T, objs ...client.Object) *CostManagemen
 	_ = costv1alpha1.AddToScheme(scheme)
 	return &CostManagementServiceConfigReconciler{
 		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		dependencyProbe: func(addr string, _ time.Duration) error {
+			if strings.HasSuffix(addr, ":1") {
+				return errors.New("connection refused")
+			}
+			return nil
+		},
 	}
 }
-
-func truePtr() *bool  { v := true; return &v }
-func falsePtr() *bool { v := false; return &v }
 
 func listenLocalTCP(t *testing.T) *net.TCPListener {
 	t.Helper()
@@ -316,14 +319,14 @@ func listenLocalTCP(t *testing.T) *net.TCPListener {
 	return ln.(*net.TCPListener)
 }
 
-func TestReconcileValidation_BundledInfra(t *testing.T) {
-	// With bundled DB+Cache and no Kafka config, validation is a no-op and the
-	// pipeline continues.
+func TestReconcileValidation_ExternalInfraWithoutKafka(t *testing.T) {
+	// Reachable external DB/cache dependencies allow validation to continue
+	// even when Kafka has not been configured.
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
@@ -350,11 +353,10 @@ func TestReconcileValidation_ExternalDBReachable(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy: falsePtr(),
-				Host:   localHost,
-				Port:   int32(addr.Port),
+				Host: localHost,
+				Port: int32(addr.Port),
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
@@ -378,11 +380,10 @@ func TestReconcileValidation_ExternalDBUnreachable(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy: falsePtr(),
-				Host:   localHost,
-				Port:   1, // reserved; connection must fail
+				Host: localHost,
+				Port: 1, // reserved; connection must fail
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
@@ -415,7 +416,7 @@ func TestReconcileValidation_ExternalDBUnreachable(t *testing.T) {
 	}
 }
 
-func TestReconcileValidation_DefaultBYOIDatabaseReachabilityWhenDeployUnset(t *testing.T) {
+func TestReconcileValidation_ExternalDatabaseReachability(t *testing.T) {
 	ln := listenLocalTCP(t)
 	addr := ln.Addr().(*net.TCPAddr)
 
@@ -426,7 +427,7 @@ func TestReconcileValidation_DefaultBYOIDatabaseReachabilityWhenDeployUnset(t *t
 				Host: localHost,
 				Port: int32(addr.Port),
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
@@ -437,7 +438,7 @@ func TestReconcileValidation_DefaultBYOIDatabaseReachabilityWhenDeployUnset(t *t
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !result.IsZero() {
-		t.Errorf("expected zero result (default BYOI DB reachable), got %+v", result)
+		t.Errorf("expected zero result (external DB reachable), got %+v", result)
 	}
 	dbCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDatabaseReady)
 	if dbCond == nil || dbCond.Status != metav1.ConditionTrue || dbCond.Reason != "DatabaseReachable" {
@@ -449,11 +450,10 @@ func TestReconcileValidation_ExternalCacheUnreachable_SetsAvailableDegraded(t *t
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
 			Cache: costv1alpha1.CacheConfig{
-				Deploy: falsePtr(),
-				Host:   localHost,
-				Port:   1,
+				Host: localHost,
+				Port: 1,
 			},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
@@ -507,8 +507,8 @@ func TestReconcileValidation_KafkaReachable(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ln.Addr().String()},
 		},
 	}
@@ -531,8 +531,8 @@ func TestReconcileValidation_KafkaUnreachableNonBlocking(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: localHost + ":1"},
 		},
 	}
@@ -555,7 +555,7 @@ func TestReconcileValidation_KafkaUnreachableNonBlocking(t *testing.T) {
 func TestReconcileValidation_MissingKeycloakURLSetsAuthConditionFalse(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       bundledNoKafkaSpec(),
+		Spec:       externalNoKafkaSpec(),
 	}
 
 	r := newValidationReconciler(t)
@@ -588,8 +588,8 @@ func TestReconcileValidation_KafkaTopicMissingNonBlocking(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ln.Addr().String()},
 		},
 	}
@@ -624,8 +624,8 @@ func TestReconcileValidation_KafkaUnknownTopicIsTopicMissing(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ln.Addr().String()},
 		},
 	}
@@ -648,8 +648,8 @@ func TestReconcileValidation_KafkaSASLSecretInvalid(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{
 				BootstrapServers: "kafka.example.com:9092",
 				SASL: costv1alpha1.KafkaSASLSpec{
@@ -688,8 +688,8 @@ func TestReconcileValidation_KafkaSASLPlainWithoutTLSRejected(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{
 				BootstrapServers: "kafka.example.com:9092",
 				SecurityProtocol: "PLAINTEXT",
@@ -728,8 +728,8 @@ func TestReconcileValidation_KafkaTLSCACertInvalid(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{
 				BootstrapServers: "kafka.example.com:9093",
 				SecurityProtocol: "SSL",
@@ -775,7 +775,7 @@ func TestReconcileValidation_OIDCJWKS(t *testing.T) {
 
 			cfg := &costv1alpha1.CostManagementServiceConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-				Spec:       bundledNoKafkaSpec(),
+				Spec:       externalNoKafkaSpec(),
 			}
 			cfg.Spec.Auth.Keycloak.URL = srv.URL
 
@@ -801,7 +801,7 @@ func TestReconcileValidation_OIDCJWKS(t *testing.T) {
 func TestReconcileValidation_OIDCEmptyURLSetsConfigMissing(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       bundledNoKafkaSpec(),
+		Spec:       externalNoKafkaSpec(),
 	}
 
 	r := newValidationReconciler(t)
@@ -834,7 +834,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       bundledNoKafkaSpec(),
+			Spec:       externalNoKafkaSpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = srv.URL
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ca"
@@ -857,7 +857,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 	t.Run("missing CA Secret", func(t *testing.T) {
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       bundledNoKafkaSpec(),
+			Spec:       externalNoKafkaSpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = "https://keycloak.example.com"
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "missing-ca"
@@ -875,7 +875,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 	t.Run("invalid CA data", func(t *testing.T) {
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       bundledNoKafkaSpec(),
+			Spec:       externalNoKafkaSpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = "https://keycloak.example.com"
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "invalid-ca"
@@ -902,7 +902,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       bundledNoKafkaSpec(),
+			Spec:       externalNoKafkaSpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = srv.URL
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "missing-ca"
@@ -968,12 +968,11 @@ func TestReconcileValidation_DBSecretMissingKeys(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy:     falsePtr(),
 				Host:       "127.0.0.1",
 				Port:       int32(addr.Port),
 				SecretName: testDBSecret,
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
@@ -1025,12 +1024,11 @@ func TestReconcileValidation_CostOnlyDBSecretOmitsROSKeys(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy:     falsePtr(),
 				Host:       localHost,
 				Port:       int32(addr.Port),
 				SecretName: testDBSecret,
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
@@ -1061,12 +1059,11 @@ func TestReconcileValidation_ROSEnabledDBSecretRequiresROSKeys(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy:     falsePtr(),
 				Host:       localHost,
 				Port:       int32(addr.Port),
 				SecretName: testDBSecret,
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 			ROS:   costv1alpha1.ROSConfig{Enabled: truePtr()},
 		},
@@ -1110,12 +1107,11 @@ func TestReconcileValidation_ROSEnabledDBSecretAcceptsROSKeys(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy:     falsePtr(),
 				Host:       localHost,
 				Port:       int32(addr.Port),
 				SecretName: testDBSecret,
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 			ROS:   costv1alpha1.ROSConfig{Enabled: truePtr()},
 		},
@@ -1150,12 +1146,11 @@ func TestReconcileValidation_ROSEnabledDBSecretMissingKruize(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{
-				Deploy:     falsePtr(),
 				Host:       localHost,
 				Port:       int32(addr.Port),
 				SecretName: testDBSecret,
 			},
-			Cache: costv1alpha1.CacheConfig{Deploy: truePtr()},
+			Cache: costv1alpha1.CacheConfig{},
 			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 			ROS:   costv1alpha1.ROSConfig{Enabled: truePtr()},
 		},
@@ -1199,9 +1194,9 @@ func TestReconcileValidationChecksS3Secret(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			// Bundled DB/Cache so those probes are skipped.
-			Database: costv1alpha1.DatabaseConfig{Deploy: truePtr()},
-			Cache:    costv1alpha1.CacheConfig{Deploy: truePtr()},
+			// Empty external hosts are accepted by the mocked probe in this unit test.
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			// User-provided S3 secret with missing key.
 			ObjectStorage: costv1alpha1.ObjectStorageConfig{
 				SecretName: "s3-creds",

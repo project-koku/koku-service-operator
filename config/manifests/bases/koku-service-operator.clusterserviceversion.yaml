@@ -59,8 +59,7 @@ metadata:
             "sslMode": "require"
           },
           "global": {
-            "clusterDomain": "apps.cluster.local",
-            "storageClass": ""
+            "clusterDomain": "apps.cluster.local"
           },
           "ingress": {
             "image": {

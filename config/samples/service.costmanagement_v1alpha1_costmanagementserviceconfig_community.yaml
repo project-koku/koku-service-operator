@@ -1,44 +1,27 @@
-# DEV ONLY — bundled Postgres + Valkey; not a production TLS/at-rest profile.
-# Not for production. See docs/install/production.md and the _production sample.
-#
-# Community / turnkey dev/ci/lab sample — bundled Postgres + Valkey, public
-# images (oauth2-proxy, Envoy, Postgres, Valkey). Unlike the BYOI default, this
-# CR is ready to apply: the operator provisions DB/cache in-cluster and object
-# storage is resolved by discovery. Bundled DB/cache have no HA/backup story;
-# use the BYOI default or _production sample for lasting deploys.
-#
-# Bundled Postgres/Valkey must be SCL images: DatabaseStatefulSet expects
-# POSTGRESQL_ADMIN_PASSWORD and /var/lib/pgsql/data.
+# Community image example using externally managed infrastructure.
+# Deploy the local PostgreSQL/Valkey fixture with scripts/deploy-byoi-infra.sh
+# before applying this sample. See docs/install/prerequisites.md.
 apiVersion: service.costmanagement.openshift.io/v1alpha1
 kind: CostManagementServiceConfig
 metadata:
   name: cost-onprem-community
   namespace: cost-onprem
 spec:
-  # spec.profile drives replicas and resources for all workloads; explicit fields override it.
   profile: small
   global:
     clusterDomain: "apps.cluster.local"
-    storageClass: ""  # empty = use cluster default; set to ocs-storagecluster-ceph-rbd on ODF clusters
 
   database:
-    deploy: true
-    image:
-      # c9s, not c10s: sclorg publishes postgresql-16-c9s as a multi-arch
-      # manifest list (amd64, arm64, s390x, ppc64le); postgresql-16-c10s is
-      # amd64-only. Same SCL contract (UID 26, /var/lib/pgsql/data).
-      repository: quay.io/sclorg/postgresql-16-c9s
-      tag: "c9s"
-    storage:
-      size: 30Gi
+    host: "postgresql.byoi-infra.svc.cluster.local"
+    port: 5432
+    sslMode: "disable"
+    secretName: "cost-onprem-db-credentials"
 
   cache:
-    deploy: true
-    image:
-      repository: quay.io/sclorg/valkey-8-c10s
-      tag: "c10s"
-    persistence:
-      size: 5Gi
+    host: "valkey.byoi-infra.svc.cluster.local"
+    port: 6379
+    auth:
+      enabled: false
 
   kafka:
     bootstrapServers: "cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"

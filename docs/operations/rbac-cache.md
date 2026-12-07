@@ -44,7 +44,7 @@ Options:
    This matches pytest/bootstrap for `cache.clear()` and adds the AccessCache
    purge that matters when Valkey is not reachable from the namespace.
 
-2. **Valkey flush** — `valkey-cli FLUSHALL` in the bundled cache pod
+2. **Valkey flush** — `valkey-cli FLUSHALL` in a Valkey pod, when one is available
    (`app.kubernetes.io/component=cache`, with fallback to `valkey` for older
    installs). `FLUSHALL` clears **all** Redis databases on that instance,
    including AccessCache (DB 1) and Koku RBAC responses.
@@ -56,15 +56,14 @@ cached `/access/` responses (300s TTL) unless you also flush Valkey. On bundled
 dev/CI installs, use the full script (default) so `FLUSHALL` covers DB 1 and
 Koku.
 
-On BYOI (`spec.cache.deploy: false`), Valkey often lives in another namespace
+With external Valkey, it often lives in another namespace
 (for example `cost-byoi-infra`). The script exits 0 after the Django flush and
 prints manual instructions — you must flush the external endpoint for immediate
 Koku effect.
 
 ## External cache (BYOI / production)
 
-When `spec.cache.deploy: false`, there is no Valkey pod in the application
-namespace. The script:
+The operator does not deploy a Valkey pod in the application namespace. The script:
 
 1. Clears Django cache + AccessCache via the rbac-api pod
 2. Prints instructions to flush the external Redis/Valkey endpoint
@@ -91,16 +90,16 @@ If you cannot run `FLUSHALL` on a shared production Valkey, wait for TTL expiry
 |---------|-----------|
 | Both steps succeeded | 0 |
 | Django flush failed | 1 |
-| Bundled Valkey pod found but `FLUSHALL` failed | 1 |
-| BYOI — no bundled Valkey pod (manual flush required) | 0 (warning printed) |
-| `--valkey-only` with no bundled pod | 0 (manual instructions printed) |
+| Valkey pod found but `FLUSHALL` failed | 1 |
+| No Valkey pod found (manual flush required) | 0 (warning printed) |
+| `--valkey-only` with no pod | 0 (manual instructions printed) |
 
 ## Warning: FLUSHALL
 
 `FLUSHALL` removes **all** keys in the Valkey database, including Celery task
-metadata. This is acceptable for the bundled dev/CI cache (dedicated to the
-Cost stack). For shared production Valkey, prefer waiting for TTL expiry or
-coordinate a maintenance window.
+metadata. Use it only on an instance dedicated to the Cost stack. For shared
+production Valkey, prefer waiting for TTL expiry or coordinate a maintenance
+window.
 
 ## Manual fallback
 

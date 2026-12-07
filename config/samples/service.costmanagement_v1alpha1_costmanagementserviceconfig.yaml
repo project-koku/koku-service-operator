@@ -7,16 +7,14 @@
 # Fill in the empty required fields below for your environment.
 #
 # Admission intentionally REJECTS this CR until you provide, at minimum:
-#   - database.host + database.secretName        (or set database.deploy: true)
-#   - cache.host + cache.auth.secretName         (or set cache.deploy: true)
+#   - database.host + database.secretName
+#   - cache.host + cache.auth.secretName
 #   - kafka.bootstrapServers
 #   - auth.keycloak.url
 #   - objectStorage.endpoint + secretName + buckets.koku
 #     (or leave all three empty to let discovery resolve an in-cluster bucket)
 #
-# For a turnkey dev/ci/lab config with bundled Postgres/Valkey and public
-# images, use the community sample instead (name: cost-onprem-community):
-#   service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml
+# For a local external-infrastructure fixture, see config/samples/byoi/README.md.
 # For fuller external examples, see the _minimal, _byoi, and _production samples.
 apiVersion: service.costmanagement.openshift.io/v1alpha1
 kind: CostManagementServiceConfig
@@ -28,17 +26,14 @@ spec:
   profile: small
   global:
     clusterDomain: "apps.cluster.local"
-    storageClass: ""  # empty = use cluster default; set to ocs-storagecluster-ceph-rbd on ODF clusters
 
   database:
-    deploy: false
     host: ""
     port: 5432
     sslMode: "require"
     secretName: ""
 
   cache:
-    deploy: false
     host: ""
     port: 6379
     auth:

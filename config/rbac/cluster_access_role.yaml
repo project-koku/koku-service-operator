@@ -11,14 +11,10 @@ metadata:
     app.kubernetes.io/name: koku-service-operator
     app.kubernetes.io/managed-by: kustomize
 rules:
-# Discovery: OpenShift ingress domain + default StorageClass.
+# Discovery: OpenShift ingress domain.
 - apiGroups: [config.openshift.io]
   resources: [ingresses]
   verbs: [get]
-- apiGroups: [storage.k8s.io]
-  resources: [storageclasses]
-  # watch required: controller-runtime caches List via informers
-  verbs: [get, list, watch]
 # UI Application Menu entry.
 - apiGroups: [console.openshift.io]
   resources: [consolelinks]

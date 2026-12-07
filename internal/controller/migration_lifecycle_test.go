@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -461,15 +462,13 @@ func assertMigrationBlockedStatus(t *testing.T, cfg *costv1alpha1.CostManagement
 	}
 }
 
-// newMigrationTestReconciler returns a reconciler and CR with bundled DB/Cache
-// (so Job builders resolve in-cluster endpoints) and a noopRecorder.
+// newMigrationTestReconciler returns a reconciler and CR with external DB/cache endpoints
+// (so Job builders use the configured dependency endpoints) and a noopRecorder.
 // Tests call reconcileMigration directly; Validation is not run.
 func newMigrationTestReconciler(t *testing.T) (*CostManagementServiceConfigReconciler, *costv1alpha1.CostManagementServiceConfig, client.Client) {
 	t.Helper()
 	scheme := ownershipScheme(t)
 	cfg := minimalCR(testCRName, testNamespace)
-	cfg.Spec.Database.Deploy = new(true)
-	cfg.Spec.Cache.Deploy = new(true)
 	cfg.Spec.CostManagement.API.Image = costv1alpha1.ImageSpec{
 		Repository: "quay.io/test/koku",
 		Tag:        "v1",
@@ -481,9 +480,10 @@ func newMigrationTestReconciler(t *testing.T) (*CostManagementServiceConfigRecon
 
 	c := fakeClientWithApplySupport(scheme)
 	r := &CostManagementServiceConfigReconciler{
-		Client:   c,
-		Scheme:   scheme,
-		Recorder: &noopRecorder{},
+		Client:          c,
+		Scheme:          scheme,
+		Recorder:        &noopRecorder{},
+		dependencyProbe: func(string, time.Duration) error { return nil },
 	}
 	return r, cfg, c
 }

@@ -13,35 +13,6 @@ import (
 // Django secret keys. It matches Django's own recommendation for SECRET_KEY.
 const djangoKeyCharset = "abcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*(-_=+)"
 
-// DBCredentialsSecret builds the Secret that holds all database passwords.
-// If the secret already exists the caller should not overwrite it
-// (use SSA with a create-only strategy or check existence first).
-func DBCredentialsSecret(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Secret {
-	return &corev1.Secret{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "Secret",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      NameDBCredentials(cfg),
-			Namespace: cfg.Namespace,
-			Labels:    Labels(cfg, "database"),
-		},
-		StringData: map[string]string{
-			"postgres-user":     "postgres",
-			"postgres-password": randomPassword(),
-			"koku-user":         "koku_user",
-			"koku-password":     randomPassword(),
-			"ros-user":          "ros_user",
-			"ros-password":      randomPassword(),
-			"kruize-user":       "kruize_user",
-			"kruize-password":   randomPassword(),
-			"rbac-user":         "rbac_user",
-			"rbac-password":     randomPassword(),
-		},
-	}
-}
-
 // DjangoSecret builds the Secret holding the Django secret key.
 func DjangoSecret(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Secret {
 	return &corev1.Secret{

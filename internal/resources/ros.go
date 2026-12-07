@@ -148,7 +148,7 @@ func waitForROSDB(cfg *costv1alpha1.CostManagementServiceConfig) corev1.Containe
 	if port == 0 {
 		port = 5432
 	}
-	return waitForPostgres(cfg, host, int32String(port))
+	return waitForPostgres(host, int32String(port))
 }
 
 // waitForKafka returns an init container that blocks until the Kafka broker is reachable.

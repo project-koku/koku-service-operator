@@ -105,7 +105,7 @@ func TestMissingWorkloadImages_GoBackendSkipsRBACImage(t *testing.T) {
 	}
 }
 
-func TestMissingWorkloadImages_EmptyCR_DefaultBYOIDoesNotRequireBundledDBCache(t *testing.T) {
+func TestMissingWorkloadImages_EmptyCRDoesNotRequireDatabaseOrCacheImages(t *testing.T) {
 	t.Parallel()
 	missing := MissingWorkloadImages(&costv1alpha1.CostManagementServiceConfig{})
 	if slices.Contains(missing, "spec.database.image") {
@@ -116,13 +116,13 @@ func TestMissingWorkloadImages_EmptyCR_DefaultBYOIDoesNotRequireBundledDBCache(t
 	}
 }
 
-func TestMissingWorkloadImages_BYOISkipsBundledDBCache(t *testing.T) {
+func TestMissingWorkloadImages_DoesNotRequireDatabaseOrCacheImages(t *testing.T) {
 	t.Parallel()
 	f := false
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: &f},
-			Cache:    costv1alpha1.CacheConfig{Deploy: &f},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Auth: costv1alpha1.AuthConfig{
 				Envoy: costv1alpha1.EnvoySpec{Image: costv1alpha1.ImageSpec{Repository: "e", Tag: "1"}},
 			},

@@ -85,16 +85,15 @@ The table says which stages wait or block, and on what.
 | # | Stage (`phases()`) | Conditions written | Stops the pass when | Events |
 |---|--------------------|--------------------|---------------------|--------|
 | 0 | `reconcileWorkloadImages` | — | a required `spec.*.image` is empty (error → `ImageNotSet`) | `ImageNotSet` (Warning) |
-| 1 | `reconcileDiscovery` (skipped while an upgrade operation exists or discovery already ran in this pass) | `DiscoveryComplete`, `StorageReady` (S3 discovery) | cluster domain / StorageClass not found | `DiscoveryComplete` |
+| 1 | `reconcileDiscovery` (skipped while an upgrade operation exists or discovery already ran in this pass) | `DiscoveryComplete`, `StorageReady` (S3 discovery) | cluster domain not found | `DiscoveryComplete` |
 | 2 | `reconcileSharedConfig` | — | API errors only | — |
-| 3 | `reconcileInfrastructure` | `DatabaseReady`, `CacheReady` — **bundled only** (`WaitingFor*` / `*Available`); `StorageConfigChanged` on a PostgreSQL volume change | bundled pod not ready; storage change (`Phase=Degraded`) | `StorageConfigChanged` (Warning) |
-| 4 | `reconcileValidation` | `DatabaseReady`, `CacheReady` — **external only**; `KafkaReady`, `StorageReady`, `AuthenticationReady` (non-blocking) | external DB/cache unreachable or its Secret invalid: `Available=False/DependencyNotReady`, `Degraded=True/DependencyUnreachable`, `Phase=Degraded`, requeue 30 s | `DependencyFailed` (Warning, on the transition to False); `InfrastructureReady` (once DB and cache become ready, emitted after this stage) |
-| 5 | `reconcileMigration` (skipped by upgrade rollout/rollback) | `SchemaUpToDate`, `UpgradeFailed=False/MigrationComplete`, `RecoveryRequired=False/MigrationComplete`, `Degraded=False/MigrationSucceeded` (preserves `DeploymentNotReady`); first-install failure sets `RecoveryRequired=True/SchemaStateUnknown` | Job running (wait); Job failed or migration image missing (`Stop`, `Phase=Degraded`) | `MigrationStarted`, `MigrationsComplete`, `MigrationFailed` + `UpgradeFailed` (Warning) |
-| 6 | `reconcileCoreServices` | `ROSEnabled`, `RBACWorkerReady`, `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu` / `WaitingForListener` / `WaitingForKruize`, then `WaitingForComponents` | RBAC API or a core Deployment not ready | — |
-| 7 | `reconcileWorkers` | `IngressReady`; `Available=False/WaitingForROSAPI` / `WaitingForROSProcessor` | Ingress or ROS Deployment not ready | — |
-| 8 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy or its Route not ready; UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
-| 9 | `reconcileMonitoring` | — | API errors only | — |
-| 10 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (UI, Celery, Beat, RBAC worker, Envoy, Ingress, ROS) not rolled out, or old Pods still terminating | — |
+| 3 | `dependencyValidationPhases` | `DatabaseReady`, `CacheReady`, `KafkaReady`, `StorageReady`, `AuthenticationReady` (the latter three non-blocking); external DB/cache failures set `Available=False/DependencyNotReady`, `Degraded=True/DependencyUnreachable`, `Phase=Degraded` | external DB/cache unreachable or its Secret invalid; requeue 30 s | `DependencyFailed` (Warning, on the transition to False); `InfrastructureReady` (once DB and cache become ready) |
+| 4 | `reconcileMigration` (skipped by upgrade rollout/rollback) | `SchemaUpToDate`, `UpgradeFailed=False/MigrationComplete`, `RecoveryRequired=False/MigrationComplete`, `Degraded=False/MigrationSucceeded` (preserves `DeploymentNotReady`); first-install failure sets `RecoveryRequired=True/SchemaStateUnknown` | Job running (wait); Job failed or migration image missing (`Stop`, `Phase=Degraded`) | `MigrationStarted`, `MigrationsComplete`, `MigrationFailed` + `UpgradeFailed` (Warning) |
+| 5 | `reconcileCoreServices` | `ROSEnabled`, `RBACWorkerReady`, `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu` / `WaitingForListener` / `WaitingForKruize`, then `WaitingForComponents` | RBAC API or a core Deployment not ready | — |
+| 6 | `reconcileWorkers` | `IngressReady`; `Available=False/WaitingForROSAPI` / `WaitingForROSProcessor` | Ingress or ROS Deployment not ready | — |
+| 7 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy or its Route not ready; UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
+| 8 | `reconcileMonitoring` | — | API errors only | — |
+| 9 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (UI, Celery, Beat, RBAC worker, Envoy, Ingress, ROS) not rolled out, or old Pods still terminating | — |
 | — | end of pass | `Available=True/AllComponentsReady`, `Degraded=False/ReconcileComplete`, `Progressing=False/ReconcileComplete` | — | `Ready` and `PhaseChanged` (on the transition) |
 
 **Readiness timeout.** Every Deployment wait goes through `notReadyWait`. While
@@ -109,11 +108,9 @@ a five-minute readiness margin before setting `DeploymentNotReady`.
 The earlier listener readiness gate uses this budget only for a terminating Pod;
 after it exits, an unready replacement gets a fresh ordinary readiness wait.
 
-**Who owns `DatabaseReady` / `CacheReady`.** Infrastructure writes them for the
-bundled components it deploys; validation writes them for external ones,
-because validation is the stage that probes. Only one stage writes a given
-condition in a pass, so the `DependencyFailed` and `InfrastructureReady`
-transition guards hold during an outage.
+**Who owns `DatabaseReady` / `CacheReady`.** Validation probes the external
+dependencies and writes these conditions. The `InfrastructureReady` event is
+emitted when both become ready and is transition-guarded during an outage.
 
 ## 3. `status.phase`
 
@@ -146,7 +143,7 @@ stateDiagram-v2
 
 | Situation | Phase | `Available` | `Progressing` | `Degraded` |
 |-----------|-------|-------------|---------------|------------|
-| Install or change in progress, waiting on a stage | Progressing | False / `Waiting*` (unset before stage 6 on a fresh install) | True / `Reconciling` | unchanged |
+| Install or change in progress, waiting on a stage | Progressing | False / `Waiting*` (unset before stage 5 on a fresh install) | True / `Reconciling` | unchanged |
 | Steady state | Ready | True / `AllComponentsReady` | False / `ReconcileComplete` | False / `ReconcileComplete` |
 | A wait lasted 5 min (no upgrade) | Degraded | False / `Waiting*` | True / `Reconciling` | True / `DeploymentNotReady` |
 | UI OAuth client Secret missing or invalid, or UI Route not admitted | Progressing | False / `OAuthClientSecretMissing`, `OAuthClientSecretInvalid` or `RouteNotAdmitted` | True / `Reconciling` | unchanged |
@@ -154,7 +151,6 @@ stateDiagram-v2
 | Stage error (API error, missing image) | Degraded | unchanged | True / `Reconciling` | True / `ReconcileError` or `ImageNotSet` |
 | Migration Job failed (no upgrade operation) | Degraded | False / `MigrationFailed` | False / `MigrationFailed` | True / `MigrationFailed` |
 | Migration image missing | Degraded | False / `ImageNotSet` | False / `ImageNotSet` | True / `ImageNotSet` |
-| Bundled PostgreSQL storage changed | Degraded | False / `StorageConfigChanged` | False / `StorageConfigChanged` | True / `StorageConfigChanged` |
 | Release bundle or transition invalid | Degraded | preserved when the installed revision is serving; otherwise False / `UpgradeBlocked` | False / `UpgradeBlocked` | True / `UpgradeBlocked` |
 | Upgrade quiescing or migrating | Progressing | False / `UpgradeMaintenance` | True / `UpgradeMaintenance` | unchanged |
 | Upgrade retrying after a transient error | Progressing (Degraded if `Degraded=True`) | False / `UpgradeRetrying` | True / `UpgradeRetrying` | unchanged |
@@ -218,13 +214,13 @@ the rejection condition or emitting success Events on each pass.
 
 | Condition | Written by | True reasons | False reasons |
 |-----------|------------|--------------|---------------|
-| `Available` | core, worker, edge and rollout waits; `markReady`; validation; migration; upgrade | `AllComponentsReady` | `Waiting*` (one per Deployment wait), `WaitingForComponents`, `WaitingForApplicationRollout`, `WaitingForOldPodsToTerminate`, `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted` (UI gates), `DependencyNotReady`, `MigrationFailed`, `MigrationPending`, `ImageNotSet`, `StorageConfigChanged`, `UpgradeBlocked`, `UpgradeMaintenance`, `UpgradeRetrying`, `RollingBack`, `RecoveryRequired` |
-| `Progressing` | `reconcileStack`, `completeProgressing`, `markPaused`, upgrade | `Reconciling`, `UpgradePlanned`, `UpgradeMaintenance`, `UpgradeRetrying`, `LegacyBaselineAdopted` | `ReconcileComplete`, `Paused`, `MigrationFailed`, `ImageNotSet`, `StorageConfigChanged`, `UpgradeBlocked`, `RecoveryRequired`, `RolledBack` |
-| `Degraded` | `reconcileStack` (errors), `notReadyWait`, validation, migration, upgrade, `markReady` | `ReconcileError`, `ImageNotSet`, `DeploymentNotReady`, `DependencyUnreachable`, `MigrationFailed`, `StorageConfigChanged`, `UpgradeBlocked`, `UpgradeFailed` | `ReconcileComplete`, `MigrationSucceeded`, `DeploymentReady`, `LegacyBaselineAdopted` |
-| `DiscoveryComplete` | discovery | `Discovered` | `ClusterDomainNotFound`, `StorageClassNotFound` |
+| `Available` | core, worker, edge and rollout waits; `markReady`; validation; migration; upgrade | `AllComponentsReady` | `Waiting*` (one per Deployment wait), `WaitingForComponents`, `WaitingForApplicationRollout`, `WaitingForOldPodsToTerminate`, `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted` (UI gates), `DependencyNotReady`, `MigrationFailed`, `MigrationPending`, `ImageNotSet`, `UpgradeBlocked`, `UpgradeMaintenance`, `UpgradeRetrying`, `RollingBack`, `RecoveryRequired` |
+| `Progressing` | `reconcileStack`, `completeProgressing`, `markPaused`, upgrade | `Reconciling`, `UpgradePlanned`, `UpgradeMaintenance`, `UpgradeRetrying`, `LegacyBaselineAdopted` | `ReconcileComplete`, `Paused`, `MigrationFailed`, `ImageNotSet`, `UpgradeBlocked`, `RecoveryRequired`, `RolledBack` |
+| `Degraded` | `reconcileStack` (errors), `notReadyWait`, validation, migration, upgrade, `markReady` | `ReconcileError`, `ImageNotSet`, `DeploymentNotReady`, `DependencyUnreachable`, `MigrationFailed`, `UpgradeBlocked`, `UpgradeFailed` | `ReconcileComplete`, `MigrationSucceeded`, `DeploymentReady`, `LegacyBaselineAdopted` |
+| `DiscoveryComplete` | discovery | `Discovered` | `ClusterDomainNotFound` |
 | `StorageReady` | discovery, validation (non-blocking) | `Discovered`, `UserProvided`, `StorageBucketsAccessible` | `S3NotFound`, `StorageSecretInvalid`, `StorageCACertInvalid`, `StorageUnreachable`, `StorageBucketInaccessible`, `StorageBucketConfigInvalid` |
-| `DatabaseReady` | infrastructure (bundled), validation (external) | `DatabaseAvailable`, `DatabaseReachable` | `WaitingForDatabase`, `StorageConfigChanged`, `DatabaseUnreachable`, `DatabaseSecretInvalid` |
-| `CacheReady` | infrastructure (bundled), validation (external) | `CacheAvailable`, `CacheReachable` | `WaitingForCache`, `CacheUnreachable`, `CacheSecretInvalid` |
+| `DatabaseReady` | validation | `DatabaseReachable` | `DatabaseUnreachable`, `DatabaseSecretInvalid` |
+| `CacheReady` | validation | `CacheReachable` | `CacheUnreachable`, `CacheSecretInvalid` |
 | `KafkaReady` | validation (non-blocking) | `KafkaContractValid` | bootstrap missing, unreachable, auth failed, topic missing, TLS/SASL config invalid |
 | `AuthenticationReady` | validation (non-blocking) | `OIDCReachable` | `OIDCConfigMissing`, `OIDCCACertInvalid`, `OIDCUnreachable` |
 | `SchemaUpToDate` | migration, upgrade | `MigrationComplete`, `SourceRestored` | `MigrationPending`, `MigrationRunning`, `MigrationFailed`, `ImageNotSet` |
@@ -239,8 +235,8 @@ the rejection condition or emitting success Events on each pass.
 | `UIReady` | edge | `UIAvailable` (UI Deployment ready) | `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`, `WaitingForUI` |
 | `Paused` | `Reconcile` | `AnnotationSet` | `Resumed` |
 
-`RBACWorkerReady` does not stop stage 6, but the RBAC worker Deployment is part
-of the final rollout wait (stage 10), so it gates `Available=True`.
+`RBACWorkerReady` does not stop stage 5, but the RBAC worker Deployment is part
+of the final rollout wait (stage 9), so it gates `Available=True`.
 
 ## 6. Events
 
@@ -258,13 +254,12 @@ of the final rollout wait (stage 10), so it gates `Available=True`.
 | `PhaseChanged` | Normal | phase changes into `Ready` or `Degraded` |
 | `Paused` | Normal | the pause annotation is first observed |
 | `ReconcileError`, `ImageNotSet` | Warning | a stage returns an error (every failing pass) |
-| `StorageConfigChanged` | Warning | the bundled PostgreSQL volume size or class changed |
 
 ## 7. Known gaps
 
 - `PhasePending` is never assigned; a new CR shows an empty phase until its
   first pass is patched.
-- The Gateway (stage 8) and Ingress (stage 7) waits set only their own
+- The Gateway (stage 7) and Ingress (stage 6) waits set only their own
   condition and requeue; they do not touch `Available` and stop the pass
   before the final rollout wait. A crash-looping Envoy or Ingress after Ready
   shows `Phase=Progressing` while `Available` stays True

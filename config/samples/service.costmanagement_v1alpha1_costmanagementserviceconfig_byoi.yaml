@@ -33,7 +33,6 @@ spec:
 
   # External PostgreSQL — operator connects, does not provision
   database:
-    deploy: false
     host: "postgresql.databases.svc.cluster.local"
     port: 5432
     sslMode: "require"
@@ -41,7 +40,6 @@ spec:
 
   # External Redis/Valkey — operator connects, does not provision
   cache:
-    deploy: false
     host: "redis.cache.svc.cluster.local"
     port: 6379
     auth:

@@ -83,7 +83,6 @@ func TestGeneratedSecretsPreservedAcrossReconcilerRestart(t *testing.T) {
 		name  string
 		build func(*costv1alpha1.CostManagementServiceConfig) *corev1.Secret
 	}{
-		{"database", resources.DBCredentialsSecret},
 		{"Django", resources.DjangoSecret},
 		{"UI cookie", resources.UICookieSecret},
 	} {
@@ -167,7 +166,7 @@ func TestS3TLSRejectionAndRecovery(t *testing.T) {
 	}
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: bundledNoKafkaSpec(),
+		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalNoKafkaSpec(),
 	}
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, srv, s3TestSecret)
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
@@ -215,7 +214,7 @@ func TestOIDCTLSRejectionAndRecovery(t *testing.T) {
 		t.Fatalf("expected hostname verification error, got %v", err)
 	}
 	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: bundledNoKafkaSpec(),
+		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalNoKafkaSpec(),
 	}
 	r := newValidationReconciler(t, ca)
 	for _, step := range []struct {
