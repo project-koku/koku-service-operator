@@ -60,7 +60,7 @@ select an architecture, and does not load image overrides; the amd64 path is
 byte-identical with or without it.
 
 **arm64 CRC nodes** additionally need arm64 workload images: the published
-koku, `insights-rbac`, ingress and `koku-ui-onprem` builds are amd64-only and
+koku, ingress and `koku-ui-onprem` builds are amd64-only and
 segfault / fail to pull on the arm64 node (multi-arch is pending upstream:
 [project-koku/koku-service-operator#219](https://github.com/project-koku/koku-service-operator/issues/219)).
 Copy the opt-in template over your local settings:
@@ -69,7 +69,7 @@ Copy the opt-in template over your local settings:
 cp scripts/demo-preprod.arm64.env scripts/demo-preprod.local.env
 ```
 
-It points the four workloads at arm64 rebuilds under `quay.io/martin_povolny/*`
+It points the three workload images at arm64 rebuilds under `quay.io/martin_povolny/*`
 (Envoy `proxyv2-rhel9` and `oauth2-proxy-rhel9` are Red Hat multi-arch and are
 left as-is). No flag auto-loads it. The image-architecture preflight hard-fails
 an install whose images cannot run on the node — with the template in place it

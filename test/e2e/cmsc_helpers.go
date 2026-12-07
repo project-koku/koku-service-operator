@@ -108,15 +108,6 @@ func kokuMigrationJobName() string {
 	return cmscName + "-koku-migrate"
 }
 
-func rbacMigrationJobName() string {
-	return cmscName + "-rbac-migrate"
-}
-
-// rbacMigrationJobImageTag is the image-tag annotation value on RBAC migration Jobs.
-func rbacMigrationJobImageTag(imageTag string) string {
-	return resources.RBACSeedJobTag(imageTag)
-}
-
 func updateCMSC(mut func(*costv1alpha1.CostManagementServiceConfig)) {
 	cfg := getCMSC()
 	mut(cfg)
@@ -379,23 +370,9 @@ func restoreKokuImageTag(repo, tag string) {
 	waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
 }
 
-func restoreRBACImageTag(repo, tag string) {
-	patchCMSCImageRBAC(repo, tag)
-	waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait)
-	waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
-}
-
 func patchCMSCImageKoku(repository, tag string) {
 	patch := fmt.Sprintf(
 		`{"spec":{"costManagement":{"api":{"image":{"repository":%q,"tag":%q}}}}}`,
-		repository, tag,
-	)
-	patchCMSCJSON(patch)
-}
-
-func patchCMSCImageRBAC(repository, tag string) {
-	patch := fmt.Sprintf(
-		`{"spec":{"rbac":{"image":{"repository":%q,"tag":%q}}}}`,
 		repository, tag,
 	)
 	patchCMSCJSON(patch)

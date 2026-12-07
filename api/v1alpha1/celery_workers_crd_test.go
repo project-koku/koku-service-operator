@@ -215,7 +215,6 @@ var noDefaultReplicaPaths = [][]string{
 	{"spec", "costManagement", "celery", "workers", "refresh", "replicas"},
 	{"spec", "costManagement", "celery", "workers", "download", "replicas"},
 	{"spec", "rbac", "api", "replicas"},
-	{"spec", "rbac", "worker", "replicas"},
 	{"spec", "auth", "envoy", "replicas"},
 	{"spec", "ui", "replicaCount"},
 }

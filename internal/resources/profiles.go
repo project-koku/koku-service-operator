@@ -17,8 +17,6 @@ const (
 	WorkloadMasu         Workload = "masu"
 	WorkloadListener     Workload = "listener"
 	WorkloadCeleryBeat   Workload = "celery-beat"
-	WorkloadRBACAPI      Workload = "rbac-api"
-	WorkloadRBACWorker   Workload = "rbac-worker"
 	WorkloadKeycloakSync Workload = "keycloak-sync"
 	WorkloadEnvoy        Workload = "envoy"
 	WorkloadUIOAuthProxy Workload = "ui-oauth-proxy"
@@ -94,8 +92,6 @@ func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
 		CeleryWorkload("download"):   sz(0, res("200m", "400m", "1Gi", "2Gi")),
 		CeleryWorkload("ocp"):        sz(2, res("250m", "500m", "512Mi", "1Gi")),
 		CeleryWorkload("cost_model"): sz(1, res("100m", "200m", "1Gi", "2Gi")),
-		WorkloadRBACAPI:              sz(1, res("250m", "500m", "512Mi", "1Gi")),
-		WorkloadRBACWorker:           sz(1, res("100m", "500m", "512Mi", "2Gi")),
 		WorkloadKeycloakSync:         szNoReplicas(res("100m", "250m", "256Mi", "512Mi")),
 		WorkloadEnvoy:                sz(2, res("100m", "500m", "128Mi", "256Mi")),
 		WorkloadUIOAuthProxy:         sz(1, res("50m", "100m", "64Mi", "128Mi")),

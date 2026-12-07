@@ -30,7 +30,7 @@ type migrationContainerInput struct {
 	VolumeMounts []corev1.VolumeMount   `json:"volumeMounts,omitempty"`
 }
 
-// migrationRuntimeOnlyEnv lists settings that `manage.py migrate` and the RBAC
+// migrationRuntimeOnlyEnv lists settings that the Koku migration and rbac-mini
 // seed do not read: object storage, cache, Kafka, RBAC service wiring, report
 // scheduling, retention, logging and cache tuning. Changing them must not stop
 // every application writer for a no-op migration. Anything not listed still

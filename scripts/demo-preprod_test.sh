@@ -393,9 +393,8 @@ render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.y
   "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
 cr_imgs="$(cr_workload_images "$tmp_cr")"
 assert_contains "$cr_imgs" "quay.io/project-koku/koku:422f758" "CR images include koku"
-assert_contains "$cr_imgs" "quay.io/project-koku/insights-rbac:34e25ed" "CR images include insights-rbac"
 assert_contains "$cr_imgs" "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0" "CR images include oauth2-proxy"
-assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "7" "CR yields seven workload image slots (koku api + masu)"
+assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "6" "CR yields six workload image slots (koku api + masu)"
 rm -f "$tmp_cr"
 
 # installed operator image from the CSV (stub oc)
@@ -526,7 +525,6 @@ cat >"${vdir}/cmsc-alltrue.json" <<'EOF'
  {"type":"StorageReady","status":"True","reason":"StorageBucketsAccessible"},
  {"type":"AuthenticationReady","status":"True","reason":"OIDCReachable"},
  {"type":"SchemaUpToDate","status":"True","reason":"MigrationComplete"},
- {"type":"RBACWorkerReady","status":"True","reason":"RBACWorkerAvailable"},
  {"type":"RBACReady","status":"True","reason":"RBACAvailable"},
  {"type":"IngressReady","status":"True","reason":"IngressReady"},
  {"type":"GatewayReady","status":"True","reason":"GatewayReady"}
@@ -556,7 +554,6 @@ good_out="$(verify_conditions "${vdir}/oc-good" cost-demo cost-management)" && g
 assert_eq "$good_rc" "0" "all-True conditions pass"
 assert_contains "$good_out" "Available" "table lists Available"
 assert_contains "$good_out" "PASS" "table marks passes"
-assert_contains "$good_out" "RBACWorkerReady" "table prints informational worker readiness"
 assert_not_contains "$good_out" "FAIL" "no failures on the healthy fixture"
 
 bad_out="$(verify_conditions "${vdir}/oc-bad" cost-demo cost-management)" && bad_rc=0 || bad_rc=$?
@@ -965,32 +962,6 @@ assert_contains "$bad_ch" "CHANNEL" "channel error names the variable"
 
 repo_norm="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --catalog-repo project-koku 2>&1)"
 assert_contains "$repo_norm" "catalog:     quay.io/project-koku/koku-service-operator-catalog:" "bare catalog repo normalizes to quay.io"
-
-# RBACWorkerReady is non-gating: a fixture missing only it still passes
-vdir2="$(mktemp -d)"
-python3 - "$vdir2" <<'PY'
-import json
-conds = [
- {"type":"Available","status":"True","reason":"AllComponentsReady"},
- {"type":"UIReady","status":"True","reason":"OAuthClientSecretReady"},
- {"type":"Progressing","status":"False","reason":"ReconcileComplete"},
- {"type":"Degraded","status":"False","reason":"ReconcileComplete"},
-]
-for t in ["DiscoveryComplete","DatabaseReady","CacheReady","KafkaReady","StorageReady",
-          "AuthenticationReady","SchemaUpToDate","RBACReady","IngressReady","GatewayReady"]:
-    conds.append({"type":t,"status":"True","reason":"ok"})
-json.dump({"status":{"phase":"Ready","conditions":conds}}, open(f"{__import__('sys').argv[1]}/cmsc.json","w"))
-PY
-cat >"${vdir2}/oc" <<EOF
-#!/bin/bash
-if [[ "\$2" == "cmsc" ]]; then cat "${vdir2}/cmsc.json"; exit 0; fi
-exit 0
-EOF
-chmod +x "${vdir2}/oc"
-wk_out="$(verify_conditions "${vdir2}/oc" cost-demo cost-management)" && wk_rc=0 || wk_rc=$?
-assert_eq "$wk_rc" "0" "missing RBACWorkerReady does not fail the verification (non-gating)"
-assert_not_contains "$wk_out" "FAIL" "no failures with RBACWorkerReady absent"
-rm -rf "$vdir2"
 
 # --- #25: OAuth mirror is required when the secret is absent OR stale ---
 obin="$(mktemp -d)"

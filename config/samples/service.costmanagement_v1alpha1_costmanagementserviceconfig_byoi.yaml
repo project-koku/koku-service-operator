@@ -108,11 +108,6 @@ spec:
       image:
         repository: quay.io/project-koku/koku
         tag: "422f758"
-  rbac:
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
-
   ui:
     # User-provided OAuth client Secret (keys: client-id, client-secret).
     # Default: {metadata.name}-ui-oauth-client — see byoi/mirror-ui-oauth-secret.sh

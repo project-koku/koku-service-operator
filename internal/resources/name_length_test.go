@@ -49,7 +49,7 @@ func nameViolations(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 	deployments := append([]*appsv1.Deployment{
 		CeleryBeatDeployment(cfg), EnvoyDeployment(cfg),
 		IngressDeployment(cfg), KokuAPIDeployment(cfg), ListenerDeployment(cfg),
-		MasuDeployment(cfg), RBACAPIDeployment(cfg), RBACWorkerDeployment(cfg),
+		MasuDeployment(cfg), RBACAPIDeployment(cfg),
 		UIDeployment(cfg),
 	}, CeleryWorkerDeployments(cfg)...)
 	for _, d := range deployments {

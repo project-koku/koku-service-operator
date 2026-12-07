@@ -55,10 +55,6 @@ func MissingWorkloadImages(cfg *costv1alpha1.CostManagementServiceConfig) []stri
 	if masu.Repository != "" || masu.Tag != "" || masu.Digest != "" {
 		require(masu, "spec.costManagement.masu.image")
 	}
-	// Go backend embeds Mini in the operator image; ignore spec.rbac.image.
-	if !RBACBackendIsGo(cfg) {
-		require(cfg.Spec.RBAC.Image, "spec.rbac.image")
-	}
 	require(cfg.Spec.Ingress.Image, "spec.ingress.image")
 	return missing
 }

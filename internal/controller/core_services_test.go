@@ -36,7 +36,6 @@ func TestReconcileCoreServices_APINotReady(t *testing.T) {
 
 	mustExist(t, r.Client, testNamespace, resources.NameRBACAPI(cfg), &appsv1.Deployment{})
 	mustExist(t, r.Client, testNamespace, resources.NameRBACAPI(cfg), &corev1.Service{})
-	mustExist(t, r.Client, testNamespace, resources.NameRBACWorker(cfg), &appsv1.Deployment{})
 	mustExist(t, r.Client, testNamespace, resources.NameKokuAPI(cfg), &appsv1.Deployment{})
 	mustExist(t, r.Client, testNamespace, resources.NameKokuAPI(cfg), &corev1.Service{})
 	mustExist(t, r.Client, testNamespace, resources.NameMasu(cfg), &appsv1.Deployment{})
@@ -50,10 +49,6 @@ func TestReconcileCoreServices_APINotReady(t *testing.T) {
 	rbac := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady)
 	if rbac == nil || rbac.Status != metav1.ConditionFalse || rbac.Reason != reasonWaitingForRBAC {
 		t.Fatalf("expected RBACReady=False %s, got %+v", reasonWaitingForRBAC, rbac)
-	}
-	worker := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACWorkerReady)
-	if worker == nil || worker.Status != metav1.ConditionFalse || worker.Reason != reasonWaitingForRBACWorker {
-		t.Fatalf("expected RBACWorkerReady=False %s, got %+v", reasonWaitingForRBACWorker, worker)
 	}
 }
 
@@ -76,7 +71,6 @@ func TestReconcileCoreServices_APIReady(t *testing.T) {
 	}
 
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameListener(cfg))
@@ -100,9 +94,6 @@ func TestReconcileCoreServices_APIReady(t *testing.T) {
 	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady) {
 		t.Fatal("expected RBACReady=True")
 	}
-	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionRBACWorkerReady) {
-		t.Fatal("expected RBACWorkerReady=True")
-	}
 }
 
 // Koku Ready must not make the CR Available while the RBAC API is still down.
@@ -123,7 +114,6 @@ func TestReconcileCoreServices_MasuNotReady_BlocksProgress(t *testing.T) {
 		t.Fatalf("first pass: %v", err)
 	}
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 
 	result, err := r.reconcileCoreServices(context.Background(), cfg)
@@ -153,7 +143,6 @@ func TestReconcileCoreServices_ListenerNotReady_BlocksProgress(t *testing.T) {
 		t.Fatalf("first pass: %v", err)
 	}
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
 
@@ -184,7 +173,6 @@ func TestReconcileCoreServices_MasuNotReady_TimeoutDegrades(t *testing.T) {
 		t.Fatalf("first pass: %v", err)
 	}
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 
 	apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
@@ -229,7 +217,6 @@ func TestReconcileCoreServices_MasuTimeout_ClearsDegradedWhenListenerWaits(t *te
 		t.Fatalf("first pass: %v", err)
 	}
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
@@ -272,7 +259,6 @@ func TestReconcileCoreServices_ShortWait_LeavesReconcileError(t *testing.T) {
 		t.Fatalf("first pass: %v", err)
 	}
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	r.setCondition(cfg, costv1alpha1.ConditionDegraded, metav1.ConditionTrue,
 		"ReconcileError", "apply failed")
@@ -308,7 +294,6 @@ func TestReconcileCoreThenWorkers_MasuTimeout_ClearsDegradedWhenIngressWaits(t *
 		t.Fatalf("core first pass: %v", err)
 	}
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
@@ -409,10 +394,6 @@ func TestReconcileCoreServices_RBACReady_KokuNotReady(t *testing.T) {
 	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady) {
 		t.Fatal("expected RBACReady=True")
 	}
-	worker := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACWorkerReady)
-	if worker == nil || worker.Status != metav1.ConditionFalse || worker.Reason != reasonWaitingForRBACWorker {
-		t.Fatalf("expected RBACWorkerReady=False %s, got %+v", reasonWaitingForRBACWorker, worker)
-	}
 	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonWaitingForAPI {
 		t.Fatalf("expected Available=False %s, got %+v", reasonWaitingForAPI, avail)
@@ -423,7 +404,7 @@ func TestReconcileCoreServices_RBACReady_KokuNotReady(t *testing.T) {
 	}
 }
 
-func TestReconcileCoreServices_WorkerNotReady_DoesNotBlock(t *testing.T) {
+func TestReconcileCoreServices_RBACAPIReady_DoesNotWaitForWorker(t *testing.T) {
 	scheme := ownershipScheme(t)
 	cfg := minimalCR(testCRName, testNamespace)
 	c := fakeClientPreservingStatus(scheme)
@@ -450,14 +431,13 @@ func TestReconcileCoreServices_WorkerNotReady_DoesNotBlock(t *testing.T) {
 	}
 	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	if avail == nil || avail.Reason != reasonWaitingForComponents {
-		t.Fatalf("expected Available reason %s (gate passed without RBAC worker), got %+v", reasonWaitingForComponents, avail)
+		t.Fatalf("expected Available reason %s, got %+v", reasonWaitingForComponents, avail)
 	}
 	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady) {
-		t.Fatal("expected RBACReady=True without waiting on RBAC worker")
+		t.Fatal("expected RBACReady=True")
 	}
-	worker := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACWorkerReady)
-	if worker == nil || worker.Status != metav1.ConditionFalse || worker.Reason != reasonWaitingForRBACWorker {
-		t.Fatalf("expected RBACWorkerReady=False %s, got %+v", reasonWaitingForRBACWorker, worker)
+	if worker := findCondition(cfg.Status.Conditions, "RBACWorkerReady"); worker != nil {
+		t.Fatalf("unexpected legacy RBACWorkerReady condition: %+v", worker)
 	}
 }
 
@@ -477,7 +457,6 @@ func TestReconcileCoreServices_DriftPass_KeepsAvailable(t *testing.T) {
 		t.Fatalf("first pass: %v", err)
 	}
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACWorker(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameListener(cfg))

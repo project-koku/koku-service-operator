@@ -75,7 +75,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 	allErrs = append(allErrs, validateKeycloakURL(specPath.Child("auth", "keycloak", "url"), spec.Auth.Keycloak.URL)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("auth", "envoy", "resources"), spec.Auth.Envoy.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("rbac", "api", "resources"), spec.RBAC.API.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("rbac", "worker", "resources"), spec.RBAC.Worker.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("rbac", "keycloakSync", "resources"), spec.RBAC.KeycloakSync.Resources)...)
 
 	cm := specPath.Child("costManagement")

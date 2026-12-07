@@ -35,8 +35,6 @@ func builtResources(t *testing.T, cfg *costv1alpha1.CostManagementServiceConfig)
 		WorkloadMasu:         depRes(MasuDeployment(cfg)),
 		WorkloadListener:     depRes(ListenerDeployment(cfg)),
 		WorkloadCeleryBeat:   depRes(CeleryBeatDeployment(cfg)),
-		WorkloadRBACAPI:      depRes(RBACAPIDeployment(cfg)),
-		WorkloadRBACWorker:   depRes(RBACWorkerDeployment(cfg)),
 		WorkloadKeycloakSync: cronRes(KeycloakSyncCronJob(cfg)),
 		WorkloadEnvoy:        depRes(EnvoyDeployment(cfg)),
 		WorkloadIngress:      depRes(IngressDeployment(cfg)),

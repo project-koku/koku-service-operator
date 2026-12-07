@@ -83,12 +83,6 @@ spec:
         repository: quay.io/project-koku/koku
         tag: "422f758"
 
-  rbac:
-    # backend: go  # beta — uses operator image for Mini; ignores image below
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
-
   ingress:
     # Pin a release tag for production — master is mutable (dev-only).
     image:

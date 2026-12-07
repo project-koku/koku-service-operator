@@ -45,8 +45,6 @@ func smallCells() []profileCell {
 		cell(CeleryWorkload("download"), 0, "200m", "400m", "1Gi", "2Gi"),
 		cell(CeleryWorkload("ocp"), 2, "250m", "500m", "512Mi", "1Gi"),
 		cell(CeleryWorkload("cost_model"), 1, "100m", "200m", "1Gi", "2Gi"),
-		cell(WorkloadRBACAPI, 1, "250m", "500m", "512Mi", "1Gi"),
-		cell(WorkloadRBACWorker, 1, "100m", "500m", "512Mi", "2Gi"),
 		noReplicas(WorkloadKeycloakSync, "100m", "250m", "256Mi", "512Mi"),
 		cell(WorkloadEnvoy, 2, "100m", "500m", "128Mi", "256Mi"),
 		cell(WorkloadUIOAuthProxy, 1, "50m", "100m", "64Mi", "128Mi"),

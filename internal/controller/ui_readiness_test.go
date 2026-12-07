@@ -20,6 +20,9 @@ import (
 // left in reconcileUI.
 func uiReadyFixture(t *testing.T) (*CostManagementServiceConfigReconciler, *costv1alpha1.CostManagementServiceConfig, client.Client) {
 	t.Helper()
+	oldOperatorImage := resources.OperatorImage
+	resources.OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+	t.Cleanup(func() { resources.OperatorImage = oldOperatorImage })
 	scheme := ownershipScheme(t)
 	cfg := minimalCR(testCRName, testNamespace)
 	cfg.Status.DiscoveredConfig = &costv1alpha1.DiscoveredConfig{ClusterDomain: "apps.example.com"}
@@ -179,7 +182,7 @@ func TestReconcileUI_DriftPass_ConfigGate_ClearsAvailable(t *testing.T) {
 				t.Fatalf("core first pass: %v", err)
 			}
 			for _, name := range []string{
-				resources.NameRBACAPI(cfg), resources.NameRBACWorker(cfg), resources.NameKokuAPI(cfg),
+				resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
 				resources.NameMasu(cfg), resources.NameListener(cfg),
 			} {
 				markDeploymentReady(t, c, testNamespace, name)
@@ -229,7 +232,7 @@ func TestReconcileUI_Timeout_DegradesAcrossCorePass(t *testing.T) {
 		t.Fatalf("core first pass: %v", err)
 	}
 	for _, name := range []string{
-		resources.NameRBACAPI(cfg), resources.NameRBACWorker(cfg), resources.NameKokuAPI(cfg),
+		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
 		resources.NameMasu(cfg), resources.NameListener(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)
@@ -274,7 +277,7 @@ func TestReconcileUI_Degraded_StableAcrossCorePass(t *testing.T) {
 		t.Fatalf("core first pass: %v", err)
 	}
 	for _, name := range []string{
-		resources.NameRBACAPI(cfg), resources.NameRBACWorker(cfg), resources.NameKokuAPI(cfg),
+		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
 		resources.NameMasu(cfg), resources.NameListener(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)
@@ -314,7 +317,6 @@ func TestReconcileUI_Degraded_StableAcrossMigrationPass(t *testing.T) {
 	r, cfg, c := uiReadyFixture(t)
 	// Same spec as newMigrationTestReconciler so the migration stage runs Jobs.
 	cfg.Spec.CostManagement.API.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/koku", Tag: "v1"}
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/rbac", Tag: "v1"}
 
 	for _, job := range []string{resources.NameKokuMigration(cfg), resources.NameRBACMigration(cfg)} {
 		if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
@@ -329,7 +331,7 @@ func TestReconcileUI_Degraded_StableAcrossMigrationPass(t *testing.T) {
 		t.Fatalf("core first pass: %v", err)
 	}
 	for _, name := range []string{
-		resources.NameRBACAPI(cfg), resources.NameRBACWorker(cfg), resources.NameKokuAPI(cfg),
+		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
 		resources.NameMasu(cfg), resources.NameListener(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)

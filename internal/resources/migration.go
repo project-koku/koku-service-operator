@@ -90,79 +90,28 @@ echo "=== Koku migrations completed ==="`
 // RBAC migration + seeding
 // -----------------------------------------------------------------------------
 
-// RBACMigrationJob builds the RBAC schema migration + seeding Job.
-// Mounts embedded rbac-config JSON into insights-rbac seed paths, then runs
-// manage.py seeds (permissions, roles, groups) so Default admin access
-// includes admin_default cost-management/sources roles.
-// Returns nil when the workload image cannot be resolved (missing
-// spec.rbac.image for django, or empty OperatorImage for go).
+// RBACMigrationJob builds the rbac-mini schema migration + seeding Job.
+// The binary is shipped in the operator image and seeds its embedded RBAC data.
+// Returns nil when OperatorImage is empty.
 func RBACMigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string) *batchv1.Job {
-	image, ok := rbacWorkloadImage(cfg)
-	if !ok {
+	if OperatorImage == "" {
 		return nil
 	}
-	if RBACBackendIsGo(cfg) {
-		// Operator image ref is the upgrade key for embedded Mini; ignore CR tag.
+	if imageTag == "" {
 		imageTag = OperatorImage
 	}
-
-	env := rbacMigrationEnv(cfg)
-	script := rbacMigrationScript()
-	if RBACBackendIsGo(cfg) {
-		script = rbacGoMigrationScript()
-	}
-
-	seedVols := rbacSeedVolumes(cfg)
-	vols := make([]corev1.Volume, 0, 1+len(seedVols))
-	vols = append(vols, corev1.Volume{
-		Name:         "tmp",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-	})
-	if !RBACBackendIsGo(cfg) {
-		vols = append(vols, seedVols...)
-	}
-
-	seedMounts := rbacSeedVolumeMounts()
-	mounts := make([]corev1.VolumeMount, 0, 1+len(seedMounts))
-	mounts = append(mounts, corev1.VolumeMount{Name: "tmp", MountPath: "/tmp"})
-	if !RBACBackendIsGo(cfg) {
-		mounts = append(mounts, seedMounts...)
-	}
-
 	host := DatabaseHost(cfg)
 	dbPort := cfg.Spec.Database.Port
 	if dbPort == 0 {
 		dbPort = 5432
 	}
-	return migrationJob(cfg, NameRBACMigration(cfg), image, RBACSeedJobTag(imageTag),
-		"rbac-migration", script, env, mounts, vols,
+	return migrationJob(cfg, NameRBACMigration(cfg), OperatorImage, RBACSeedJobTag(imageTag),
+		"rbac-migration", rbacMigrationScript(), rbacEnv(cfg), nil, nil,
 		[]corev1.Container{waitForPostgres(host, int32String(dbPort))},
 	)
 }
 
-func rbacMigrationEnv(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.EnvVar {
-	// Same on-prem env as API/worker so seeds (V2 UUIDs, BOP bypass) succeed.
-	return append(rbacEnv(cfg),
-		EnvVal("PERMISSION_SEEDING_ENABLED", "True"),
-		EnvVal("ROLE_SEEDING_ENABLED", "True"),
-		EnvVal("GROUP_SEEDING_ENABLED", "True"),
-	)
-}
-
 func rbacMigrationScript() string {
-	return `set -e
-echo "=== insights-rbac migration job ==="
-cd /opt/rbac/rbac
-python manage.py migrate --noinput
-echo "✓ Migrations complete"
-
-echo "Seeding permissions, roles, and groups..."
-python manage.py seeds --skip-notifications
-echo "✓ Seeding complete"
-echo "=== insights-rbac migration job completed ==="`
-}
-
-func rbacGoMigrationScript() string {
 	return `set -e
 echo "=== rbac-mini migration job ==="
 /usr/local/bin/rbac-mini migrate

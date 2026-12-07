@@ -9,36 +9,10 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func TestApplicationDeploymentsOmitsRBACWorkerForGoBackend(t *testing.T) {
-	django := ApplicationDeployments(minimalCRForResources("cm", "ns"))
-	goCfg := goBackendCfg()
-	goCfg.Name, goCfg.Namespace = "cm", "ns"
-	goBackend := ApplicationDeployments(goCfg)
-
-	hasWorker := func(deps []*appsv1.Deployment) bool {
-		for _, d := range deps {
-			if d.Labels[labelComponent] == "rbac-worker" {
-				return true
-			}
-		}
-		return false
-	}
-	if !hasWorker(django) {
-		t.Fatal("django backend must include rbac-worker in ApplicationDeployments")
-	}
-	if hasWorker(goBackend) {
-		t.Fatal("go backend must omit rbac-worker from ApplicationDeployments (worker is deleted)")
-	}
-	if len(goBackend) != len(django)-1 {
-		t.Fatalf("go backend deployment count = %d, want django count-1 (%d)", len(goBackend), len(django)-1)
-	}
-}
-
 func TestApplicationRolloutPolicies(t *testing.T) {
 	cfg := minimalCRForResources("cm", "ns")
-	cfg.Spec.RBAC.Image = cost.ImageSpec{Repository: "rbac", Tag: "v1"}
 	workers := map[string]bool{
-		"cost-scheduler": true, "listener": true, "rbac-worker": true,
+		"cost-scheduler": true, "listener": true,
 		"cost-worker-celery": true, "cost-worker-priority": true, "cost-worker-summary": true,
 		"cost-worker-ocp": true, "cost-worker-cost-model": true, "cost-worker-refresh": true,
 		"cost-worker-hcs": true, "cost-worker-download": true,
@@ -75,12 +49,6 @@ func TestApplicationRolloutPolicies(t *testing.T) {
 	beat := CeleryBeatDeployment(cfg).Spec.Template.Spec.Containers[0]
 	if !strings.Contains(beat.Command[2], "exec celery") || !strings.Contains(beat.Command[2], "--pidfile=") {
 		t.Fatal("Beat must exec Celery and publish its startup PID")
-	}
-	rbacProbe := RBACWorkerDeployment(cfg).Spec.Template.Spec.Containers[0].ReadinessProbe
-	if rbacProbe.Exec == nil || len(rbacProbe.Exec.Command) != 3 || rbacProbe.Exec.Command[0] != "python" ||
-		!strings.Contains(strings.Join(rbacProbe.Exec.Command, " "), "/proc/1/cmdline") ||
-		strings.Contains(strings.Join(rbacProbe.Exec.Command, " "), "inspect") {
-		t.Fatal("RBAC readiness must check the local worker process without a broker ping")
 	}
 	listener := ListenerDeployment(cfg).Spec.Template.Spec.Containers[0]
 	if !strings.Contains(listener.Command[2], "signal.signal(signal.SIGTERM, signal.default_int_handler)") ||

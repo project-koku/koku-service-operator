@@ -45,11 +45,6 @@ spec:
       image:
         repository: quay.io/project-koku/koku
         tag: "422f758"
-  rbac:
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
-
   # Envoy JWT gateway requires a reachable Keycloak/RHBK JWKS endpoint.
   # Without it, gateway pods can become Ready while API calls return 401.
   auth:

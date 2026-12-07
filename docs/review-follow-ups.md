@@ -32,20 +32,6 @@ with it.
 
 ---
 
-## 4. RBAC migration/bootstrap code provenance — **resolved (COST-8088)**
-
-**Source:** [general comment](https://github.com/project-koku/koku-service-operator/pull/22#issuecomment-5257084580)
-
-Previously `rbacMigrationScript` embedded Django ORM Python as Go string literals
-via `manage.py shell` heredocs. **COST-8088** replaced this with embedded
-rbac-config JSON mounted into insights-rbac seed paths and a single
-`manage.py seeds --skip-notifications` in `{cr}-rbac-migrate`. Optional
-`AdminBootstrapJob` was removed (Variant A: `is_org_admin` JWT + public
-**Default admin access** fallback). See
-[`docs/operations/rbac-seed-maintenance.md`](operations/rbac-seed-maintenance.md).
-
----
-
 ## 5. Controller does not watch StorageClasses — **resolved**
 
 The operator no longer provisions PostgreSQL or Valkey PVCs, so it no longer

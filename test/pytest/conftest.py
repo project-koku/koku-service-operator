@@ -33,12 +33,6 @@ from utils import (
     install_route_dns_retries,
     run_oc_command,
 )
-from rbac_bootstrap_scripts import (
-    CLEANUP_SCRIPT,
-    render_bootstrap_script,
-    render_diag_script,
-)
-
 # Import shared fixtures from test suites
 # These fixtures are available to all test suites
 
@@ -1011,25 +1005,8 @@ def _ensure_keycloak_password_grant_lab_users(
 
 @pytest.fixture(scope="session", autouse=True)
 def _rbac_bootstrap(cluster_config: ClusterConfig):
-    """Bootstrap RBAC permissions for the CI service account.
-
-    With is_org_admin=false in the Envoy gateway, the CI service account needs
-    explicit RBAC group membership. This fixture:
-    1. Triggers tenant creation by making a request through the gateway
-    2. Creates a "CI Test Admin" group and adds the service account principal
-       to it with Cost Administrator role
-
-    Only the service account principal is added to the admin group — individual
-    test users (alice, bob, carol) are NOT affected, preserving granular RBAC
-    test coverage in test_rbac_access.py.
-
-    Detects Keycloak and gateway inline (instead of depending on fixtures that
-    call pytest.skip) so that offline tests (helm template, lint) can run
-    without a cluster.
-    """
+    """Provision the CI service-account principals with rbac-mini."""
     logger = logging.getLogger(__name__)
-
-    # Detect Keycloak inline — avoids propagating pytest.skip to all tests
     keycloak_url = get_route_url(cluster_config.keycloak_namespace, "keycloak")
     if not keycloak_url:
         logger.info("RBAC bootstrap: Keycloak not detected, skipping")
@@ -1053,60 +1030,25 @@ def _rbac_bootstrap(cluster_config: ClusterConfig):
         logger.info("RBAC bootstrap: Keycloak client secret not found, skipping")
         return
 
-    kc_config = KeycloakConfig(url=keycloak_url, client_id=client_id, client_secret=client_secret)
-
-    # Detect gateway inline
-    gw_route = f"{cluster_config.helm_release_name}-api"
-    gw_url = get_route_url(cluster_config.namespace, gw_route)
-    if not gw_url:
-        logger.info("RBAC bootstrap: Gateway route not found, skipping")
-        return
-    gw_result = run_oc_command([
-        "get", "route", gw_route, "-n", cluster_config.namespace,
-        "-o", "jsonpath={.spec.path}",
-    ], check=False)
-    gw_path = gw_result.stdout.strip().rstrip("/") if gw_result.stdout else ""
-    gateway_url = f"{gw_url}{gw_path}" if gw_path else gw_url
-
-    # Step 1: Get a token and trigger tenant creation
+    kc_config = KeycloakConfig(
+        url=keycloak_url, client_id=client_id, client_secret=client_secret
+    )
     try:
         token = obtain_jwt_token(kc_config)
-    except Exception as e:
-        logger.warning(f"RBAC bootstrap: could not obtain JWT token: {e}")
+        claims = decode_jwt_payload(token.access_token)
+    except Exception as exc:
+        logger.warning("RBAC bootstrap: could not obtain service-account token: %s", exc)
         return
 
-    # Decode the token to get the service account username.
-    # The Keycloak client has a preferred-username-override mapper that sets
-    # preferred_username to "cost-mgmt-operator", but due to a race condition
-    # the mapper may not be active when this first token is issued. Register
-    # both the decoded username AND the expected mapper value so RBAC lookups
-    # succeed regardless of timing.
-    sa_default = f"service-account-{kc_config.client_id}"
-    sa_mapper_override = "cost-mgmt-operator"
-    try:
-        claims = decode_jwt_payload(token.access_token)
-        sa_username = claims.get("preferred_username") or claims.get("sub", sa_default)
-    except Exception:
-        sa_username = sa_default
+    sa_default = f"service-account-{client_id}"
+    usernames = list(dict.fromkeys([
+        claims.get("preferred_username") or claims.get("sub") or sa_default,
+        "cost-mgmt-operator",
+        sa_default,
+    ]))
+    org_id = claims.get("org_id") or _DEFAULT_ORG_ID
+    account_number = claims.get("account_number") or _DEFAULT_ACCOUNT_NUMBER
 
-    sa_usernames = list(dict.fromkeys([sa_username, sa_mapper_override, sa_default]))
-    logger.warning(f"RBAC bootstrap: SA usernames to register = {sa_usernames}")
-
-    try:
-        resp = requests.get(
-            f"{gateway_url}/cost-management/v1/status/",
-            headers={"Authorization": f"Bearer {token.access_token}"},
-            verify=False,
-            timeout=30,
-        )
-        logger.warning(f"RBAC bootstrap: tenant trigger response: {resp.status_code}")
-    except Exception as e:
-        logger.warning(f"RBAC bootstrap: gateway request failed: {e}")
-
-    # Give RBAC a moment to process the tenant creation
-    time.sleep(3)
-
-    # Step 2: Exec into RBAC pod and grant Cost Administrator to the SA principal
     rbac_pod = get_pod_by_label(
         cluster_config.namespace, "app.kubernetes.io/component=rbac-api"
     )
@@ -1114,77 +1056,26 @@ def _rbac_bootstrap(cluster_config: ClusterConfig):
         logger.warning("RBAC bootstrap: rbac-api pod not found, skipping")
         return
 
-    # Resolve org_id from the token claims or fall back to default
-    org_id_value = claims.get("org_id") or _DEFAULT_ORG_ID
-    acct_number = claims.get("account_number") or _DEFAULT_ACCOUNT_NUMBER
-
-    bootstrap_script = render_bootstrap_script(sa_usernames, org_id_value, acct_number)
-
     result = exec_in_pod_raw(
         cluster_config.namespace,
         rbac_pod,
-        ["python", "/opt/rbac/rbac/manage.py", "shell", "-c", bootstrap_script],
-        timeout=120,
-    )
-    logger.warning(f"RBAC bootstrap ORM stdout: {result.stdout.strip() if result.stdout else 'none'}")
-    if result.returncode != 0:
-        logger.error(f"RBAC bootstrap ORM FAILED (rc={result.returncode}): {result.stderr.strip()}")
-    else:
-        logger.warning("RBAC bootstrap ORM: success")
-
-    # Run V2 tenant bootstrap so that TenantMapping, workspaces, and role
-    # bindings are created — without this RBAC returns 400 on /access/ queries.
-    v2_result = exec_in_pod_raw(
-        cluster_config.namespace,
-        rbac_pod,
         [
-            "python", "/opt/rbac/rbac/manage.py",
-            "bootstrap_tenants", "--org-id", org_id_value, "--force",
+            "/usr/local/bin/rbac-mini", "bootstrap",
+            "--org", org_id,
+            "--account", account_number,
+            "--users", ",".join(usernames),
         ],
         timeout=120,
     )
-    logger.warning(f"RBAC bootstrap V2 stdout: {v2_result.stdout.strip() if v2_result.stdout else 'none'}")
-    if v2_result.returncode != 0:
-        logger.error(f"RBAC bootstrap V2 FAILED (rc={v2_result.returncode}): {v2_result.stderr.strip()}")
+    if result.returncode != 0:
+        pytest.fail(
+            "rbac-mini bootstrap failed "
+            f"(rc={result.returncode}): "
+            f"{(result.stderr or result.stdout or 'no output').strip()}",
+            pytrace=False,
+        )
     else:
-        logger.warning("RBAC bootstrap V2: success")
-
-    # =========================================================================
-    # Cleanup: strip cost-management from RBAC's seeded platform defaults
-    # =========================================================================
-    # RBAC seeds "Cost Cloud Viewer Local Test" and "Cost OpenShift Viewer
-    # Local Test" roles with platform_default=True at startup. This grants
-    # every user cost-management read access, defeating granular RBAC tests.
-    # Fix both vectors: group-level associations AND role-level flag.
-    cleanup_result = exec_in_pod_raw(
-        cluster_config.namespace,
-        rbac_pod,
-        ["python", "/opt/rbac/rbac/manage.py", "shell", "-c", CLEANUP_SCRIPT],
-        timeout=60,
-    )
-    if cleanup_result.stdout:
-        logger.warning(f"RBAC bootstrap cleanup: {cleanup_result.stdout.strip()}")
-    if cleanup_result.returncode != 0:
-        logger.warning(f"RBAC cleanup stderr: {cleanup_result.stderr.strip()[:300] if cleanup_result.stderr else 'none'}")
-
-    # =========================================================================
-    # Diagnostic: check RBAC state and Koku accessibility after bootstrap
-    # =========================================================================
-    koku_svc_host = f"{cluster_config.helm_release_name}-koku-api.{cluster_config.namespace}.svc"
-    diag_script = render_diag_script(sa_username, org_id_value, acct_number, koku_svc_host)
-
-    diag_result = exec_in_pod_raw(
-        cluster_config.namespace,
-        rbac_pod,
-        ["python", "/opt/rbac/rbac/manage.py", "shell", "-c", diag_script],
-        timeout=60,
-    )
-    if diag_result.stdout:
-        for line in diag_result.stdout.strip().split("\n"):
-            if "DIAG" in line:
-                logger.warning(line.strip())
-    if diag_result.returncode != 0:
-        logger.warning(f"RBAC diagnostics stderr: {diag_result.stderr.strip()[:500] if diag_result.stderr else 'none'}")
+        logger.info("rbac-mini bootstrap provisioned CI principals for org %s", org_id)
 
 
 # =============================================================================

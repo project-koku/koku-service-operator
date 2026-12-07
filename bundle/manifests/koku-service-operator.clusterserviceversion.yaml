@@ -76,12 +76,6 @@ metadata:
               "useSSL": true
             },
             "profile": "small",
-            "rbac": {
-              "image": {
-                "repository": "quay.io/project-koku/insights-rbac",
-                "tag": "73870d8"
-              }
-            },
             "ui": {
               "app": {
                 "image": {
@@ -178,12 +172,6 @@ metadata:
             "useSSL": true
           },
           "profile": "small",
-          "rbac": {
-            "image": {
-              "repository": "quay.io/project-koku/insights-rbac",
-              "tag": "73870d8"
-            }
-          },
           "ui": {
             "app": {
               "image": {
@@ -635,7 +623,5 @@ spec:
       image: "quay.io/project-koku/koku:422f758"
     - name: "oauthProxy"
       image: "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0"
-    - name: "rbac"
-      image: "quay.io/project-koku/insights-rbac:34e25ed"
     - name: "ui"
       image: "quay.io/insights-onprem/koku-ui-onprem:d64d393ede6ab625e53c63202a6bcdb6fa48e718"

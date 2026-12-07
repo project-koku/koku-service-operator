@@ -25,7 +25,6 @@ patch_operator_dockerfile() {
 # Optional workload image overrides (used by `demo-preprod.sh --crc` for arm64;
 # unset on the amd64/clusterbot path, so the rendered CR is byte-identical there):
 #   DEMO_KOKU_IMAGE / DEMO_KOKU_TAG              koku api + masu
-#   DEMO_RBAC_IMAGE / DEMO_RBAC_TAG              insights-rbac
 #   DEMO_INGRESS_IMAGE / DEMO_INGRESS_TAG        ingress
 #   DEMO_UI_IMAGE / DEMO_UI_TAG                  koku-ui-onprem
 
@@ -73,8 +72,6 @@ text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer
 _overrides = [
     ("DEMO_KOKU_IMAGE",       "repository: quay.io/project-koku/koku"),
     ("DEMO_KOKU_TAG",         'tag: "422f758"'),
-    ("DEMO_RBAC_IMAGE",       "repository: quay.io/project-koku/insights-rbac"),
-    ("DEMO_RBAC_TAG",         'tag: "34e25ed"'),
     ("DEMO_INGRESS_IMAGE",    "repository: quay.io/iop/ingress"),
     ("DEMO_INGRESS_TAG",      'tag: "sha-6dde23d"'),
     ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
@@ -597,7 +594,7 @@ for t in negative:
     else:
         row(t, "FAIL", "%s (%s)" % (c.get("status"), c.get("reason", ""))); fails += 1
 # Informational conditions are non-gating and are printed when present.
-for _info in ("RBACWorkerReady", "CoreServicesReady"):
+for _info in ("CoreServicesReady",):
     c = conds.get(_info)
     if c is not None:
         row(_info, "INFO", "%s (%s)" % (c.get("status"), c.get("reason", "")))

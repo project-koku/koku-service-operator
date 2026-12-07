@@ -57,19 +57,21 @@ func TestReconcileMigration_ImageNotSet_ClearsStaleAvailable(t *testing.T) {
 	assertMigrationBlockedStatus(t, cfg, "ImageNotSet")
 }
 
-func TestReconcileMigration_EmptyRBACImage_DegradedNoJob(t *testing.T) {
+func TestReconcileMigration_EmptyOperatorImage_DegradedNoJob(t *testing.T) {
 	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{}
+	oldOperatorImage := resources.OperatorImage
+	t.Cleanup(func() { resources.OperatorImage = oldOperatorImage })
+	resources.OperatorImage = ""
 
 	result, err := r.reconcileMigration(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("reconcileMigration: %v", err)
 	}
 	if !result.Stop {
-		t.Fatal("expected Stop=true when RBAC image is unset")
+		t.Fatal("expected Stop=true when operator image is unset")
 	}
 	if jobExists(c, testNamespace, resources.NameKokuMigration(cfg)) {
-		t.Fatal("must not create any migration Job when a required image is unset")
+		t.Fatal("must not create any migration Job when the operator image is unset")
 	}
 	assertMigrationBlockedStatus(t, cfg, "ImageNotSet")
 }
@@ -105,7 +107,6 @@ func TestReconcileMigration_FirstReconcileCreatesKokuJob(t *testing.T) {
 
 func TestReconcileMigration_KokuComplete_CreatesRBACJob(t *testing.T) {
 	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.RBAC.Image.Tag = "rbac-tag"
 
 	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
 		t.Fatalf("first pass: %v", err)
@@ -125,7 +126,7 @@ func TestReconcileMigration_KokuComplete_CreatesRBACJob(t *testing.T) {
 	if !jobExists(c, testNamespace, rbacJobName) {
 		t.Fatalf("expected RBAC migration Job %q to exist", rbacJobName)
 	}
-	if getJobAnnotation(t, c, testNamespace, rbacJobName, resources.MigrationImageTagAnnotation) != "rbac-tag-cmseed2" {
+	if getJobAnnotation(t, c, testNamespace, rbacJobName, resources.MigrationImageTagAnnotation) != resources.OperatorImage+"-cmseed2" {
 		t.Errorf("RBAC Job image-tag should include cmseed2 suffix")
 	}
 
@@ -378,17 +379,15 @@ func assertMigrationBlockedStatus(t *testing.T, cfg *costv1alpha1.CostManagement
 // Tests call reconcileMigration directly; Validation is not run.
 func newMigrationTestReconciler(t *testing.T) (*CostManagementServiceConfigReconciler, *costv1alpha1.CostManagementServiceConfig, client.Client) {
 	t.Helper()
+	oldOperatorImage := resources.OperatorImage
+	resources.OperatorImage = "quay.io/test/koku-service-operator:test"
+	t.Cleanup(func() { resources.OperatorImage = oldOperatorImage })
 	scheme := ownershipScheme(t)
 	cfg := minimalCR(testCRName, testNamespace)
 	cfg.Spec.CostManagement.API.Image = costv1alpha1.ImageSpec{
 		Repository: "quay.io/test/koku",
 		Tag:        "v1",
 	}
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{
-		Repository: "quay.io/test/rbac",
-		Tag:        "v1",
-	}
-
 	c := fakeClientWithApplySupport(scheme)
 	r := &CostManagementServiceConfigReconciler{
 		Client:          c,

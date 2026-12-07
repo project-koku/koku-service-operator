@@ -465,10 +465,9 @@ For current operator profile behavior and supported workloads, see
   for all workloads through medium profile when other resources are properly
   provisioned. Raising listener CPU improves bulk ingestion speed at large/xlarge
   but is not required for the pipeline to complete.
-- **RBAC authorization is not a sizing concern** (FINDING-037): insights-rbac
-  at 1 replica with default resources handles ~280 req/s with sub-5ms p50 latency.
-  Performance is profile-invariant (identical at medium and large). No replica
-  scaling or resource tuning needed.
+- **RBAC authorization sizing**: FINDING-037 measured the former insights-rbac
+  service, not rbac-mini. Its 1-replica result is historical and should not be
+  used to size rbac-mini.
 - **Stress profiles (P99, max) not yet validated**: Profiles beyond xlarge
   have not been tested.
 

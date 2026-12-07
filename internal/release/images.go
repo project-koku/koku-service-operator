@@ -31,7 +31,7 @@ func parseBundle(data []byte) (Bundle, error) {
 	if bundle == nil {
 		return nil, fmt.Errorf("decode embedded images.json: expected an image map")
 	}
-	for _, key := range []string{"gateway", "ingress", "koku", "oauthProxy", "rbac", "ui"} {
+	for _, key := range []string{"gateway", "ingress", "koku", "oauthProxy", "ui"} {
 		ref, ok := bundle[key]
 		if !ok {
 			return nil, fmt.Errorf("embedded images.json is missing required image %q", key)
@@ -97,7 +97,7 @@ func ParseImage(ref string) (costv1alpha1.ImageSpec, error) {
 // External infrastructure and development-only database/cache images are separate.
 func ImageFields(cfg *costv1alpha1.CostManagementServiceConfig) map[string]*costv1alpha1.ImageSpec {
 	return map[string]*costv1alpha1.ImageSpec{
-		"koku": &cfg.Spec.CostManagement.API.Image, "rbac": &cfg.Spec.RBAC.Image,
+		"koku":    &cfg.Spec.CostManagement.API.Image,
 		"ingress": &cfg.Spec.Ingress.Image, "gateway": &cfg.Spec.Auth.Envoy.Image,
 		"ui": &cfg.Spec.UI.App.Image, "oauthProxy": &cfg.Spec.UI.OAuthProxy.Image,
 	}

@@ -171,7 +171,6 @@ from e2e_helpers import (
     generate_nise_data,
     upload_with_retry,
 )
-from rbac_bootstrap_scripts import render_bootstrap_script
 
 ns = os.environ["NAMESPACE"]
 release = os.environ["HELM_RELEASE_NAME"]
@@ -253,19 +252,13 @@ if not rbac_pod:
 else:
     r1 = exec_in_pod_raw(
         ns, rbac_pod,
-        ["python", "/opt/rbac/rbac/manage.py", "shell", "-c",
-         render_bootstrap_script(sa_usernames, org_id, acct_number)],
+        ["/usr/local/bin/rbac-mini", "bootstrap", "--org", org_id,
+         "--account", acct_number, "--users", ",".join(sa_usernames)],
         timeout=120,
     )
     print(f"  RBAC bootstrap: {'ok' if r1.returncode == 0 else 'FAILED rc=' + str(r1.returncode)}")
     if r1.returncode != 0:
         print((r1.stderr or "").strip()[:400])
-    r2 = exec_in_pod_raw(
-        ns, rbac_pod,
-        ["python", "/opt/rbac/rbac/manage.py", "bootstrap_tenants", "--org-id", org_id, "--force"],
-        timeout=120,
-    )
-    print(f"  RBAC bootstrap_tenants: {'ok' if r2.returncode == 0 else 'FAILED rc=' + str(r2.returncode)}")
     time.sleep(3)
 
 # --- internal Koku API session (X-Rh-Identity admin, via port-forward) -------

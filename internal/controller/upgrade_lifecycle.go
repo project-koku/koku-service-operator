@@ -149,8 +149,14 @@ func applicationRevision(cfg *cost.CostManagementServiceConfig, bundle release.B
 
 // migrationJobs is the ordered migration pipeline: Koku, then RBAC.
 func migrationJobs(cfg *cost.CostManagementServiceConfig) []*batchv1.Job {
-	jobs := []*batchv1.Job{resources.MigrationJob(cfg, cfg.Spec.CostManagement.API.Image.Tag)}
-	return append(jobs, resources.RBACMigrationJob(cfg, cfg.Spec.RBAC.Image.Tag))
+	jobs := make([]*batchv1.Job, 0, 2)
+	if job := resources.MigrationJob(cfg, cfg.Spec.CostManagement.API.Image.Tag); job != nil {
+		jobs = append(jobs, job)
+	}
+	if job := resources.RBACMigrationJob(cfg, resources.OperatorImage); job != nil {
+		jobs = append(jobs, job)
+	}
+	return jobs
 }
 
 type legacyBaselineCheck struct {

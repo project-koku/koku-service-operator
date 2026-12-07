@@ -15,14 +15,15 @@ import (
 // Every consumer must render the same immutable image selected by the shared
 // resolver, including scheduled workloads that do not pass through deployment().
 func TestWorkloads_UseDigestPins(t *testing.T) {
-	t.Parallel()
+	old := OperatorImage
+	OperatorImage = "quay.io/test/koku-service-operator@sha256:" + strings.Repeat("a", 64)
+	t.Cleanup(func() { OperatorImage = old })
 	cfg := minimalCRForResources("cm", "ns")
 	pin := func(component string) costv1alpha1.ImageSpec {
 		return costv1alpha1.ImageSpec{Repository: "quay.io/test/" + component, Tag: "descriptive", Digest: "sha256:" + strings.Repeat("a", 64)}
 	}
 	cfg.Spec.CostManagement.API.Image = pin("koku")
 	cfg.Spec.CostManagement.Masu.Image = pin("masu")
-	cfg.Spec.RBAC.Image = pin("rbac")
 	cfg.Spec.Ingress.Image = pin("ingress")
 	cfg.Spec.UI.App.Image = pin("ui")
 	cfg.Spec.UI.OAuthProxy.Image = pin("oauth-proxy")
@@ -54,7 +55,7 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 		{KokuAPIDeployment(cfg), []string{"koku"}}, {MasuDeployment(cfg), []string{"masu"}},
 		{ListenerDeployment(cfg), []string{"koku"}}, {CeleryBeatDeployment(cfg), []string{"koku"}},
 		{CeleryWorkerDeployment(cfg, "celery", costv1alpha1.CeleryWorkerSpec{}), []string{"koku"}},
-		{RBACAPIDeployment(cfg), []string{"rbac"}}, {RBACWorkerDeployment(cfg), []string{"rbac"}},
+		{RBACAPIDeployment(cfg), []string{"koku-service-operator"}},
 		{IngressDeployment(cfg), []string{"ingress"}},
 		{UIDeployment(cfg), []string{"ui", "oauth-proxy"}}, {EnvoyDeployment(cfg), []string{"envoy"}},
 	} {
@@ -64,7 +65,7 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 		cronJob   *batchv1.CronJob
 		component string
 	}{
-		{KeycloakSyncCronJob(cfg), "rbac"},
+		{KeycloakSyncCronJob(cfg), "koku-service-operator"},
 	} {
 		assertImages(workload.cronJob.Name, workload.cronJob.Spec.JobTemplate.Spec.Template.Spec.Containers, workload.component)
 	}
@@ -72,7 +73,7 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 		job       *batchv1.Job
 		component string
 	}{
-		{MigrationJob(cfg, "descriptive"), "koku"}, {RBACMigrationJob(cfg, "descriptive"), "rbac"},
+		{MigrationJob(cfg, "descriptive"), "koku"}, {RBACMigrationJob(cfg, OperatorImage), "koku-service-operator"},
 	} {
 		assertImages(workload.job.Name, workload.job.Spec.Template.Spec.Containers, workload.component)
 	}

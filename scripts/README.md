@@ -12,7 +12,7 @@ Automation scripts for deploying, configuring, and testing the Cost Management O
 | `install-cmsc.sh` | Deploy the Cost Management Service configuration | OpenShift |
 | `deploy-rhbk.sh` | Deploy Red Hat Build of Keycloak | OpenShift |
 | `setup-cost-mgmt-tls.sh` | Configure TLS certificates | OpenShift |
-| `flush-rbac-cache.sh` | Flush insights-rbac + Koku RBAC caches after permission changes | OpenShift |
+| `flush-rbac-cache.sh` | Flush the RBAC response cache in Valkey/Redis | OpenShift |
 | `deploy-byoi.sh` | Deploy BYOI infrastructure, Keycloak, and application Secrets | OpenShift |
 | `deploy-dev.sh` | Install CRDs and development RBAC for a local or lab namespace | OpenShift |
 | `deploy-incluster.sh` | Deploy the operator in-cluster with webhook TLS | OpenShift |
@@ -369,7 +369,7 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 ---
 
 ### `flush-rbac-cache.sh`
-Flush insights-rbac Django cache and Koku RBAC response cache after permission changes.
+Flush the Cost Management RBAC response cache after permission changes.
 
 **Usage:**
 ```bash

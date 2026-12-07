@@ -116,11 +116,6 @@ spec:
           cpu: 1000m
           memory: 4Gi
 
-  rbac:
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
-
   ingress:
     # Pin a release tag for production — master is mutable (dev-only).
     image:

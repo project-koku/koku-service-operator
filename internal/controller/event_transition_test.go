@@ -79,7 +79,7 @@ func TestCoreServices_Ready_NoSuccessEvent(t *testing.T) {
 		t.Fatalf("first pass: %v", err)
 	}
 	for _, name := range []string{
-		resources.NameRBACAPI(cfg), resources.NameRBACWorker(cfg), resources.NameKokuAPI(cfg),
+		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
 		resources.NameMasu(cfg), resources.NameListener(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)

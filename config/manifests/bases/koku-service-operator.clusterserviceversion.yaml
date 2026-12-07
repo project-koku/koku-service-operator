@@ -81,12 +81,6 @@ metadata:
             "useSSL": true
           },
           "profile": "small",
-          "rbac": {
-            "image": {
-              "repository": "quay.io/project-koku/insights-rbac",
-              "tag": "73870d8"
-            }
-          },
           "ui": {
             "app": {
               "image": {

@@ -3,6 +3,5 @@
   "ingress": "quay.io/iop/ingress:sha-6dde23d",
   "koku": "quay.io/project-koku/koku:422f758",
   "oauthProxy": "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0",
-  "rbac": "quay.io/project-koku/insights-rbac:34e25ed",
   "ui": "quay.io/insights-onprem/koku-ui-onprem:d64d393ede6ab625e53c63202a6bcdb6fa48e718"
 }

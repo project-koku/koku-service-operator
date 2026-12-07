@@ -71,10 +71,6 @@ func TestResolveImageOwnership(t *testing.T) {
 	if cfg.Spec.CostManagement.Masu.Image.Repository != "" {
 		t.Fatal("omitted Masu must inherit the effective API image")
 	}
-	cfg.Spec.RBAC.Image = cost.ImageSpec{Repository: "partial"}
-	if err := mustCurrentBundle(t).Resolve(cfg); err == nil {
-		t.Fatal("partial override accepted")
-	}
 	cfg.Spec.Upgrade.ImagePolicy = "invalid"
 	if err := mustCurrentBundle(t).Resolve(cfg); err == nil {
 		t.Fatal("invalid policy accepted")

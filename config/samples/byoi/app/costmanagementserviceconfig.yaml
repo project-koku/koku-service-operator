@@ -78,12 +78,7 @@ spec:
         costModel:
           replicas: 1
   rbac:
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
     api:
-      replicas: 1
-    worker:
       replicas: 1
 
   ingress:

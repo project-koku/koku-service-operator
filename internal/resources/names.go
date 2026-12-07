@@ -221,24 +221,8 @@ func NameRBACAPI(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-rbac-api"
 }
 
-func NameRBACWorker(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-worker"
-}
-
 func NameRBACKeycloakSync(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-rbac-keycloak-sync"
-}
-
-func NameRBACKeycloakSyncConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-keycloak-sync-script"
-}
-
-func NameRBACSeedPermissionsConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-seed-permissions"
-}
-
-func NameRBACSeedDefinitionsConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-seed-definitions"
 }
 
 func NameEnvoy(cfg *costv1alpha1.CostManagementServiceConfig) string {

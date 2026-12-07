@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
@@ -70,7 +69,6 @@ func TestMissingWorkloadImages_EmptyCR(t *testing.T) {
 		"spec.ui.oauthProxy.image",
 		"spec.ui.app.image",
 		"spec.costManagement.api.image",
-		"spec.rbac.image",
 		"spec.ingress.image",
 	}
 	if !slices.Equal(missing, want) {
@@ -78,7 +76,7 @@ func TestMissingWorkloadImages_EmptyCR(t *testing.T) {
 	}
 }
 
-func TestMissingWorkloadImages_GoBackendSkipsRBACImage(t *testing.T) {
+func TestMissingWorkloadImages_DoesNotRequireRBACImage(t *testing.T) {
 	t.Parallel()
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
@@ -92,14 +90,11 @@ func TestMissingWorkloadImages_GoBackendSkipsRBACImage(t *testing.T) {
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{Image: costv1alpha1.ImageSpec{Repository: "k", Tag: "1"}},
 			},
-			RBAC:    costv1alpha1.RBACConfig{Backend: "go"},
+			RBAC:    costv1alpha1.RBACConfig{},
 			Ingress: costv1alpha1.IngressConfig{Image: costv1alpha1.ImageSpec{Repository: "i", Tag: "1"}},
 		},
 	}
 	missing := MissingWorkloadImages(cfg)
-	if slices.Contains(missing, "spec.rbac.image") {
-		t.Fatalf("go backend must not require spec.rbac.image, got %v", missing)
-	}
 	if len(missing) != 0 {
 		t.Errorf("unexpected missing images: %v", missing)
 	}
@@ -118,7 +113,6 @@ func TestMissingWorkloadImages_EmptyCRDoesNotRequireDatabaseOrCacheImages(t *tes
 
 func TestMissingWorkloadImages_DoesNotRequireDatabaseOrCacheImages(t *testing.T) {
 	t.Parallel()
-	f := false
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{},
@@ -133,7 +127,6 @@ func TestMissingWorkloadImages_DoesNotRequireDatabaseOrCacheImages(t *testing.T)
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{Image: costv1alpha1.ImageSpec{Repository: "k", Tag: "1"}},
 			},
-			RBAC:    costv1alpha1.RBACConfig{Image: costv1alpha1.ImageSpec{Repository: "r", Tag: "1"}},
 			Ingress: costv1alpha1.IngressConfig{Image: costv1alpha1.ImageSpec{Repository: "i", Tag: "1"}},
 		},
 	}
