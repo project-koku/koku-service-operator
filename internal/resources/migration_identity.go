@@ -32,10 +32,26 @@ type migrationContainerInput struct {
 
 // migrationRuntimeOnlyEnv lists settings that `manage.py migrate` and the RBAC
 // seed do not read: object storage, cache, Kafka, RBAC service wiring, report
-// scheduling, retention, logging and cache tuning. Changing them must not stop
-// every application writer for a no-op migration. Anything not listed still
-// identifies the execution, so unknown or new inputs conservatively rerun.
+// scheduling, retention, logging and cache tuning, and the database endpoint
+// (host and port). Changing them must not stop every application writer for a
+// no-op migration. Anything not listed still identifies the execution, so
+// unknown or new inputs conservatively rerun.
+//
+// Database endpoint decision (COST-8548): the host/port a Job connects to is an
+// infrastructure pointer, exactly like the cache and Kafka endpoints. It is not
+// a schema input: pointing the CR at another host (a failover, a DNS move, a
+// bundled/external switch, or an unreachable address under test) must never
+// plan a quiesced migration upgrade, and restoring the original host must not
+// leave one dangling. Migrations are idempotent and rerun on an application
+// image, command, seed or database-binding change (database name, user and
+// credential references remain identity inputs), not on a connection move.
+// A database restored from an older snapshot is repaired through the explicit
+// recovery path (docs/design/application-upgrades.md), never by editing the host.
 var migrationRuntimeOnlyEnv = map[string]bool{
+	// Koku (DATABASE_SERVICE_*), RBAC (DATABASE_HOST/PORT) and ROS (DB_HOST/PORT).
+	"DATABASE_SERVICE_HOST": true, "DATABASE_SERVICE_PORT": true,
+	"DATABASE_HOST": true, "DATABASE_PORT": true,
+	"DB_HOST": true, "DB_PORT": true,
 	"S3_ENDPOINT": true, "S3_REGION": true, "S3_ACCESS_KEY": true, "S3_SECRET": true,
 	"REQUESTED_BUCKET": true, "REQUESTED_ROS_BUCKET": true,
 	"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_CONFIG_FILE": true,
@@ -63,13 +79,13 @@ type migrationVolumeInput struct {
 }
 
 // MigrationExecutionID fingerprints the migration image, command, database
-// connection references, and seed revision. It can also identify legacy Jobs that predate
+// bindings (name and credential references, not the host/port endpoint), and seed revision. It can also identify legacy Jobs that predate
 // the annotation. The live Pod template is authoritative, not a copied receipt.
 //
 // Init-container images, resource sizing, retry budgets, and scheduling do not
 // identify schema execution: changing the operator's wait-for image must not
 // rerun a completed migration, nor may runtime-only settings listed in
-// migrationRuntimeOnlyEnv. Referenced Secret/ConfigMap contents are not read;
+// migrationRuntimeOnlyEnv (including the database host and port). Referenced Secret/ConfigMap contents are not read;
 // mounted migration input changes must carry an explicit seed/script revision.
 func MigrationExecutionID(job *batchv1.Job) string {
 	input := struct {

@@ -1425,3 +1425,195 @@ func TestRuntimeConfigEditRollsWithoutMaintenance(t *testing.T) {
 		t.Fatal("runtime-only edit was not rolled out to application workloads")
 	}
 }
+
+// closedLoopbackPort returns a loopback TCP port nothing listens on, so the
+// operator's external-database TCP probe fails fast and deterministically.
+func closedLoopbackPort(t *testing.T) int32 {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := int32(listener.Addr().(*net.TCPAddr).Port)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+// COST-8548 (OP-E2E-007): the database endpoint is an infrastructure pointer,
+// not a migration input. Pointing the CR at an unreachable external database
+// must be reported as a dependency failure on the serving revision. It must not
+// plan an upgrade operation (which would quiesce Koku at zero replicas and keep
+// retrying) — and restoring the endpoint must return straight to Ready.
+func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	installed := cfg.Status.Upgrade.Installed.ID
+	originalDeploy, originalHost, originalPort := cfg.Spec.Database.Deploy, cfg.Spec.Database.Host, cfg.Spec.Database.Port
+
+	cfg.Spec.Database.Deploy = new(false)
+	cfg.Spec.Database.Host = "127.0.0.1"
+	cfg.Spec.Database.Port = closedLoopbackPort(t)
+	cfg.Generation++
+	for pass := range 5 {
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		if cfg.Status.Upgrade.Operation != nil {
+			t.Fatalf("pass %d: a database endpoint change planned an upgrade operation in stage %s", pass, cfg.Status.Upgrade.Operation.Stage)
+		}
+	}
+	if cfg.Status.Upgrade.Installed.ID != installed {
+		t.Fatal("database endpoint change replaced the installed application revision")
+	}
+	database := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionDatabaseReady)
+	if database == nil || database.Status != metav1.ConditionFalse || database.Reason != reasonDatabaseUnreachable {
+		t.Fatalf("unreachable external database must set DatabaseReady=False/DatabaseUnreachable: %+v", database)
+	}
+	if cfg.Status.Phase == cost.PhaseReady {
+		t.Fatal("an unreachable database must not report Ready")
+	}
+	if schemaCond := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionSchemaUpToDate); schemaCond != nil && schemaCond.Reason == "MigrationPending" {
+		t.Fatalf("database endpoint change marked the schema as pending migration: %+v", schemaCond)
+	}
+	deployment := &appsv1.Deployment{}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, deployment); err != nil {
+		t.Fatal(err)
+	}
+	if deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == 0 {
+		t.Fatal("database endpoint change quiesced koku-api for a migration that should not run")
+	}
+
+	// Restoring the original endpoint (what OP-E2E-007's restore() does) must
+	// return to Ready without any recovery request.
+	cfg.Spec.Database.Deploy, cfg.Spec.Database.Host, cfg.Spec.Database.Port = originalDeploy, originalHost, originalPort
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, "", func() bool { return cfg.Status.Phase == cost.PhaseReady })
+	if cfg.Status.Upgrade.Operation != nil || cfg.Status.Upgrade.Installed.ID != installed {
+		t.Fatal("restoring the database endpoint left an upgrade operation behind")
+	}
+	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) {
+		t.Fatal("Available must be True after restoring the database endpoint")
+	}
+}
+
+// Contrast for the test above: an application image change still plans a
+// quiesced migration upgrade.
+func TestImageChangeStillPlansMigrationUpgrade(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	cfg.Spec.CostManagement.API.Image.Tag = "v-next"
+	cfg.Generation++
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	op := cfg.Status.Upgrade.Operation
+	if op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("an image change must plan a Quiescing upgrade, got %v", op != nil)
+	}
+	if schemaCond := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionSchemaUpToDate); schemaCond == nil || schemaCond.Status != metav1.ConditionFalse || schemaCond.Reason != "MigrationPending" {
+		t.Fatalf("an image change must mark SchemaUpToDate=False/MigrationPending: %+v", schemaCond)
+	}
+}
+
+// COST-8548 (OP-E2E-005b): a downgrade whose migration fails follows the
+// COST-7693 contract. The failure is surfaced as UpgradeFailed/RecoveryRequired
+// with Koku held at zero replicas, ResumePrevious serves the source again, and a
+// bound Retry of the (restored) source spec clears the hold back to a clean Ready.
+func TestFailedDowngradeFollowsRecoveryContractBackToReady(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	sourceTag := cfg.Spec.CostManagement.API.Image.Tag
+	sourceImage := cfg.Status.Upgrade.Installed.Images["koku"]
+	getAPI := func() *appsv1.Deployment {
+		d := &appsv1.Deployment{}
+		if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	cfg.Spec.CostManagement.API.Image.Tag = "downgrade"
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, ":downgrade", func() bool {
+		return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageRecoveryRequired
+	})
+	op := cfg.Status.Upgrade.Operation
+	for _, want := range []struct {
+		conditionType string
+		status        metav1.ConditionStatus
+		reason        string
+	}{
+		{cost.ConditionUpgradeFailed, metav1.ConditionTrue, "UpgradeFailed"},
+		{cost.ConditionRecoveryRequired, metav1.ConditionTrue, "RecoveryRequired"},
+		{cost.ConditionAvailable, metav1.ConditionFalse, cost.UpgradeStageRecoveryRequired},
+		{cost.ConditionDegraded, metav1.ConditionTrue, "UpgradeFailed"},
+	} {
+		got := apimeta.FindStatusCondition(cfg.Status.Conditions, want.conditionType)
+		if got == nil || got.Status != want.status || got.Reason != want.reason {
+			t.Fatalf("%s = %+v, want %s/%s", want.conditionType, got, want.status, want.reason)
+		}
+	}
+	if cfg.Status.Phase != cost.PhaseDegraded || !op.SchemaMutationPossible {
+		t.Fatalf("failed migration must be Degraded with schema risk recorded: phase=%s op=%+v", cfg.Status.Phase, op)
+	}
+	if api := getAPI(); api.Spec.Replicas == nil || *api.Spec.Replicas != 0 {
+		t.Fatalf("koku-api must be held at zero replicas while recovery is required: %v", api.Spec.Replicas)
+	}
+
+	cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: op.ID, RequestID: "resume-source", Action: cost.RecoveryResumePrevious}
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageRolledBack
+	})
+	if api := getAPI(); api.Spec.Template.Spec.Containers[0].Image != sourceImage || api.Spec.Replicas == nil || *api.Spec.Replicas == 0 {
+		t.Fatal("ResumePrevious must serve the source image again")
+	}
+	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) || !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionUpgradeFailed) {
+		t.Fatal("RolledBack must serve (Available=True) while still reporting the failed target")
+	}
+
+	// RolledBack is a hold, not Ready: reverting the image alone never clears it.
+	cfg.Spec.CostManagement.API.Image.Tag = sourceTag
+	cfg.Generation++
+	for range 3 {
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfg.Status.Upgrade.Operation == nil || cfg.Status.Upgrade.Operation.Stage != cost.UpgradeStageRolledBack {
+		t.Fatal("restoring the source image alone must not clear the rollback hold")
+	}
+
+	// A bound Retry of the restored source spec closes the operation.
+	cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: cfg.Status.Upgrade.Operation.ID, RequestID: "clear-hold", Action: cost.RecoveryRetry}
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, "", func() bool { return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil })
+	if cfg.Status.Upgrade.Installed.Images["koku"] != sourceImage {
+		t.Fatalf("installed koku image = %q, want source %q", cfg.Status.Upgrade.Installed.Images["koku"], sourceImage)
+	}
+	for _, want := range []struct {
+		conditionType string
+		status        metav1.ConditionStatus
+	}{
+		{cost.ConditionAvailable, metav1.ConditionTrue},
+		{cost.ConditionSchemaUpToDate, metav1.ConditionTrue},
+		{cost.ConditionUpgradeFailed, metav1.ConditionFalse},
+		{cost.ConditionRecoveryRequired, metav1.ConditionFalse},
+	} {
+		got := apimeta.FindStatusCondition(cfg.Status.Conditions, want.conditionType)
+		if got == nil || got.Status != want.status {
+			t.Fatalf("after recovery %s = %+v, want %s", want.conditionType, got, want.status)
+		}
+	}
+	if api := getAPI(); api.Spec.Template.Spec.Containers[0].Image != sourceImage || api.Spec.Replicas == nil || *api.Spec.Replicas == 0 {
+		t.Fatal("koku-api must serve the source image after recovery")
+	}
+}

@@ -28,8 +28,10 @@ func TestMigrationExecutionID_ExecutionChanges(t *testing.T) {
 		}},
 		{"migration arguments", func(j *batchv1.Job) { j.Spec.Template.Spec.Containers[0].Args = []string{"--new-option"} }},
 		{"working directory", func(j *batchv1.Job) { j.Spec.Template.Spec.Containers[0].WorkingDir = "/different-project" }},
+		// The database endpoint (host/port) is runtime-only (COST-8548); a
+		// schema-selecting binding such as the database name still counts.
 		{"database binding", func(j *batchv1.Job) {
-			j.Spec.Template.Spec.Containers[0].Env = append(j.Spec.Template.Spec.Containers[0].Env, EnvVal("DATABASE_SERVICE_HOST", "new-db"))
+			j.Spec.Template.Spec.Containers[0].Env = append(j.Spec.Template.Spec.Containers[0].Env, EnvVal("DATABASE_NAME", "other_schema"))
 		}},
 		{"secret reference", func(j *batchv1.Job) {
 			j.Spec.Template.Spec.Containers[0].Env = append(j.Spec.Template.Spec.Containers[0].Env, EnvFromSecret("NEW_KEY", "other-secret", "password"))
@@ -137,6 +139,11 @@ func TestMigrationExecutionID_IgnoresRuntimeOnlySettings(t *testing.T) {
 			c.Status.DiscoveredConfig = &costv1alpha1.DiscoveredConfig{S3: &costv1alpha1.DiscoveredS3{Endpoint: "https://s3.odf.svc", Bucket: "obc-bucket"}}
 		}},
 		{"cache host", func(c *costv1alpha1.CostManagementServiceConfig) { c.Spec.Cache.Host = "valkey.other.svc" }},
+		{"database host (external)", func(c *costv1alpha1.CostManagementServiceConfig) {
+			c.Spec.Database.Deploy = new(false)
+			c.Spec.Database.Host = "cmsc-e2e-dep-unreachable.invalid"
+		}},
+		{"database port", func(c *costv1alpha1.CostManagementServiceConfig) { c.Spec.Database.Port = 6543 }},
 		{"kafka bootstrap", func(c *costv1alpha1.CostManagementServiceConfig) {
 			c.Spec.Kafka.BootstrapServers = "kafka.other.svc:9092"
 		}},
@@ -159,5 +166,63 @@ func TestMigrationExecutionID_UnknownEnvStillCounts(t *testing.T) {
 	job.Spec.Template.Spec.Containers[0].Env = append(job.Spec.Template.Spec.Containers[0].Env, EnvVal("KOKU_NEW_MIGRATION_TOGGLE", "true"))
 	if MigrationExecutionID(job) == before {
 		t.Fatal("unknown environment inputs must conservatively change the execution identity")
+	}
+}
+
+// COST-8548: the database endpoint is an infrastructure pointer, not a schema
+// input. Every migration Job (Koku, ROS, RBAC) must keep its identity when only
+// the host or port moves, while an image change still replays the migration.
+func TestMigrationExecutionID_DatabaseEndpointIsRuntimeOnly(t *testing.T) {
+	t.Parallel()
+	base := minimalCRForResources("cm", "ns")
+	base.Spec.Database.Deploy = new(false)
+	base.Spec.Database.Host = "db-a"
+	base.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/rbac", Tag: "v1"}
+	base.Spec.ROS.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/ros", Tag: "v1"}
+	builders := map[string]func(*costv1alpha1.CostManagementServiceConfig) *batchv1.Job{
+		"koku": func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return MigrationJob(c, "v1") },
+		"ros":  func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return ROSMigrationJob(c, "v1") },
+		"rbac": func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return RBACMigrationJob(c, "v1") },
+	}
+	for name, build := range builders {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want := MigrationExecutionID(build(base))
+			moved := base.DeepCopy()
+			moved.Spec.Database.Host = "db-b"
+			moved.Spec.Database.Port = 6543
+			if got := MigrationExecutionID(build(moved)); got != want {
+				t.Fatal("moving the database host/port must not change the migration execution identity")
+			}
+			bundled := base.DeepCopy()
+			bundled.Spec.Database.Deploy = new(true)
+			if got := MigrationExecutionID(build(bundled)); got != want {
+				t.Fatal("switching between bundled and external database must not change the migration execution identity")
+			}
+			retagged := base.DeepCopy()
+			retagged.Spec.CostManagement.API.Image.Tag = "v2"
+			retagged.Spec.RBAC.Image.Tag = "v2"
+			retagged.Spec.ROS.Image.Tag = "v2"
+			if got := MigrationExecutionID(build(retagged)); got == want {
+				t.Fatal("an application image change must still change the migration execution identity")
+			}
+		})
+	}
+}
+
+// Each alias a migration Job uses for the database endpoint is runtime-only.
+func TestMigrationExecutionID_DatabaseEndpointEnvAliases(t *testing.T) {
+	t.Parallel()
+	job := MigrationJob(minimalCRForResources("cm", "ns"), "v1")
+	want := MigrationExecutionID(job)
+	for _, name := range []string{
+		"DATABASE_SERVICE_HOST", "DATABASE_SERVICE_PORT", "DATABASE_HOST", "DATABASE_PORT", "DB_HOST", "DB_PORT",
+	} {
+		changed := job.DeepCopy()
+		container := &changed.Spec.Template.Spec.Containers[0]
+		container.Env = SetEnv(container.Env, EnvVal(name, "moved"))
+		if MigrationExecutionID(changed) != want {
+			t.Errorf("%s must be runtime-only for the migration execution identity", name)
+		}
 	}
 }
