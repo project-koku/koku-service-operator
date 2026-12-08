@@ -56,7 +56,7 @@ flowchart LR
 - The Keycloak `org-*` group discovers the tenant and principals. It does not grant Cost roles. An administrator must assign the user to a Cost RBAC group that has the appropriate role.
 - The tested image was an architecture-specific ClusterBot build. Do not use a personal test image for a customer deployment; use an approved rbac-mini image that matches the cluster architecture.
 
-The detailed rerun evidence, CMSC fields, image digest, and verification commands are in the [rbac-mini rerun guide](https://github.com/project-koku/rbac-mini/blob/main/doc/KEYCLOAK-RBAC-MINI-RERUN.md) and [dated ClusterBot record](CLUSTERBOT-PREP.md#observed-rbac-go-backend-and-authorization-result-2026-11-18).
+The [dated ClusterBot record](CLUSTERBOT-PREP.md#observed-rbac-go-backend-and-authorization-result-2026-11-18) records the tested image and CMSC settings. The [rbac-mini deployment guide](../development/rbac-backend-go.md) describes the current bundled backend.
 
 ## Prerequisites
 
@@ -107,7 +107,18 @@ For an ordinary-user check, leave the Keycloak `org-admin` realm role and all Co
 
 ## Select rbac-mini and run one sync
 
-Set `spec.rbac.backend: go`, select the approved rbac-mini image and tag, and configure `spec.rbac.keycloakSync` with the same realm, sync client ID, and Secret created above. Use an explicit future CronJob schedule during a one-off test so enabling the feature does not unexpectedly start a periodic sync. Keep `pruneOrphans` enabled only when the `org-*` Keycloak groups are the source of truth; pruning removes principals no longer present in those groups. The [rbac-mini rerun guide](https://github.com/project-koku/rbac-mini/blob/main/doc/KEYCLOAK-RBAC-MINI-RERUN.md#switch-the-cmsc-and-run-one-sync) has the tested patch and manual Job commands.
+Set `spec.rbac.backend: go`. Current operator images bundle rbac-mini. Configure `spec.rbac.keycloakSync` with the sync client and Secret created above. Run the following after saving the user's Keycloak tenant-group membership. The default schedule is every 15 minutes. This example disables removal of existing principals that are absent from the Keycloak groups.
+
+```bash
+CMSC=cost-management
+oc --context="$CTX" -n "$NS" patch cmsc "$CMSC" --type=merge -p \
+  '{"spec":{"rbac":{"backend":"go","keycloakSync":{"enabled":true,"pruneOrphans":false,"clientId":"rbac-keycloak-sync","clientSecretRef":{"name":"keycloak-client-secret-rbac-sync","key":"CLIENT_SECRET"}}}}}'
+oc --context="$CTX" -n "$NS" wait --for=condition=Available "cmsc/$CMSC" --timeout=15m
+oc --context="$CTX" -n "$NS" wait --for=create "cronjob/$CMSC-rbac-keycloak-sync" --timeout=7m
+JOB="$CMSC-rbac-keycloak-sync-$(date +%s)"
+oc --context="$CTX" -n "$NS" create job --from="cronjob/$CMSC-rbac-keycloak-sync" "$JOB"
+oc --context="$CTX" -n "$NS" wait --for=condition=complete "job/$JOB" --timeout=5m
+```
 
 Wait for the migration and API rollout, create one Job from the operator-managed sync CronJob, then save its Job YAML and logs before disabling sync. The operator removes the CronJob and can also remove the manually created Job when sync is disabled. Leave `backend: go` enabled for the UI check.
 
@@ -124,4 +135,4 @@ Verify that the synced user appears as an active rbac-mini principal and that `/
 | User is not created by sync | Check that the user is in a top-level `org-<org_id>` group, the sync Secret contains `CLIENT_SECRET`, the configured realm/client ID match, and the manual Job completed. |
 | UI login or Keycloak discovery fails TLS | Provide the trusted CA with operator configuration and `--ca-cert` for this setup helper. Do not use insecure TLS settings in production. |
 
-If the Google OAuth consent screen is in Testing mode, the signing-in account must be listed as a test user. In the 2026-11-19 run Google returned to the Cost callback, so the consent-screen audience gate had already passed; the observed 500 was the unverified-email condition above. The [manual rbac-mini runbook](https://github.com/project-koku/rbac-mini/blob/main/doc/KEYCLOAK-RBAC-MINI-RERUN.md) remains a fallback for sync configuration.
+If the Google OAuth consent screen is in Testing mode, add the signing-in account as a test user. In the 2026-11-19 run Google returned to the Cost callback, so the consent-screen audience gate had already passed. The observed 500 came from the unverified-email condition above.

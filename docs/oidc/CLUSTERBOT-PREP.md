@@ -61,7 +61,7 @@ The default full-stack names used below are:
 | Keycloak namespace | keycloak |
 | Keycloak realm | kubernetes |
 
-The full BYOI path is described in the [pre-production install guide](../development/pre-prod-install.md). The shorter [ClusterBot smoke path](../development/clusterbot.md) uses Redpanda and does not deploy Keycloak or a UI login, so it is not sufficient for the Google broker test.
+The full BYOI path is in the [pre-production demo guide](../development/demo-preprod.sh.md). The shorter [ClusterBot smoke path](../development/clusterbot.md) uses Redpanda and leaves Keycloak and the UI login for separate setup.
 
 ### 3. Deploy the stack with the ClusterBot kubeconfig selected
 

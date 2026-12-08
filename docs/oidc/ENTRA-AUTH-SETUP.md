@@ -114,7 +114,23 @@ oc --context="$CTX" -n "$NS" create job \
 oc --context="$CTX" -n "$NS" wait --for=condition=complete "job/$JOB" --timeout=5m
 ```
 
-5. Using the separate Cost org-admin, confirm the principal appears in User Access and has no Cost permissions. Assign a Cost RBAC group with the appropriate role, then sign in as the Entra user again to verify access.
+5. Confirm the unassigned user sees “You do not have access to Cost management.” Then follow the [role assignment check](#verify-access-after-a-cost-role-assignment).
+
+## Verify access after a Cost role assignment
+
+Use a separate browser session for the demo realm's `admin` user. The demo installer stores this user's password in the app namespace. Retrieve it locally.
+
+```bash
+oc --context="$CTX" -n "$NS" extract "secret/$CMSC-realm-admin" --keys=password --to=-
+```
+
+Sign in to the Cost UI as `admin`. In User Access, find the synced Entra principal and add it to a Cost RBAC group with the minimum role needed for the operation under test. Start a fresh Entra session and repeat that operation. Record the effective permission and the page or API result. If you use a temporary test assignment, remove it when finished and verify that the operation is denied again. The [Keycloak authorization guide](../install/keycloak.md#authorization) describes how the demo administrator can delegate access.
+
+The December 3 browser check stopped at the expected no-access screen. Run this role assignment check on the next reservation to verify access after a grant.
+
+## Repeat on a new reservation
+
+Read the new Keycloak and Cost UI Route hosts from the new cluster. In the existing test Entra app, replace the old ClusterBot **Web** redirect with the new Keycloak callback. Use the existing lab client credential if it is still available and valid. Recreate the broker in the new `kubernetes` realm and repeat the user verification, tenant membership, and Cost RBAC steps. Treat the sync Secret and the two Keycloak admin accounts as specific to the new deployment.
 
 ## Cost callback returns HTTP 500
 
