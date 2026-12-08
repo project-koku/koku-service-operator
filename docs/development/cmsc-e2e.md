@@ -201,6 +201,11 @@ Ginkgo randomizes spec order, so every spec must start from — and leave behind
 - Each degrading spec restores its own injection in `defer` and waits for that state
   (`waitForCMSCReadyAndNoUpgradeOperation`, or `waitCMSCReadyOrRecoveryAndRecover`
   for specs that can leave an upgrade held).
+- "Settled" (`cmscSettledReason`) also requires `status.observedGeneration ==
+  metadata.generation`: a spec edit bumps the generation at once, while status keeps
+  its previous Ready/`Available=True`/no-operation until the controller reconciles, so
+  without this check a restore wait could return before the restored spec was even
+  observed and its migration planned.
 - `AfterEach` collects forensics **first** if the spec failed, then
   `recoverCMSCToReady`: restores the baseline CMSC spec recorded in `BeforeSuite`
   (keeping the live recovery request so a consumed one is not replayed), and if the

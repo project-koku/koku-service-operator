@@ -1512,6 +1512,9 @@ func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) {
 		t.Fatal("Available must be True after restoring the database endpoint")
 	}
+	if cfg.Status.ObservedGeneration != cfg.Generation {
+		t.Fatalf("restored database endpoint: observedGeneration = %d, want generation %d", cfg.Status.ObservedGeneration, cfg.Generation)
+	}
 }
 
 // Contrast for the test above: an application image change still plans a
@@ -1636,6 +1639,9 @@ func TestFailedDowngradeFollowsRecoveryContractBackToReady(t *testing.T) {
 	}
 	if api := getAPI(); api.Spec.Template.Spec.Containers[0].Image != sourceImage || api.Spec.Replicas == nil || *api.Spec.Replicas == 0 {
 		t.Fatal("koku-api must serve the source image after recovery")
+	}
+	if cfg.Status.ObservedGeneration != cfg.Generation {
+		t.Fatalf("recovered CMSC: observedGeneration = %d, want generation %d", cfg.Status.ObservedGeneration, cfg.Generation)
 	}
 }
 
@@ -1795,4 +1801,104 @@ func TestStaleStoredMigrationIdentityPlansOperationWithoutRecreatingJobs(t *test
 	if cfg.Status.Upgrade.Operation != nil {
 		t.Fatal("the one-time identity refresh planned a second operation")
 	}
+}
+
+// COST-8548 (e2e cmscSettledReason): a settled CMSC — Ready, Available=True, no
+// operation — must always end up with status.observedGeneration equal to the live
+// metadata.generation, otherwise "settled" could never be observed after a spec
+// edit. The upgrade path rewrites the working copy's generation to the operation's
+// TargetGeneration, so these cases pin that the ordinary pass always converges it.
+func TestSettledStatusObservesLiveGeneration(t *testing.T) {
+	settled := func(cfg *cost.CostManagementServiceConfig) bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil &&
+			apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable)
+	}
+	assertObserved := func(t *testing.T, cfg *cost.CostManagementServiceConfig, when string) {
+		t.Helper()
+		if !settled(cfg) {
+			t.Fatalf("%s: precondition: CMSC is not settled: phase=%s op=%v", when, cfg.Status.Phase, cfg.Status.Upgrade.Operation)
+		}
+		if cfg.Status.ObservedGeneration != cfg.Generation {
+			t.Fatalf("%s: settled CMSC has observedGeneration %d, want generation %d", when, cfg.Status.ObservedGeneration, cfg.Generation)
+		}
+	}
+	start := func(t *testing.T) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client) {
+		t.Helper()
+		r, cfg, c := lifecyclePlatform(t)
+		cfg.Generation = 1
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) && cfg.Status.Upgrade.Installed != nil })
+		assertObserved(t, cfg, "initial install")
+		return r, cfg, c
+	}
+
+	t.Run("spec edit that is not an application revision change", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.Auth.Keycloak.IssuerURL = cfg.Spec.Auth.Keycloak.URL + "/realms/other"
+		cfg.Spec.CostManagement.DataRetentionMonths = 7
+		cfg.Generation++
+		if cfg.Status.ObservedGeneration == cfg.Generation {
+			t.Fatal("precondition: the edit must leave observedGeneration behind")
+		}
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Status.Upgrade.Operation != nil {
+			t.Fatalf("a non-revision edit planned an operation: %+v", cfg.Status.Upgrade.Operation.Stage)
+		}
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		assertObserved(t, cfg, "after a non-revision edit")
+	})
+
+	t.Run("completed upgrade", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.CostManagement.API.Image.Tag = "v2"
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool {
+			return settled(cfg) && cfg.Status.Upgrade.Installed.Images["koku"] == "quay.io/test/koku:v2"
+		})
+		assertObserved(t, cfg, "after a completed upgrade")
+	})
+
+	t.Run("spec edited while an operation runs converges on the next ordinary pass", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.CostManagement.API.Image.Tag = "v2"
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool {
+			return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageMigrating
+		})
+		// A non-revision edit made while the frozen operation executes.
+		cfg.Spec.CostManagement.DataRetentionMonths = 8
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		observed := cfg.Status.ObservedGeneration
+		if observed > cfg.Generation {
+			t.Fatalf("observedGeneration %d is ahead of generation %d", observed, cfg.Generation)
+		}
+		t.Logf("operation closed with observedGeneration %d, generation %d", observed, cfg.Generation)
+		// Whether or not the completing pass observed the live generation, the very
+		// next ordinary pass records it (reconcileStack stamps it before any phase
+		// runs), and the CMSC then settles on it.
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Status.Upgrade.Operation != nil || cfg.Status.ObservedGeneration != cfg.Generation {
+			t.Fatalf("next ordinary pass: op=%v observedGeneration=%d, want none and %d", cfg.Status.Upgrade.Operation, cfg.Status.ObservedGeneration, cfg.Generation)
+		}
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		assertObserved(t, cfg, "after the ordinary pass settled")
+	})
+
+	t.Run("failed downgrade recovered by a bound retry", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.CostManagement.API.Image.Tag = "downgrade"
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, ":downgrade", func() bool {
+			return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageRecoveryRequired
+		})
+		cfg.Spec.CostManagement.API.Image.Tag = "v1"
+		cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: cfg.Status.Upgrade.Operation.ID, RequestID: "clear-hold", Action: cost.RecoveryRetry}
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		assertObserved(t, cfg, "after a bound retry")
+	})
 }

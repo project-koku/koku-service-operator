@@ -313,11 +313,19 @@ func waitCMSCHealthyGate() {
 }
 
 // cmscSettledReason reports whether the CR is in the terminal state every spec
-// must start from and leave behind: Available=True, Phase=Ready and no
-// Upgrade.Operation. A completed RolledBack hold serves traffic (Available=True)
-// but is Phase=Degraded and keeps its Operation, so it is deliberately not settled.
+// must start from and leave behind: the controller has observed the current spec
+// (status.observedGeneration == metadata.generation), Available=True, Phase=Ready
+// and no Upgrade.Operation. The generation check comes first because a spec edit
+// bumps metadata.generation immediately while status keeps the previous
+// Ready/Available/no-operation until the controller reconciles, so without it a
+// stale status would look settled before the edit's migration is even planned.
+// A completed RolledBack hold serves traffic (Available=True) but is Phase=Degraded
+// and keeps its Operation, so it is deliberately not settled.
 // When it is not settled, the second value says why.
 func cmscSettledReason(cfg *costv1alpha1.CostManagementServiceConfig) (bool, string) {
+	if cfg.Status.ObservedGeneration != cfg.Generation {
+		return false, fmt.Sprintf("status observedGeneration %d, want generation %d", cfg.Status.ObservedGeneration, cfg.Generation)
+	}
 	if op := cfg.Status.Upgrade.Operation; op != nil {
 		return false, fmt.Sprintf("upgrade operation %s still present in stage %s", op.ID, op.Stage)
 	}
