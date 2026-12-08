@@ -83,7 +83,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Cache envtest binaries
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: bin/k8s
           key: envtest-${{ runner.os }}-${{ hashFiles('go.mod') }}
@@ -147,7 +147,7 @@ jobs:
       # (gitignored); cache them keyed on the pinned versions in the Makefile
       # so most runs skip the download.
       - name: Cache bundle build tools
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: bin
           key: bundle-tools-${{ runner.os }}-${{ hashFiles('Makefile') }}
@@ -318,7 +318,7 @@ jobs:
           password: ${{ secrets.QUAY_TOKEN }}
 
       - name: Cache bundle build tools
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: bin
           key: bundle-tools-${{ runner.os }}-${{ hashFiles('Makefile') }}
