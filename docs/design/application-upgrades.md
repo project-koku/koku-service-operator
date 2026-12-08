@@ -91,10 +91,35 @@ stop `koku-api`. Migrations are idempotent and rerun on an application image,
 command, seed or database-binding change, never on a connection move.
 
 Consequence: a database restored from an older snapshot is **not** re-migrated by
-repointing the CR at it. Repair it through the recovery path below (`Retry` replays
-the migrations after writer exclusion; `ResumePrevious` attests an externally
-restored source). Operators upgrading from a build that still hashed the host see
-one idempotent migration re-run, because the recorded revision identity changes once.
+repointing the CR at it. The recovery actions below cannot repair that state either:
+`Retry` and `ResumePrevious` act only on an existing upgrade operation that is in
+`RecoveryRequired` or `RolledBack` and is named by `spec.upgrade.recovery.operationID`
+(`status.upgrade.operation.id`). A Ready CR has no operation, so neither action does
+anything for it. Use them for a **held** upgrade (`Retry` replays the migrations after
+writer exclusion; `ResumePrevious` attests an externally restored source).
+
+To replay the idempotent migrations on a Ready CR after restoring the database,
+delete the completed migration Job(s): `<name>-koku-migrate`, and `<name>-rbac-migrate`
+and `<name>-ros-migrate` when they exist. A migration Job that is missing, deleting,
+not complete, or whose execution identity differs from the desired one is a missing
+receipt, and the controller then plans one quiesced operation: `SchemaUpToDate=False`
+(`MigrationPending`), application Deployments scaled to zero, schedules suspended and
+migration writers stopped before the Job is recreated, then a normal rollout. This is
+controller behavior pinned by `TestDeletedMigrationReceiptPlansQuiescedReplay`
+(`internal/controller/upgrade_lifecycle_test.go`), not a separate recovery mode. Take
+and verify the database restore **first**: the applications stay at zero replicas for
+the whole replay. It is an operator-assisted maintenance path, not a replacement for
+an application backup.
+
+Operators upgrading from a build that still hashed the host see **one quiesced
+maintenance operation**, not a guaranteed migration re-run. The stored migration
+identity differs from the freshly computed one, so one operation is planned (writers
+briefly stopped, receipts re-verified). Each live Job is compared by its own execution
+identity, which ignores the host, so an unchanged completed Job is accepted and is
+**not** recreated
+(`TestStaleStoredMigrationIdentityPlansOperationWithoutRecreatingJobs`). Jobs are
+recreated only when an execution input really changed (image, command, seed or
+database binding) or the receipt is missing, failed or incomplete.
 Mounted migration input changes require a script/seed revision.
 If a replacement operator changes those execution inputs during a saved
 operation, execution stops before target ConfigMaps or Jobs are changed. The

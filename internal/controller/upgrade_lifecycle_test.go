@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -1635,5 +1636,163 @@ func TestFailedDowngradeFollowsRecoveryContractBackToReady(t *testing.T) {
 	}
 	if api := getAPI(); api.Spec.Template.Spec.Containers[0].Image != sourceImage || api.Spec.Replicas == nil || *api.Spec.Replicas == 0 {
 		t.Fatal("koku-api must serve the source image after recovery")
+	}
+}
+
+// The fake client never assigns metadata.uid, so UID comparisons cannot tell a
+// recreated Job from the original. Stamp a marker on the existing Jobs instead:
+// a recreated Job is built from the desired template and never carries it.
+const receiptMarker = "test.koku/original-receipt"
+
+func stampJobReceipts(t *testing.T, c client.Client, namespace string) []string {
+	t.Helper()
+	jobs := &batchv1.JobList{}
+	if err := c.List(context.Background(), jobs, client.InNamespace(namespace)); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(jobs.Items))
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		if job.Annotations == nil {
+			job.Annotations = map[string]string{}
+		}
+		job.Annotations[receiptMarker] = "true"
+		if err := c.Update(context.Background(), job); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, job.Name)
+	}
+	return names
+}
+
+func isOriginalReceipt(t *testing.T, c client.Client, namespace, name string) bool {
+	t.Helper()
+	return getMigrationJob(t, c, namespace, name).Annotations[receiptMarker] == "true"
+}
+
+// COST-8548: deleting a completed migration Job (the receipt) from a Ready CR
+// that has no operation is the controller-driven way to force a replay of the
+// idempotent migrations, for example after restoring the database from an older
+// snapshot. The replay is a quiesced operation: it is planned before any child
+// write, the applications are stopped before the Job is recreated, and the CR is
+// only Ready again after the Job has been recreated and the rollout completes.
+// docs/design/application-upgrades.md documents exactly this behavior.
+func TestDeletedMigrationReceiptPlansQuiescedReplay(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	installed := cfg.Status.Upgrade.Installed.ID
+	name := resources.NameKokuMigration(cfg)
+	stampJobReceipts(t, c, cfg.Namespace)
+	receipt := getMigrationJob(t, c, cfg.Namespace, name)
+	api := func() *appsv1.Deployment {
+		d := &appsv1.Deployment{}
+		if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas == 0 {
+		t.Fatal("precondition: koku-api must be serving before the receipt is deleted")
+	}
+
+	if err := c.Delete(context.Background(), receipt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	op := cfg.Status.Upgrade.Operation
+	if op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("a deleted migration receipt must plan a Quiescing operation, got %+v", op)
+	}
+	if op.Source == nil || op.Source.ID != installed || op.Target.ID != installed {
+		t.Fatalf("the replay must keep the installed revision as source and target: %+v", op)
+	}
+	pending := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionSchemaUpToDate)
+	if pending == nil || pending.Status != metav1.ConditionFalse || pending.Reason != "MigrationPending" {
+		t.Fatalf("SchemaUpToDate = %+v, want False/MigrationPending", pending)
+	}
+	if cfg.Status.Phase != cost.PhaseProgressing {
+		t.Fatalf("phase = %q, want Progressing while the replay is pending", cfg.Status.Phase)
+	}
+	if jobExists(c, cfg.Namespace, name) {
+		t.Fatal("the migration Job was recreated in the planning pass, before any quiescence")
+	}
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas == 0 {
+		t.Fatal("planning must not change any child resource")
+	}
+
+	// Let the platform acknowledge each pass; stop on the first pass where the
+	// Job exists. It must not be created before the applications are stopped.
+	driveLifecycle(t, r, cfg, c, "", func() bool { return jobExists(c, cfg.Namespace, name) })
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas != 0 {
+		t.Fatalf("koku-api must be at zero replicas when the replay Job is recreated: %v", d.Spec.Replicas)
+	}
+	if cfg.Status.Phase == cost.PhaseReady || apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) {
+		t.Fatal("a stopped stack must not report Ready/Available during the replay")
+	}
+	if isOriginalReceipt(t, c, cfg.Namespace, name) {
+		t.Fatal("the replay Job must be a new object, not the deleted receipt")
+	}
+
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+	})
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas == 0 {
+		t.Fatal("koku-api must serve again once the replay completes")
+	}
+	if cfg.Status.Upgrade.Installed.ID != installed {
+		t.Fatal("a receipt replay must not change the installed application revision")
+	}
+}
+
+// COST-8548: after the database host/port left the migration identity, a CR
+// that still stores the old-style identity sees one quiesced operation (the
+// stored Installed.Migrations differ from the freshly computed ones). The live
+// Job is compared by its own execution identity, which matches, so the existing
+// completed Job is accepted and NOT recreated: the one-time effect is a
+// maintenance window, not a migration re-run.
+func TestStaleStoredMigrationIdentityPlansOperationWithoutRecreatingJobs(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	receipts := stampJobReceipts(t, c, cfg.Namespace)
+	if len(receipts) == 0 {
+		t.Fatal("precondition: migration receipts must exist")
+	}
+	fresh := cfg.Status.Upgrade.Installed.Migrations
+	stale := map[string]string{}
+	for job := range fresh {
+		stale[job] = "identity-from-a-build-that-hashed-the-database-host"
+	}
+	cfg.Status.Upgrade.Installed = cfg.Status.Upgrade.Installed.DeepCopy()
+	cfg.Status.Upgrade.Installed.Migrations = stale
+
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("a stale stored identity must plan one Quiescing operation, got %+v", op)
+	}
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+	})
+	for _, name := range receipts {
+		if !isOriginalReceipt(t, c, cfg.Namespace, name) {
+			t.Fatalf("migration Job %s was recreated; only the stored identity should change", name)
+		}
+	}
+	if !reflect.DeepEqual(cfg.Status.Upgrade.Installed.Migrations, fresh) {
+		t.Fatalf("installed migration identity = %v, want the freshly computed %v", cfg.Status.Upgrade.Installed.Migrations, fresh)
+	}
+	// The identity is now current: no further operation is planned.
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Status.Upgrade.Operation != nil {
+		t.Fatal("the one-time identity refresh planned a second operation")
 	}
 }

@@ -186,7 +186,10 @@ The operator does **not** back up or restore anything. You own:
 
 Restore order: restore Postgres and buckets, restore Secrets into the CR
 namespace, then re-apply the CR (or let the operator reconcile). Schema Jobs
-are not re-run for a tag that already succeeded.
+are not re-run for a tag that already succeeded, so a database restored from an
+older snapshot is not re-migrated automatically; see
+[Migration identity](../design/application-upgrades.md#migration-identity) for the
+controller-driven replay.
 
 ## Operator behavior you should plan for
 

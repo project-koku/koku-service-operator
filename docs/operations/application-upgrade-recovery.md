@@ -35,6 +35,11 @@ request ID bound to the operation shown in status.
 - `ResumePrevious` restores the saved source revision. Use it only after a
   restore or repair made the database safe for that source revision.
 
+Both actions need an existing operation in `RecoveryRequired` or `RolledBack` and its
+ID; a Ready CR without `status.upgrade.operation` ignores them. To replay migrations on
+a Ready CR after a database restore, see
+[Migration identity](../design/application-upgrades.md#migration-identity).
+
 While database state is unknown, the operator holds application replicas at zero.
 After an explicit recovery request and the required drain/migration checks, it
 starts the selected revision and verifies readiness. An image pin change by itself
