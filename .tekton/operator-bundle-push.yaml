@@ -34,6 +34,12 @@ spec:
     value: bundle.Dockerfile
   - name: path-context
     value: .
+  - name: hermetic
+    value: "true"
+  - name: build-source-image
+    value: "true"
+  - name: buildah-format
+    value: docker
   pipelineRef:
     name: bundle-build-pipeline
   taskRunTemplate:
