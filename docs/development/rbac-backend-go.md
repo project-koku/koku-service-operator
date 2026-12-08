@@ -79,6 +79,14 @@ realm role via `SYNC_ORG_ADMIN_SUBGROUP`). Operator sample comments and this
 page are the customer-facing docs for flipping `backend: go` without a
 separate Quay RBAC image.
 
+## Postgres connection budget (COST-8622)
+
+Each Mini replica holds up to 25 Postgres connections, so
+`spec.rbac.api.replicas × 25` must fit in the instance-wide `max_connections`
+(default 100, shared with koku and ROS on a BYOI database). The default of 1
+replica is safe; 3 replicas already use 75. Canonical table and lab evidence:
+[rbac-mini `doc/OPERATOR-SWAP.md`](https://github.com/project-koku/rbac-mini/blob/main/doc/OPERATOR-SWAP.md#postgres-connection-budget-cost-8622).
+
 ## Sample snippet (optional)
 
 Django remains the documented default. For lab experiments only:
