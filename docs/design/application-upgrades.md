@@ -91,25 +91,23 @@ stop `koku-api`. Migrations are idempotent and rerun on an application image,
 command, seed or database-binding change, never on a connection move.
 
 Consequence: a database restored from an older snapshot is **not** re-migrated by
-repointing the CR at it. The recovery actions below cannot repair that state either:
-`Retry` and `ResumePrevious` act only on an existing upgrade operation that is in
-`RecoveryRequired` or `RolledBack` and is named by `spec.upgrade.recovery.operationID`
-(`status.upgrade.operation.id`). A Ready CR has no operation, so neither action does
-anything for it. Use them for a **held** upgrade (`Retry` replays the migrations after
-writer exclusion; `ResumePrevious` attests an externally restored source).
+repointing the CR at it, and the recovery actions below cannot repair that state.
+`Retry` and `ResumePrevious` act only on an existing upgrade operation in
+`RecoveryRequired` or `RolledBack` that is named by `spec.upgrade.recovery.operationID`
+(`status.upgrade.operation.id`); a Ready CR has no operation, so they do nothing for
+it. For a **held** upgrade, `Retry` is not a guaranteed migration replay either:
 
-To replay the idempotent migrations on a Ready CR after restoring the database,
-delete the completed migration Job(s): `<name>-koku-migrate`, and `<name>-rbac-migrate`
-and `<name>-ros-migrate` when they exist. A migration Job that is missing, deleting,
-not complete, or whose execution identity differs from the desired one is a missing
-receipt, and the controller then plans one quiesced operation: `SchemaUpToDate=False`
-(`MigrationPending`), application Deployments scaled to zero, schedules suspended and
-migration writers stopped before the Job is recreated, then a normal rollout. This is
-controller behavior pinned by `TestDeletedMigrationReceiptPlansQuiescedReplay`
-(`internal/controller/upgrade_lifecycle_test.go`), not a separate recovery mode. Take
-and verify the database restore **first**: the applications stay at zero replicas for
-the whole replay. It is an operator-assisted maintenance path, not a replacement for
-an application backup.
+- An image-only `Retry` (no schema mutation recorded, unchanged migration identities,
+  completed matching receipts) goes straight to `RollingOut`: no writer stop and no
+  Job (`TestImageOnlyRecoveryRetrySkipsQuiesceAndMigration`).
+- Any other `Retry` drains the applications first (`Recovering` → `Quiescing` →
+  `Migrating`) but then recreates only failed, missing or changed Jobs; completed
+  matching receipts are kept
+  (`TestRetryAfterSchemaRiskDrainsButKeepsCompletedMatchingReceipts`).
+
+`ResumePrevious` attests an externally restored source. To force a replay after a
+snapshot restore, follow
+[Replaying migrations after a snapshot restore](#replaying-migrations-after-a-snapshot-restore-operator-assisted).
 
 Operators upgrading from a build that still hashed the host see **one quiesced
 maintenance operation**, not a guaranteed migration re-run. The stored migration
@@ -125,6 +123,45 @@ If a replacement operator changes those execution inputs during a saved
 operation, execution stops before target ConfigMaps or Jobs are changed. The
 operation enters rollback/recovery; an explicit Retry creates a new plan using
 the replacement operator's inputs.
+
+### Replaying migrations after a snapshot restore (operator-assisted)
+
+The restore itself, and verifying that the restored database is consistent, are the
+administrator's responsibility and happen **outside** the operator; the operator only
+replays the idempotent migrations once a migration Job is missing. The applications are
+down for the whole sequence. This is operator-assisted maintenance, not a substitute
+for an application backup. The order matters: on a Ready CR the applications keep
+serving until a replay is planned and quiesced, so stop the writers **before** the
+restore.
+
+1. **Pause** reconciliation. While paused the operator writes no child resource and
+   does not revert manual edits:
+   `oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause=true`
+2. **Stop the writers by hand.** Scale every operator-managed application Deployment to
+   zero (the bundled cache and database are not writers) and suspend every
+   operator-managed CronJob, then wait until no application Pod or CronJob-created Job
+   is running:
+
+   ```sh
+   oc -n <ns> scale deploy -l 'app.kubernetes.io/instance=<name>,app.kubernetes.io/component!=cache' --replicas=0
+   oc -n <ns> get cronjob -l app.kubernetes.io/instance=<name> -o name \
+     | xargs -r -I{} oc -n <ns> patch {} --type merge -p '{"spec":{"suspend":true}}'
+   ```
+
+3. **Restore the database** and verify it (outside the operator).
+4. **Delete the completed migration Job(s)**: `<name>-koku-migrate`, and
+   `<name>-rbac-migrate` and `<name>-ros-migrate` when they exist.
+5. **Resume** by removing the pause annotation.
+
+On resume the first pass only plans the replay (`SchemaUpToDate=False`,
+`MigrationPending`) and writes no child resource, so nothing scales the applications
+back up or touches the restored schema first. The Job is then recreated while the
+applications are still at zero, and the rollout restores replicas and schedules. This
+is controller behavior, pinned by `TestPausedRestoreResumePlansQuiescedReplayBeforeAnyChildWrite`
+(`internal/controller/upgrade_lifecycle_test.go`). Without the pause, deleting a Job
+on a serving stack gives the same quiesced replay
+(`TestDeletedMigrationReceiptPlansQuiescedReplay`), but the applications keep writing
+until it is planned, so it does not replace stopping the writers before a restore.
 
 ## Automatic rollback and explicit recovery
 

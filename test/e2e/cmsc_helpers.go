@@ -413,8 +413,9 @@ func upgradeHoldStage(stage string) bool {
 // Phase=Ready, no Upgrade.Operation). If the operation parks in a hold stage
 // (UpgradeFailed -> RecoveryRequired, or a completed RolledBack hold) it submits
 // an explicit bound Retry of the CURRENTLY REQUESTED spec, so the caller must
-// have restored the intended spec first. Retry removes failed migration Jobs
-// only after writer exclusion and re-runs the (idempotent) migrations.
+// have restored the intended spec first. A non-image-only Retry drains the
+// applications, then removes failed migration Jobs and re-runs only failed or
+// changed ones (completed, matching receipts are kept).
 func waitCMSCReadyOrRecoveryAndRecover(timeout time.Duration) {
 	By("waiting for CMSC Ready, recovering explicitly if an upgrade is held")
 	deadline := time.Now().Add(timeout)
