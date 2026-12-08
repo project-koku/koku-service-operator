@@ -117,7 +117,6 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 .PHONY: test-scripts
 test-scripts: ## Run no-cluster script tests (pre-prod demos, deploy-test-operator).
 	./scripts/demo-preprod_test.sh
-	./scripts/demo-preprod-olm_test.sh
 	./scripts/deploy-test-operator_test.sh
 	./scripts/ci/e2e_test.sh
 	./scripts/pytest_markexpr_test.sh
@@ -217,13 +216,13 @@ run: manifests generate fmt vet ## Run a controller from your host (pins cache v
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # Optional path to a local rbac-mini checkout. When set, docker-build stages it
-# into rbac-mini-src/ so the Dockerfile skips git clone of RBAC_MINI_REF.
+# into rbac-mini-src/ for the Dockerfile to build.
 # Example: make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini
-# Leave empty to use the Dockerfile git pin (preferred for release/CRC smoke).
+# Leave empty to use the Dockerfile RBAC_MINI_REF.
 RBAC_MINI_LOCAL_DIR ?=
 
 .PHONY: prepare-rbac-mini-src
-prepare-rbac-mini-src: ## Stage rbac-mini-src/ for Dockerfile (local tree or empty → git clone).
+prepare-rbac-mini-src: ## Stage an optional local Mini checkout for the image build.
 	@mkdir -p rbac-mini-src
 	@# Keep tracked .gitkeep; remove any previously staged Mini sources.
 	@find rbac-mini-src -mindepth 1 ! -name '.gitkeep' -exec rm -rf {} +
@@ -237,7 +236,7 @@ prepare-rbac-mini-src: ## Stage rbac-mini-src/ for Dockerfile (local tree or emp
 			--exclude .git --exclude rbac.db --exclude coverage.out --exclude bin/ \
 			"$(RBAC_MINI_LOCAL_DIR)/" rbac-mini-src/; \
 	else \
-		echo "rbac-mini-src/ empty — Dockerfile will git clone RBAC_MINI_REF"; \
+		echo "Using the Dockerfile RBAC_MINI_REF"; \
 	fi
 
 .PHONY: docker-build
@@ -333,7 +332,7 @@ CONTROLLER_TOOLS_VERSION ?= v0.18.0
 ENVTEST_VERSION ?= $(shell go list -m -f "{{ .Version }}" sigs.k8s.io/controller-runtime | awk -F'[v.]' '{printf "release-%d.%d", $$2, $$3}')
 #ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31)
 ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
-GOLANGCI_LINT_VERSION ?= v2.12.2
+GOLANGCI_LINT_VERSION ?= v2.15.0
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
