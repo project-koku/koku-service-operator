@@ -85,7 +85,7 @@ RUN if [ -f /tmp/rbac-mini-context/go.mod ]; then \
  && go version -m /tmp/rbac-mini
 
 # Use Red Hat UBI Micro as the minimal supported runtime image.
-FROM registry.access.redhat.com/ubi9/ubi-micro:9.8-1791895366
+FROM registry.access.redhat.com/ubi9/ubi-micro:9.9-1794478307
 
 WORKDIR /
 COPY --from=builder /tmp/manager /manager
