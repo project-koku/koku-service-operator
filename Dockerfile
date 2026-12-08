@@ -1,11 +1,5 @@
-# Build the manager binary.
-#
-# Builder stages run on the build host's platform ($BUILDPLATFORM) and
-# cross-compile for $TARGETARCH. This is safe because CGO is disabled, and it
-# avoids slow QEMU emulation for multi-arch buildx builds (GitHub Actions).
-# Konflux builds each platform natively, so there BUILDPLATFORM == TARGETPLATFORM.
-# Only the final runtime stage is per-target-platform.
-FROM --platform=$BUILDPLATFORM registry.access.redhat.com/ubi9/go-toolset:1.27-1796287627 AS builder
+# Build the manager binary
+FROM registry.access.redhat.com/ubi9/go-toolset:1.27-1796287627 AS builder
 
 # Pin the validated native Go module and retain the Red Hat toolchain. The
 # no_openssl build tag below selects native crypto instead of the legacy backend.
@@ -48,7 +42,7 @@ RUN go version -m /tmp/manager /tmp/wait-for
 #
 # Optional local override: `make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini`
 # stages sources into rbac-mini-src/ and skips git clone.
-FROM --platform=$BUILDPLATFORM registry.access.redhat.com/ubi9/go-toolset:1.27-1796287627 AS rbac-mini-build
+FROM registry.access.redhat.com/ubi9/go-toolset:1.27-1796287627 AS rbac-mini-build
 
 ENV CGO_ENABLED=0 \
     GOFIPS140=v1.0.0 \
