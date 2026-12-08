@@ -114,7 +114,7 @@ newly published tag for 005b; any **different** pullable tag is enough.
 | ID | Spec | Runs by default? | Extra configuration |
 |----|------|------------------|---------------------|
 | OP-E2E-001/004 | Pause halts drift | Yes | `cost-onprem-koku-api` Deployment |
-| OP-E2E-002 | Resume + drift | Yes | Same; **~6 min** wait after resume |
+| OP-E2E-002 | Resume + drift | Yes | Same; resume triggers a reconcile that reverts the held drift promptly; waits up to **~6 min** (usually seconds) |
 | OP-E2E-003 | Drift correction | Yes | Same; revert is event-driven (sub-second); waits up to **~6 min** (5m `requeueDrift` backstop) |
 | OP-E2E-005 | Koku **upgrade** migrate → rollout | **Skipped** | `E2E_KOKU_UPGRADE_TAG` = newer tag than CMSC; image pullable from cluster; migrate Job must **succeed** |
 | OP-E2E-005b | Koku **downgrade** gating | Yes | `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); accepts migrate **success**, or **`UpgradeFailed` → `RecoveryRequired` → explicit recovery → Ready**; **~10–25 min** |
