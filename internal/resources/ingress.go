@@ -54,6 +54,13 @@ func ingressS3UseSSL(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return "false"
 }
 
+func ingressUploadMaxBytes(cfg *costv1alpha1.CostManagementServiceConfig) int64 {
+	if cfg.Spec.Ingress.MaxUploadSize != nil {
+		return *cfg.Spec.Ingress.MaxUploadSize
+	}
+	return ProfileKnobsFor(cfg).MaxUploadSize
+}
+
 // IngressDeployment builds the insights-ingress-go Deployment.
 // Traffic arrives pre-authenticated from the Envoy JWT gateway, so the ingress
 // binary trusts the X-Rh-Identity header injected by Envoy.
@@ -67,10 +74,7 @@ func IngressDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 
 	storageSecret := NameStorageSecret(cfg)
 	knobs := ProfileKnobsFor(cfg)
-	maxUpload := knobs.MaxUploadSize
-	if spec.MaxUploadSize != nil {
-		maxUpload = *spec.MaxUploadSize
-	}
+	maxUpload := ingressUploadMaxBytes(cfg)
 	maxMem := knobs.MaxMemory
 	if spec.MaxMemory != nil {
 		maxMem = *spec.MaxMemory
