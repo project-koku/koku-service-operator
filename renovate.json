@@ -1,0 +1,35 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["dockerfile", "tekton", "gomod", "github-actions"],
+  "timezone": "America/New_York",
+  "schedule": ["* * * * 2"],
+  "updateNotScheduled": false,
+  "prHourlyLimit": 3,
+  "separateMajorMinor": false,
+  "lockFileMaintenance": {
+    "enabled": false
+  },
+  "dockerfile": {
+    "includePaths": ["Dockerfile"]
+  },
+  "tekton": {
+    "includePaths": [".tekton/**"],
+    "schedule": ["on Tuesday after 3am and before 10am"]
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["dockerfile"],
+      "groupName": "Dockerfile base images",
+      "groupSlug": "dockerfile-base-images",
+      "branchTopic": "dockerfile-base-images",
+      "addLabels": ["base-image"]
+    },
+    {
+      "matchManagers": ["gomod", "github-actions"],
+      "groupName": "Go and CI dependencies",
+      "groupSlug": "go-and-ci-dependencies",
+      "branchTopic": "go-and-ci-dependencies",
+      "addLabels": ["dependencies"]
+    }
+  ]
+}
