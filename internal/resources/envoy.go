@@ -376,6 +376,18 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	}
 
 	knobs := ProfileKnobsFor(cfg)
+	timeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout)
+	perTryTimeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressPerTryTimeout, knobs.EnvoyIngressPerTryTimeout)
+	uploadRoute, uploadClusters := "", ""
+	readyCluster, readyPath := "ingress-backend", "/"
+	if KokuUploadEnabled(cfg) {
+		readyCluster, readyPath = "koku-upload-health", kokuUploadHealthPath
+		host := serviceFQDN(NameKokuUpload(cfg), ns)
+		uploadClusters = envoyUploadCluster("koku-upload-backend", host, kokuUploadPort) +
+			envoyUploadCluster(readyCluster, host, kokuUploadProbePort)
+		uploadRoute = fmt.Sprintf(kokuUploadEnvoyRoute, kokuUploadPath, timeout, perTryTimeout)
+	}
+
 	replacer := strings.NewReplacer(
 		"__HTTP_PORT__", strconv.Itoa(int(envoyHTTPPort)),
 		"__ADMIN_PORT__", strconv.Itoa(int(envoyAdminPort)),
@@ -384,8 +396,12 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 		"__JWKS_URI__", jwks,
 		"__LUA__", indentLua(envoyLuaFilter),
 		"__KOKU_HOST__", serviceFQDN(NameKokuAPI(cfg), ns),
-		"__INGRESS_TIMEOUT__", envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout),
-		"__INGRESS_PER_TRY_TIMEOUT__", envoyDuration(cfg.Spec.Auth.Envoy.IngressPerTryTimeout, knobs.EnvoyIngressPerTryTimeout),
+		"__INGRESS_TIMEOUT__", timeout,
+		"__INGRESS_PER_TRY_TIMEOUT__", perTryTimeout,
+		"__KOKU_UPLOAD_ROUTE__", uploadRoute,
+		"__KOKU_UPLOAD_CLUSTERS__", uploadClusters,
+		"__UPLOAD_READY_CLUSTER__", readyCluster,
+		"__UPLOAD_READY_PATH__", readyPath,
 		"__INGRESS_HOST__", serviceFQDN(NameIngress(cfg), ns),
 		"__RBAC_HOST__", serviceFQDN(NameRBACAPI(cfg), ns),
 		"__KC_HOST__", kcHost,
@@ -393,6 +409,37 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 		"__KC_TLS__", tlsBlock,
 	)
 	return replacer.Replace(envoyYAMLTemplate)
+}
+
+const kokuUploadEnvoyRoute = `              - match:
+                  path: "%s"
+                  headers:
+                  - name: ":method"
+                    string_match:
+                      exact: "POST"
+                route:
+                  cluster: koku-upload-backend
+                  timeout: %s
+                  retry_policy:
+                    retry_on: 5xx,reset,connect-failure,refused-stream
+                    num_retries: 2
+                    per_try_timeout: %s
+`
+
+func envoyUploadCluster(name, host string, port int32) string {
+	return fmt.Sprintf(`  - name: %[1]s
+    connect_timeout: 5s
+    type: STRICT_DNS
+    load_assignment:
+      cluster_name: %[1]s
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: %[2]s
+                port_value: %[3]d
+`, name, host, port)
 }
 
 func indentLua(s string) string {
@@ -458,10 +505,10 @@ const envoyYAMLTemplate = `static_resources:
               - match:
                   path: "/api/ingress/ready"
                 route:
-                  cluster: ingress-backend
+                  cluster: __UPLOAD_READY_CLUSTER__
                   timeout: 10s
-                  prefix_rewrite: "/"
-              - match:
+                  prefix_rewrite: "__UPLOAD_READY_PATH__"
+__KOKU_UPLOAD_ROUTE__              - match:
                   prefix: "/api/ingress/"
                 route:
                   cluster: ingress-backend
@@ -526,7 +573,7 @@ __LUA__
               socket_address:
                 address: __INGRESS_HOST__
                 port_value: 8080
-  - name: rbac-api-backend
+__KOKU_UPLOAD_CLUSTERS__  - name: rbac-api-backend
     connect_timeout: 5s
     type: STRICT_DNS
     load_assignment:

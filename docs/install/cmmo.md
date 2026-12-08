@@ -23,7 +23,7 @@ upload target, not a CMMO product commitment.
 ## What CMMO talks to
 
 Uploads go through the **Envoy gateway Route**, which only matches path `/api`
-and forwards `/api/ingress/` to insights-ingress-go. Edge TLS on that Route is
+and sends uploads to the selected backend. Insights Ingress is the default. Edge TLS on that Route is
 documented under [production.md](production.md#tls).
 
 | Piece | Value |
@@ -41,6 +41,14 @@ Find the host:
 oc -n "$NAMESPACE" get route -l app.kubernetes.io/component=gateway \
   -o jsonpath='{.items[0].spec.host}{"\n"}'
 ```
+
+## Opt in to the direct Koku backend
+
+For a test installation, pin a Koku image that implements the direct upload API in `spec.costManagement.api.image` and set `spec.ingress.backend` to `koku`. See the [cutover design](../design/onprem-direct-upload-spec.md) and [Koku endpoint PR](https://github.com/project-koku/koku/pull/6513).
+
+The operator checks the route in the new image before changing the gateway. If `IngressReady` reports `WaitingForKokuUpload`, check the `koku-upload` pod's startup probe and verify the selected image. CMMO uses the same public URL, credentials and upload configuration. The direct endpoint returns `409` until the cluster source is available to the authenticated org.
+
+Set `spec.ingress.backend` to `ingress` to route uploads back to Insights Ingress. Keep the legacy Kafka and storage prerequisites during this opt-in phase. Accepted direct uploads continue through Koku's staging worker.
 
 ## Keycloak client for CMMO
 

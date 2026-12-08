@@ -769,6 +769,10 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 		resources.IngressDeployment(cfg),
 		resources.IngressService(cfg),
 	)
+	if resources.KokuUploadEnabled(cfg) {
+		// Establish the trusted gateway boundary before applying the pod.
+		objs = append(objs, resources.KokuUploadNetworkPolicy(cfg), resources.KokuUploadService(cfg), resources.KokuUploadDeployment(cfg))
+	}
 
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
@@ -780,17 +784,24 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 }
 
 func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
-	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameIngress(cfg))
+	deployment := resources.NameIngress(cfg)
+	backend, reason := "Ingress", "WaitingForIngress"
+	waitMessage := "waiting for Ingress upload Deployment"
+	if resources.KokuUploadEnabled(cfg) {
+		deployment = resources.NameKokuUpload(cfg)
+		backend, reason = "Koku", "WaitingForKokuUpload"
+		waitMessage = "waiting for Koku upload Deployment and a compatible Koku image"
+	}
+	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, deployment)
 	if err != nil {
 		return Result{}, err
 	}
 	if !ready {
-		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse,
-			"WaitingForIngress", "waiting for Ingress upload Deployment")
+		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse, reason, waitMessage)
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
 	r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionTrue,
-		"IngressReady", "Ingress upload Deployment is ready")
+		"IngressReady", backend+" upload Deployment is ready")
 
 	return Result{}, nil
 }
