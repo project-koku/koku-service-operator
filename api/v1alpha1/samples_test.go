@@ -255,8 +255,9 @@ func TestSampleCRs_CommunityPublicImages(t *testing.T) {
 	if strings.Contains(db.Repository, "docker.io/library/postgres") {
 		t.Errorf("community database repository = %q is not SCL-compatible with DatabaseStatefulSet", db.Repository)
 	}
-	if db.Repository != "quay.io/sclorg/postgresql-16-c10s" || db.Tag != "c10s" {
-		t.Errorf("community database = %s:%s, want quay.io/sclorg/postgresql-16-c10s:c10s", db.Repository, db.Tag)
+	// c9s is the multi-arch (amd64+arm64) SCL build; c10s is amd64-only.
+	if db.Repository != "quay.io/sclorg/postgresql-16-c9s" || db.Tag != "c9s" {
+		t.Errorf("community database = %s:%s, want quay.io/sclorg/postgresql-16-c9s:c9s", db.Repository, db.Tag)
 	}
 
 	cache := cfg.Spec.Cache.Image

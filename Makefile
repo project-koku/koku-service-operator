@@ -273,13 +273,10 @@ crc-operator-image: ## Build and push operator image to the CRC internal registr
 PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
 .PHONY: docker-buildx
 docker-buildx: prepare-rbac-mini-src ## Build and push docker image for the manager for cross-platform support
-	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
-	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
 	- $(CONTAINER_TOOL) buildx create --name koku-service-operator-builder
 	$(CONTAINER_TOOL) buildx use koku-service-operator-builder
-	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --tag ${IMG} -f Dockerfile.cross .
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --tag ${IMG} -f Dockerfile .
 	- $(CONTAINER_TOOL) buildx rm koku-service-operator-builder
-	rm Dockerfile.cross
 
 .PHONY: build-installer
 build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
@@ -398,7 +395,7 @@ endif
 
 YQ_VERSION ?= v4.53.6
 IMG_BASE = $(shell echo $(IMG) | cut -d: -f1)
-IMAGE_SHA ?= $(IMG)
+IMAGE_SHA := $(or $(IMAGE_SHA),$(IMG))
 OCP_VERSION ?= v4.22
 MIN_KUBE_VERSION = 1.25.0
 
@@ -426,6 +423,7 @@ bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and met
 	$(YQ) -i '(.annotations."com.redhat.openshift.versions" | key) head_comment="OpenShift specific annotations."' bundle/metadata/annotations.yaml
 	$(YQ) -i '.metadata.annotations.containerImage = "$(IMAGE_SHA)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/arch.amd64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+	$(YQ) -i '.metadata.labels["operatorframework.io/arch.arm64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/os.linux"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.spec.minKubeVersion = "$(MIN_KUBE_VERSION)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.spec.description |= load_str("docs/csv-description.md")' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
@@ -502,5 +500,5 @@ catalog-push: ## Push a catalog image.
 	$(MAKE) docker-push IMG=$(CATALOG_IMG)
 
 .PHONY: catalog-build-multiplatform
-catalog-build-multiplatform: catalog-render ## Build and push a multiplatform FBC catalog image.
+catalog-build-multiplatform: catalog-render ## Buildx-push a multiplatform FBC catalog image (CI/publish target).
 	$(CONTAINER_TOOL) buildx build --platform linux/amd64,linux/arm64 --push -f $(CATALOG_DIR).Dockerfile -t $(CATALOG_IMG) .
