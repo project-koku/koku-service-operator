@@ -24,8 +24,11 @@ spec:
   database:
     deploy: true
     image:
-      repository: quay.io/sclorg/postgresql-16-c10s
-      tag: "c10s"
+      # c9s, not c10s: sclorg publishes postgresql-16-c9s as a multi-arch
+      # manifest list (amd64, arm64, s390x, ppc64le); postgresql-16-c10s is
+      # amd64-only. Same SCL contract (UID 26, /var/lib/pgsql/data).
+      repository: quay.io/sclorg/postgresql-16-c9s
+      tag: "c9s"
     storage:
       size: 30Gi
 
