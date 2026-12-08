@@ -159,8 +159,7 @@ func TestS3TLSRejectionAndRecovery(t *testing.T) {
 	// An IP endpoint with a trusted CA must still fail hostname verification;
 	// transport failures must not be misclassified as bucket access failures.
 	err = s3BucketContractProbe(context.Background(), srv.URL, defaultS3Region, s3TestAccessKey, s3TestSecretKey, 10*time.Second, false, pool, []string{"koku-bucket"})
-	var hostnameErr x509.HostnameError
-	if !errors.As(err, &hostnameErr) {
+	if _, ok := errors.AsType[x509.HostnameError](err); !ok {
 		t.Fatalf("expected hostname verification error, got %v", err)
 	}
 	if s3EndpointResponded(err) {

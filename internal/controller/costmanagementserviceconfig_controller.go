@@ -468,8 +468,7 @@ type imageNotSetError struct{ msg string }
 func (e *imageNotSetError) Error() string { return e.msg }
 
 func degradedReason(err error) string {
-	var ins *imageNotSetError
-	if stderrors.As(err, &ins) {
+	if _, ok := stderrors.AsType[*imageNotSetError](err); ok {
 		return reasonImageNotSet
 	}
 	return reasonReconcileError
