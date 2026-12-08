@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
+	"unicode"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
 	"github.com/project-koku/koku-service-operator/internal/resources"
@@ -24,28 +26,78 @@ const (
 
 type Bundle map[string]string
 
+// EnvPrefix follows the OLM convention for operand images: release key
+// oauthProxy is read from RELATED_IMAGE_OAUTH_PROXY. Bundles set these on the
+// manager Deployment so one operator image can ship different operand sets.
+const EnvPrefix = "RELATED_IMAGE_"
+
+const embeddedSource = "embedded images.json"
+
+// Current returns the operand release. When any RELATED_IMAGE_* variable is
+// set, the variables are the complete release; otherwise the embedded
+// images.json applies (make run, kustomize deployments, tests).
 func Current() (Bundle, error) {
-	return parseBundle(shipped)
+	return load(shipped, os.Environ())
+}
+
+func load(embedded []byte, environ []string) (Bundle, error) {
+	fromEnv := Bundle{}
+	for _, entry := range environ {
+		name, value, _ := strings.Cut(entry, "=")
+		if suffix, ok := strings.CutPrefix(name, EnvPrefix); ok && suffix != "" {
+			fromEnv[keyFromEnv(suffix)] = value
+		}
+	}
+	if len(fromEnv) == 0 {
+		return parseBundle(embedded)
+	}
+	return fromEnv, fromEnv.validate(EnvPrefix + "* environment")
+}
+
+// EnvName returns the RELATED_IMAGE_* variable for a release key.
+func EnvName(key string) string {
+	var name strings.Builder
+	for i, r := range key {
+		if i > 0 && unicode.IsUpper(r) {
+			name.WriteByte('_')
+		}
+		name.WriteRune(unicode.ToUpper(r))
+	}
+	return EnvPrefix + name.String()
+}
+
+func keyFromEnv(suffix string) string {
+	parts := strings.Split(strings.ToLower(suffix), "_")
+	for i := 1; i < len(parts); i++ {
+		if parts[i] != "" {
+			parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+		}
+	}
+	return strings.Join(parts, "")
 }
 
 func parseBundle(data []byte) (Bundle, error) {
 	var bundle Bundle
 	if err := json.Unmarshal(data, &bundle); err != nil {
-		return nil, fmt.Errorf("decode embedded images.json: %w", err)
+		return nil, fmt.Errorf("decode %s: %w", embeddedSource, err)
 	}
 	if bundle == nil {
-		return nil, fmt.Errorf("decode embedded images.json: expected an image map")
+		return nil, fmt.Errorf("decode %s: expected an image map", embeddedSource)
 	}
+	return bundle, bundle.validate(embeddedSource)
+}
+
+func (b Bundle) validate(source string) error {
 	for _, key := range []string{"gateway", "ingress", "koku", kruizeImage, "oauthProxy", "rbac", rosImage, "ui"} {
-		ref, ok := bundle[key]
+		ref, ok := b[key]
 		if !ok {
-			return nil, fmt.Errorf("embedded images.json is missing required image %q", key)
+			return fmt.Errorf("%s is missing required image %q", source, key)
 		}
 		if _, err := ParseImage(ref); err != nil {
-			return nil, fmt.Errorf("embedded images.json image %q: %w", key, err)
+			return fmt.Errorf("%s image %q: %w", source, key, err)
 		}
 	}
-	return bundle, nil
+	return nil
 }
 
 func (b Bundle) ID() string {

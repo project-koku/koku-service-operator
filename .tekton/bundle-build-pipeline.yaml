@@ -137,7 +137,7 @@ spec:
     workspaces:
     - name: basic-auth
       workspace: git-auth
-  - name: annotate-bundle
+  - name: prepare-bundle
     params:
     - name: SOURCE_ARTIFACT
       value: $(tasks.clone-repository.results.SOURCE_ARTIFACT)
@@ -148,16 +148,31 @@ spec:
     - name: SCRIPT
       value: |
         #!/bin/sh
+        # Turn the upstream bundle into the Red Hat release
+        # (docs/development/olm-bundle-testing.md): OLM package, registry.redhat.io
+        # operator and operands, plus downstream annotations.
         set -eu
-        yq --inplace '
-          .metadata.annotations."operators.openshift.io/valid-subscription" = ([
-            "OpenShift Kubernetes Engine",
-            "OpenShift Container Platform",
-            "OpenShift Platform Plus"
-          ] | @json)
-        ' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+        csv=bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+        release=hack/bundle/downstream.yaml
+        OPERATOR=$(yq -r '.operator' "$release")
+        PACKAGE=$(yq -r '.package' "$release")
+        export OPERATOR PACKAGE RELEASE="$release" IMAGES=/tmp/operands.yaml
+        # The package annotation and bundle image label must match.
+        yq -i '.annotations."operators.operatorframework.io.bundle.package.v1" = strenv(PACKAGE)' bundle/metadata/annotations.yaml
+        sed -i "s|^LABEL operators.operatorframework.io.bundle.package.v1=.*|LABEL operators.operatorframework.io.bundle.package.v1=${PACKAGE}|" bundle.Dockerfile
+        yq '.operands' "$release" > "$IMAGES"
+        yq -i --from-file hack/bundle/images.yq "$csv"
+        yq -i '
+          .metadata.name |= sub("^[^.]*"; strenv(PACKAGE)) |
+          .metadata.annotations.containerImage = strenv(OPERATOR) |
+          .metadata.annotations *= load(strenv(RELEASE)).annotations |
+          (.spec.install.spec.deployments[].spec.template.spec.containers[] | select(.name == "manager")) |= (
+            .image = strenv(OPERATOR) |
+            .args |= map(select(test("^--operator-image=")) |= "--operator-image=" + strenv(OPERATOR))
+          )
+        ' "$csv"
     - name: ociStorage
-      value: $(params.output-image).annotated
+      value: $(params.output-image).prepared
     - name: ociArtifactExpiresAfter
       value: $(params.image-expires-after)
     taskRef:
@@ -174,7 +189,7 @@ spec:
     - name: input
       value: $(params.prefetch-input)
     - name: SOURCE_ARTIFACT
-      value: $(tasks.annotate-bundle.results.SCRIPT_ARTIFACT)
+      value: $(tasks.prepare-bundle.results.SCRIPT_ARTIFACT)
     - name: ociStorage
       value: $(params.output-image).prefetch
     - name: ociArtifactExpiresAfter
@@ -182,7 +197,7 @@ spec:
     - name: enable-package-registry-proxy
       value: $(params.enable-package-registry-proxy)
     runAfter:
-    - annotate-bundle
+    - prepare-bundle
     taskRef:
       params:
       - name: name
@@ -234,7 +249,7 @@ spec:
       - url=https://docs.redhat.com/en/documentation/cost_management_service/1-latest/html/getting_started_with_cost_management/index
     - name: ADDITIONAL_BASE_IMAGES
       value:
-      - $(tasks.annotate-bundle.results.SCRIPT_RUNNER_IMAGE_REFERENCE)
+      - $(tasks.prepare-bundle.results.SCRIPT_RUNNER_IMAGE_REFERENCE)
     - name: BUILD_ARGS
       value:
       - $(params.build-args[*])

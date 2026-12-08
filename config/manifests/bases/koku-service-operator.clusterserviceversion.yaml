@@ -28,12 +28,6 @@ metadata:
         },
         "spec": {
           "auth": {
-            "envoy": {
-              "image": {
-                "repository": "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9",
-                "tag": "2.6"
-              }
-            },
             "keycloak": {
               "url": ""
             }
@@ -47,20 +41,6 @@ metadata:
             "host": "",
             "port": 6379
           },
-          "costManagement": {
-            "api": {
-              "image": {
-                "repository": "quay.io/project-koku/koku",
-                "tag": "422f758"
-              }
-            },
-            "masu": {
-              "image": {
-                "repository": "quay.io/project-koku/koku",
-                "tag": "422f758"
-              }
-            }
-          },
           "database": {
             "deploy": false,
             "host": "",
@@ -71,12 +51,6 @@ metadata:
           "global": {
             "clusterDomain": "apps.cluster.local",
             "storageClass": ""
-          },
-          "ingress": {
-            "image": {
-              "repository": "quay.io/iop/ingress",
-              "tag": "sha-6dde23d"
-            }
           },
           "kafka": {
             "bootstrapServers": ""
@@ -113,19 +87,8 @@ metadata:
               "tag": "ae8c990"
             }
           },
-          "ui": {
-            "app": {
-              "image": {
-                "repository": "quay.io/insights-onprem/koku-ui-onprem",
-                "tag": "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-              }
-            },
-            "oauthProxy": {
-              "image": {
-                "repository": "registry.redhat.io/rhceph/oauth2-proxy-rhel9",
-                "tag": "v7.6.0"
-              }
-            }
+          "upgrade": {
+            "imagePolicy": "FollowOperator"
           }
         }
       }

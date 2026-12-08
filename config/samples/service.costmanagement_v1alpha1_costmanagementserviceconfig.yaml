@@ -26,6 +26,10 @@ metadata:
 spec:
   # spec.profile drives replicas and resources for all workloads; explicit fields override it.
   profile: small
+  # Application images come from the operator release, so the same CR works
+  # with upstream and Red Hat builds. Set an image field only to override it.
+  upgrade:
+    imagePolicy: FollowOperator
   global:
     clusterDomain: "apps.cluster.local"
     storageClass: ""  # empty = use cluster default; set to ocs-storagecluster-ceph-rbd on ODF clusters
@@ -48,11 +52,6 @@ spec:
   kafka:
     bootstrapServers: ""
 
-  ingress:
-    image:
-      repository: quay.io/iop/ingress
-      tag: "sha-6dde23d"
-
   # Object storage is BYOI: the operator never creates buckets. Provide your own
   # S3-compatible endpoint + credentials, or leave endpoint/secretName empty to
   # let discovery resolve an in-cluster ODF/NooBaa bucket (OBC).
@@ -66,16 +65,6 @@ spec:
       # discovery. Ingress uploads inherit this bucket unless buckets.ingress is
       # set. Add buckets.ros only when ros.enabled: true.
       koku: ""
-
-  costManagement:
-    api:
-      image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
-    masu:
-      image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
 
   # Beta: ROS and Kruize are out of scope — omit or keep enabled: false (CRD default).
   # Set enabled: true and fill ros.image / kruize.image only when opting in.
@@ -99,12 +88,6 @@ spec:
   # Envoy JWT gateway requires a reachable Keycloak/RHBK JWKS endpoint.
   # Without it, gateway pods can become Ready while API calls return 401.
   auth:
-    envoy:
-      # OSSM 2.6 is deprecated; do not change this tag without checking the
-      # operator Envoy bootstrap still matches.
-      image:
-        repository: registry.redhat.io/openshift-service-mesh/proxyv2-rhel9
-        tag: "2.6"
     keycloak:
       # Required: URL the operator-managed gateway should use to reach your
       # external Keycloak/RHBK identity provider for JWKS discovery.
@@ -118,20 +101,10 @@ spec:
       # tls:
       #   caCertSecretName: "keycloak-ca"
 
-  ui:
-    # User-provided OAuth client Secret (keys: client-id, client-secret).
-    # Default name: {metadata.name}-ui-oauth-client. Mirror from Keycloak with:
-    #   ./config/samples/byoi/mirror-ui-oauth-secret.sh
-    # oauthClientSecretRef:
-    #   name: cost-management-ui-oauth-client
-    oauthProxy:
-      image:
-        repository: registry.redhat.io/rhceph/oauth2-proxy-rhel9
-        tag: "v7.6.0"
-    app:
-      image:
-        repository: quay.io/insights-onprem/koku-ui-onprem
-        tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
+  # UI OAuth client Secret (keys: client-id, client-secret). Default name:
+  # {metadata.name}-ui-oauth-client. Mirror from Keycloak with
+  # ./config/samples/byoi/mirror-ui-oauth-secret.sh, or set
+  # spec.ui.oauthClientSecretRef.name.
 
   monitoring:
     enabled: true

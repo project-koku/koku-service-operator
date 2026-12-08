@@ -12,8 +12,14 @@ PostgreSQL engine.
 - **Pinned** (default): all enabled application images are explicit CMSC pins.
   Operator replacement preserves them and reconciles updated workload templates.
 - **FollowOperator**: omitted application images resolve from the operator's
-  embedded `internal/release/images.json`. Complete explicit pins win. Omitted
-  Masu inherits the effective Koku image; partial overrides fail closed.
+  release. Complete explicit pins win. Omitted Masu inherits the effective Koku
+  image; partial overrides fail closed. The default sample (OperatorHub
+  example) uses this policy and pins no operand images.
+
+The release is the set of `RELATED_IMAGE_*` variables on the operator
+Deployment, written into the CSV by the bundle; without them the embedded
+`internal/release/images.json` applies. One operator image therefore serves
+upstream and Red Hat bundles ([olm-bundle-testing.md](../development/olm-bundle-testing.md#upstream-and-red-hat-bundles)).
 
 References accept a repository plus tag or SHA-256 digest. A digest takes
 precedence over a descriptive tag. The controller resolves defaults in a copy;
@@ -34,6 +40,8 @@ be restored to that checkpoint until the rejected image request is corrected.
 Release authors update the image manifest and supported source IDs together,
 validate the release pair, and regenerate the bundle. OLM `relatedImages`
 contains the same shipped operand references for catalog/mirroring tooling.
+A release ID hashes the effective image map, so upstream and Red Hat releases
+have distinct IDs and each needs its own `compatible-from.json` entries.
 Development database/cache images are outside the application bundle.
 
 ## Persisted upgrade operation

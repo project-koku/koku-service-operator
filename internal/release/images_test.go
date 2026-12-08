@@ -1,8 +1,11 @@
 package release
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -28,19 +31,140 @@ func TestBundleRelatedImagesMatchRelease(t *testing.T) {
 	var csv struct {
 		Spec struct {
 			RelatedImages []struct{ Name, Image string } `json:"relatedImages"`
+			Install       struct {
+				Spec struct {
+					Deployments []struct {
+						Spec struct {
+							Template struct {
+								Spec struct {
+									Containers []struct {
+										Name string
+										Env  []struct{ Name, Value string }
+									}
+								}
+							}
+						}
+					}
+				}
+			}
 		} `json:"spec"`
 	}
 	if err := yaml.Unmarshal(data, &csv); err != nil {
 		t.Fatal(err)
 	}
-	actual := map[string]string{}
+	related := map[string]string{}
 	for _, image := range csv.Spec.RelatedImages {
 		if image.Name != "koku-service-operator" {
-			actual[image.Name] = image.Image
+			related[image.Name] = image.Image
 		}
 	}
-	if !maps.Equal(actual, map[string]string(mustCurrentBundle(t))) {
+	shippedRelease := map[string]string(mustCurrentBundle(t))
+	if !maps.Equal(related, shippedRelease) {
 		t.Fatal("bundle operands differ from the operator's shipped release manifest; regenerate the bundle")
+	}
+	var environ []string
+	for _, deployment := range csv.Spec.Install.Spec.Deployments {
+		for _, container := range deployment.Spec.Template.Spec.Containers {
+			if container.Name != "manager" {
+				continue
+			}
+			for _, env := range container.Env {
+				environ = append(environ, env.Name+"="+env.Value)
+			}
+		}
+	}
+	fromCSV, err := load(nil, environ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(map[string]string(fromCSV), shippedRelease) {
+		t.Fatalf("manager %s* variables differ from the shipped release; regenerate the bundle", EnvPrefix)
+	}
+}
+
+// The OperatorHub example pins no operand images, so upstream and Red Hat
+// bundles share it; every workload image must come from the release.
+func TestDefaultSampleResolvesFromRelease(t *testing.T) {
+	data, err := os.ReadFile("../../config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg cost.CostManagementServiceConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Spec.Upgrade.ImagePolicy != cost.ImagePolicyFollowOperator {
+		t.Fatalf("default sample imagePolicy = %q, want FollowOperator", cfg.Spec.Upgrade.ImagePolicy)
+	}
+	// rbac, ros and kruize pins leave with those components (PR #259).
+	for path, image := range map[string]cost.ImageSpec{
+		"spec.costManagement.api.image":  cfg.Spec.CostManagement.API.Image,
+		"spec.costManagement.masu.image": cfg.Spec.CostManagement.Masu.Image,
+		"spec.ingress.image":             cfg.Spec.Ingress.Image,
+		"spec.auth.envoy.image":          cfg.Spec.Auth.Envoy.Image,
+		"spec.ui.app.image":              cfg.Spec.UI.App.Image,
+		"spec.ui.oauthProxy.image":       cfg.Spec.UI.OAuthProxy.Image,
+	} {
+		if hasReference(image) {
+			t.Errorf("default sample pins %s; leave operand images to the release", path)
+		}
+	}
+	if err := mustCurrentBundle(t).Resolve(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if missing := resources.MissingWorkloadImages(&cfg); len(missing) > 0 {
+		t.Fatalf("default sample is missing images after release resolution: %v", missing)
+	}
+}
+
+func TestEnvironmentOverridesEmbeddedRelease(t *testing.T) {
+	embedded := mustCurrentBundle(t)
+	environ := make([]string, 0, len(embedded)+2)
+	for key := range embedded {
+		environ = append(environ, EnvName(key)+"=registry.example.com/"+strings.ToLower(key)+":v2")
+	}
+	environ = append(environ, "PATH=/usr/bin", "RELATED_IMAGE_=ignored")
+	data, err := json.Marshal(embedded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromEnv, err := load(data, environ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fromEnv["oauthProxy"] != "registry.example.com/oauthproxy:v2" || len(fromEnv) != len(embedded) {
+		t.Fatalf("environment release = %v", fromEnv)
+	}
+	if fromEnv.ID() == embedded.ID() {
+		t.Fatal("environment release must have its own identity")
+	}
+	if fallback, err := load(data, []string{"PATH=/usr/bin"}); err != nil || fallback.ID() != embedded.ID() {
+		t.Fatalf("without %s* variables the embedded release applies: %v", EnvPrefix, err)
+	}
+	// A partial set is not merged with the embedded release.
+	keys := slices.Sorted(maps.Keys(embedded))
+	_, err = load(data, []string{EnvName(keys[1]) + "=registry.example.com/" + keys[1] + ":v2"})
+	if err == nil || !strings.Contains(err.Error(), "RELATED_IMAGE_* environment is missing required image "+strconv.Quote(keys[0])) {
+		t.Fatalf("partial environment release error = %v", err)
+	}
+	_, err = load(data, append(environ[:len(embedded)-1:len(embedded)-1], EnvName(keys[0])+"=invalid", EnvName(keys[1])+"=x"))
+	if err == nil || !strings.Contains(err.Error(), "RELATED_IMAGE_* environment") {
+		t.Fatalf("invalid environment release error = %v", err)
+	}
+}
+
+func TestEnvNameRoundTrip(t *testing.T) {
+	cases := map[string]string{"single": "RELATED_IMAGE_SINGLE", "camelCaseKey": "RELATED_IMAGE_CAMEL_CASE_KEY"}
+	for key := range mustCurrentBundle(t) {
+		cases[key] = EnvName(key)
+	}
+	for key, env := range cases {
+		if got := EnvName(key); got != env {
+			t.Fatalf("EnvName(%q) = %q, want %q", key, got, env)
+		}
+		if got := keyFromEnv(strings.TrimPrefix(env, EnvPrefix)); got != key {
+			t.Fatalf("keyFromEnv(%q) = %q, want %q", env, got, key)
+		}
 	}
 }
 
