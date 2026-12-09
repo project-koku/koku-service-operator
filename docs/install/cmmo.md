@@ -166,6 +166,12 @@ certificates instead.
 - Do not leave `api_url` unset — CMMO then talks to hosted console.redhat.com.
 - Do not enable ROS collection against this instance; its operator stack has no ROS APIs.
 
+For same-cluster lab verification only, [the setup helper](../../scripts/setup-cost-mgmt-tls.sh)
+selects the current stable CMMO CSV from the cluster catalog and disables
+Resource Optimization collection. Set `CMMO_UPLOAD_CYCLE=60` for a lab run
+that needs a faster upload cycle; 60 minutes is CMMO's minimum. The helper
+still disables certificate validation for its self-signed lab setup.
+
 ## Upload timing
 
 `spec.upload.upload_cycle` is in **minutes**. The example above uses `360`

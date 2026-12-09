@@ -15,7 +15,7 @@ Last audited: 2026-08-19.
 | Ticket | Summary | Status | Notes |
 |--------|---------|--------|-------|
 | [COST-7678](https://redhat.atlassian.net/browse/COST-7678) | Define CostManagement CRD types | ✅ | CRD types ✅, CEL + admission webhooks ([#50](https://github.com/project-koku/koku-service-operator/pull/50)/[#51](https://github.com/project-koku/koku-service-operator/pull/51)/[#52](https://github.com/project-koku/koku-service-operator/pull/52)) ✅, `dataRetentionMonths` wired ([#59](https://github.com/project-koku/koku-service-operator/pull/59)) ✅. **G4 partial:** UI profile defaults ([#65](https://github.com/project-koku/koku-service-operator/pull/65)) ✅; enum replaced by sizing tiers `small|medium|large|xlarge` with shared maps for all Cost workloads → [COST-8095](https://redhat.atlassian.net/browse/COST-8095) ✅ Done (COST-8095, see [design](design/profile-sizing-maps.md)). See [gap analysis](gap_analysis/COST-7678.md). |
-| [COST-7679](https://redhat.atlassian.net/browse/COST-7679) | Create sample CRs and generate manifests | 🔄 | Bundled CR ✅, BYOI CR ✅, BYOI kustomize fixture ✅, CRD installs on CRC ✅. Production sample uses `profile: large`. Missing: CEL validation verified. |
+| [COST-7679](https://redhat.atlassian.net/browse/COST-7679) | Create sample CRs and generate manifests | 🔄 | Bundled CR sample removed by PR #259; BYOI CR ✅, BYOI kustomize fixture ✅, CRD installs on CRC ✅. Production sample uses `profile: large`. Missing: CEL validation verified. |
 
 ## Reconciler Core
 

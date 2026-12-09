@@ -83,8 +83,10 @@ oc delete namespace cost-byoi --ignore-not-found
 | CMSC | Sample CR reconciled to day-one success |
 | Tests | `./scripts/run-pytest.sh` (~25–60 min without UI; ~1h with UI) |
 
-Step 1 deploys external infra only. The default CMSC sample still **bundles
-PostgreSQL and Valkey** in `cost-onprem` (lab/CI — not production BYOI).
+Step 1 deploys RHBK, Kafka, and S4. This operator release has no managed
+database/cache mode. The CMSC must point to external PostgreSQL and Valkey;
+Step 3 provisions those BYOI dependencies in `byoi-infra` before applying
+the CR.
 
 **Day-one success (enough for most pytest):**
 
