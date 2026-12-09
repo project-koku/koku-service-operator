@@ -16,27 +16,32 @@ to documentation and comments.
 - Shell syntax and `--help` checks passed for the updated setup scripts.
 - Python syntax compilation passed for the edited pytest helpers and tests.
 - Pytest collection was not run locally because `pytest` is not installed in
-  this environment. At PR head `800487f31ea523b3a7fd4ea8a53a8848783b8510`,
+  this environment. At PR head `f35b1abf5649130c279d5d9b28cfa54ff16dd867`,
   GitHub Test, Lint, Build, Bundle Validate, Check Generated Code, Scripts,
   Check Links, Scan for secrets, and E2E passed. Konflux operator and bundle
-  pull-request pipelines passed, as did the Prow build, bundle, and images
-  jobs. Container Build was pending at the latest refresh.
-- All three Enterprise Contract / PR-group checks failed. The bundle report
-  had 19 blocking findings:
+  pull-request pipelines passed, as did the Prow build and bundle jobs.
+  Container Build and Prow images were pending at the latest refresh.
+- The PR-group Enterprise Contract scan failed with 19 policy blockers:
   five registry-prefix violations, six unpinned image references, seven
   missing/invalid feature annotations, and the missing
   `operators.openshift.io/valid-subscription` annotation. It also reported
-  informative-test warnings for `ecosystem-cert-preflight-checks` and
-  `sast-shell-check-oci-ta`. The remaining image references in
-  `internal/release/images.json` are unchanged from `origin/main`; this is a
-  baseline packaging-policy issue, not introduced by the ROS/DB/RBAC removals.
+  seven informative-test warnings, including `ecosystem-cert-preflight-checks`
+  and `sast-shell-check-oci-ta`. This report scans the PR-built bundle and does
+  not list the removed insights-rbac, ROS, or Kruize images.
+- The component-level Enterprise Contract scan paired the PR operator image
+  with a bundle image whose source revision was the base commit `42ae545`, not
+  the PR head. That scan reported 28 failures, including old insights-rbac,
+  ROS, and Kruize CSV references, missing hermetic/source-build evidence, and
+  the policy findings above. Those legacy image references are absent from
+  the PR-built bundle; the component scan's source selection is a separate CI
+  follow-up.
 - The sibling Koku Metrics Operator CSV is a useful partial pattern: it sets
   every `features.operators.openshift.io/*` value explicitly and pins both
   `containerImage` and `relatedImages` to a digest. It still uses
   `quay.io/project-koku` and has no `valid-subscription` annotation, so it does
   not establish that this bundle passes the current policy.
-- CodeRabbit skipped review because the PR contained 261 changed files, above
-  its 100-file limit. GitHub reports PR #259 OPEN and MERGEABLE but
+- CodeRabbit skipped review because the PR exceeds its 100-file limit. GitHub
+  reports PR #259 OPEN and MERGEABLE but
   REVIEW_REQUIRED; there are no inline review comments. The latest submitted
   review is COMMENTED, not an approval.
 - Mutation checks disabled the external database host and Secret-name guards;
@@ -118,6 +123,10 @@ to documentation and comments.
 - Resolve or explicitly accept the baseline Enterprise Contract policy
   violations before merge; they span registry allowlists, image digests, CSV
   annotations, and the subscription annotation.
+- Correct the component-level Enterprise Contract snapshot so it tests the
+  PR-built bundle instead of pairing the PR operator image with the base-branch
+  bundle. The current PR-group scan uses the PR-built bundle and confirms the
+  removed ROS/Kruize/Django RBAC references are absent.
 - Verify rbac-mini's CI provides the seed-drift check that replaced the removed
   Django RBAC seed check, and refresh the Prow skip-count baseline after ROS
   test removal.
