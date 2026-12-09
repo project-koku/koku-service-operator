@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,15 +40,23 @@ import (
 func upgradeFixture(t *testing.T) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client) {
 	t.Helper()
 	r, cfg, _ := newMigrationTestReconciler(t)
+	// Upgrade-state tests model reachable external infrastructure. Dependency
+	// probe failure behavior is covered independently in validation tests.
+	r.dependencyProbe = func(string, time.Duration) error { return nil }
+	cfg.Spec.Database.Host = "postgresql.example.test"
+	cfg.Spec.Database.SecretName = testDBSecret
+	cfg.Spec.Cache.Host = "valkey.example.test"
 	cfg.Spec.Upgrade.ImagePolicy = "FollowOperator"
-	cfg.Spec.Database.Image = cost.ImageSpec{Repository: "postgres", Tag: "16"}
-	cfg.Spec.Cache.Image = cost.ImageSpec{Repository: "valkey", Tag: "8"}
 	bundle := mustCurrentReleaseBundle()
 	if err := bundle.Resolve(cfg); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Status.Upgrade.Installed = applicationRevision(cfg, bundle)
-	c := fake.NewClientBuilder().WithScheme(r.Scheme).WithStatusSubresource(cfg, &batchv1.Job{}, &appsv1.Deployment{}).WithInterceptorFuncs(ssaCreateOrUpdate()).Build()
+	databaseSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: cfg.Namespace},
+		Data:       costOnlyDBSecretData(),
+	}
+	c := fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(databaseSecret).WithStatusSubresource(cfg, &batchv1.Job{}, &appsv1.Deployment{}).WithInterceptorFuncs(ssaCreateOrUpdate()).Build()
 	r.Client = c
 	r.APIReader = c
 	r.Recorder = record.NewFakeRecorder(100)
@@ -96,7 +105,6 @@ func TestUpgradePlanPersistsBeforeMutation(t *testing.T) {
 	cfg.Spec.CostManagement.API.Image.Tag = "v2"
 	// Discovery is resolved by the standard fake-client fixture.
 	cfg.Spec.Global.ClusterDomain = "apps.example.com"
-	cfg.Spec.Global.StorageClass = "standard"
 	result, err := r.reconcile(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -189,13 +197,17 @@ func TestMigrationFailureRetainsTargetImagesWithWritersStopped(t *testing.T) {
 		t.Fatal("recovery condition missing")
 	}
 }
-func TestUpgradeQuiescenceWaitsForPodsAndLeavesInfrastructure(t *testing.T) {
+func TestUpgradeQuiescenceWaitsForPods(t *testing.T) {
 	r, cfg, c := upgradeFixture(t)
 	d := resources.KokuAPIDeployment(cfg)
 	setOwnerRef(cfg, d)
-	cache := resources.CacheDeployment(cfg)
-	setOwnerRef(cfg, cache)
-	for _, obj := range []client.Object{d, cache, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "old-writer", Namespace: cfg.Namespace, Labels: resources.Labels(cfg, "cost-management-api")}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}} {
+	for _, obj := range []client.Object{
+		d,
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name: "old-writer", Namespace: cfg.Namespace,
+			Labels: resources.Labels(cfg, "cost-management-api"),
+		}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+	} {
 		if err := c.Create(context.Background(), obj); err != nil {
 			t.Fatal(err)
 		}
@@ -208,12 +220,6 @@ func TestUpgradeQuiescenceWaitsForPodsAndLeavesInfrastructure(t *testing.T) {
 		t.Fatal("running source writer was ignored")
 	}
 	live := &appsv1.Deployment{}
-	if err := c.Get(context.Background(), client.ObjectKeyFromObject(cache), live); err != nil {
-		t.Fatal(err)
-	}
-	if *live.Spec.Replicas != 1 {
-		t.Fatal("database/cache infrastructure was stopped")
-	}
 	if err := c.Get(context.Background(), client.ObjectKeyFromObject(d), live); err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +227,7 @@ func TestUpgradeQuiescenceWaitsForPodsAndLeavesInfrastructure(t *testing.T) {
 		t.Fatal("application was not drained")
 	}
 }
+
 func TestUpgradeRecoveryRequiresBoundRequest(t *testing.T) {
 	r, cfg, _ := upgradeFixture(t)
 	attachUpgrade(cfg, "RecoveryRequired", true)
@@ -560,7 +567,6 @@ func TestUpgradeFollowsOperatorWithoutChangingGeneration(t *testing.T) {
 		markJobComplete(t, c, cfg.Namespace, job.Name)
 	}
 	cfg.Spec.Global.ClusterDomain = "apps.example.com"
-	cfg.Spec.Global.StorageClass = "standard"
 	for _, image := range release.ImageFields(cfg) {
 		*image = cost.ImageSpec{}
 	}
@@ -598,7 +604,6 @@ func lifecyclePlatformWithClient(t *testing.T, newClient func(*runtime.Scheme, .
 	t.Cleanup(server.Close)
 	cfg.Spec.Auth.Keycloak.URL = server.URL
 	cfg.Spec.Global.ClusterDomain = "apps.example.com"
-	cfg.Spec.Global.StorageClass = "standard"
 	cfg.Spec.Monitoring.Enabled = new(false)
 	// Keep repeated reconciles independent of DNS failures and SDK retry backoff.
 	storage := httptest.NewServer(fakeS3Buckets(http.StatusForbidden, map[string]int{"/test-bucket": http.StatusOK}))
@@ -612,6 +617,7 @@ func lifecyclePlatformWithClient(t *testing.T, newClient func(*runtime.Scheme, .
 	r.APIReader = c
 	for _, secret := range []*corev1.Secret{
 		{ObjectMeta: metav1.ObjectMeta{Name: resources.NameUIOAuthClientSecret(cfg), Namespace: cfg.Namespace}, Data: map[string][]byte{"client-id": []byte("id"), "client-secret": []byte("secret")}},
+		{ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: cfg.Namespace}, Data: costOnlyDBSecretData()},
 		{ObjectMeta: metav1.ObjectMeta{Name: "test-s3", Namespace: cfg.Namespace}, Data: map[string][]byte{"access-key": []byte("key"), "secret-key": []byte("secret")}},
 	} {
 		if err := c.Create(context.Background(), secret); err != nil {
@@ -642,13 +648,6 @@ func driveLifecycle(t *testing.T, r *CostManagementServiceConfigReconciler, cfg 
 		for _, d := range deps.Items {
 			markDeploymentReady(t, c, cfg.Namespace, d.Name)
 		}
-		states := &appsv1.StatefulSetList{}
-		if err := c.List(context.Background(), states, client.InNamespace(cfg.Namespace)); err != nil {
-			t.Fatal(err)
-		}
-		for _, s := range states.Items {
-			markStatefulSetReady(t, c, cfg.Namespace, s.Name)
-		}
 		jobs := &batchv1.JobList{}
 		if err := c.List(context.Background(), jobs, client.InNamespace(cfg.Namespace)); err != nil {
 			t.Fatal(err)
@@ -678,7 +677,7 @@ func driveLifecycle(t *testing.T, r *CostManagementServiceConfigReconciler, cfg 
 		if err := json.Unmarshal(data, cfg); err != nil {
 			t.Fatal(err)
 		}
-		*r = CostManagementServiceConfigReconciler{Client: r.Client, APIReader: r.APIReader, Scheme: r.Scheme, Recorder: r.Recorder, ReleaseImages: r.ReleaseImages}
+		*r = CostManagementServiceConfigReconciler{Client: r.Client, APIReader: r.APIReader, Scheme: r.Scheme, Recorder: r.Recorder, ReleaseImages: r.ReleaseImages, dependencyProbe: r.dependencyProbe}
 		if done() {
 			return
 		}
@@ -783,7 +782,7 @@ func TestUpgradeAutomaticallyResumesSourceBeforeSchemaMutation(t *testing.T) {
 	}
 }
 
-func TestQuiescenceIgnoresBundledDatabaseAndCachePods(t *testing.T) {
+func TestQuiescenceIgnoresExternalDatabaseAndCachePods(t *testing.T) {
 	r, cfg, c := upgradeFixture(t)
 	for _, component := range []string{"database", "cache"} {
 		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bundled-" + component, Namespace: cfg.Namespace, Labels: resources.Labels(cfg, component)}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
@@ -796,7 +795,7 @@ func TestQuiescenceIgnoresBundledDatabaseAndCachePods(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !stopped {
-		t.Fatal("bundled database/cache infrastructure must not block quiescence")
+		t.Fatal("external database/cache pods must not block application quiescence")
 	}
 }
 func TestUpgradeExplicitResumePrevious(t *testing.T) {
@@ -871,7 +870,6 @@ func TestLegacyBaselineMissingMigrationJobPlansQuiescedRecovery(t *testing.T) {
 	cfg.Status.Phase = cost.PhaseReady
 	r.setCondition(cfg, cost.ConditionAvailable, metav1.ConditionTrue, "AllComponentsReady", "")
 	cfg.Spec.Global.ClusterDomain = "apps.example.com"
-	cfg.Spec.Global.StorageClass = "standard"
 	for _, deployment := range resources.ApplicationDeployments(cfg) {
 		setOwnerRef(cfg, deployment)
 		if err := c.Create(context.Background(), deployment); err != nil {
@@ -938,8 +936,6 @@ func TestTransientMigrationAPIErrorRetriesWithoutFailingUpgrade(t *testing.T) {
 		item.setHost("127.0.0.1")
 		item.setPort(int32(listener.Addr().(*net.TCPAddr).Port))
 	}
-	cfg.Spec.Database.Deploy = new(false)
-	cfg.Spec.Cache.Deploy = new(false)
 	attachUpgrade(cfg, cost.UpgradeStageMigrating, true)
 
 	base := r.Client.(client.WithWatch)
@@ -992,9 +988,7 @@ func TestUnreachableDatabaseDuringRolloutRequeuesWithoutRollback(t *testing.T) {
 		}
 		set(port)
 	}
-	cfg.Spec.Database.Deploy = new(false)
 	cfg.Spec.Database.Host = "127.0.0.1"
-	cfg.Spec.Cache.Deploy = new(false)
 	cfg.Spec.Cache.Host = "127.0.0.1"
 	attachUpgrade(cfg, cost.UpgradeStageRollingOut, true)
 
@@ -1034,8 +1028,6 @@ func TestMigrationPreflightEmitsInfrastructureReadyOnRecovery(t *testing.T) {
 		item.setHost("127.0.0.1")
 		item.setPort(int32(listener.Addr().(*net.TCPAddr).Port))
 	}
-	cfg.Spec.Database.Deploy = new(false)
-	cfg.Spec.Cache.Deploy = new(false)
 	attachUpgrade(cfg, cost.UpgradeStageMigrating, true)
 	// The previous pass saw the database down.
 	r.setCondition(cfg, cost.ConditionDatabaseReady, metav1.ConditionFalse, reasonDatabaseUnreachable, "TCP probe failed")
@@ -1075,8 +1067,9 @@ func TestUnreachableDatabaseDuringMigrationRequeuesWithoutRollback(t *testing.T)
 		item.setHost("127.0.0.1")
 		item.setPort(port)
 	}
-	cfg.Spec.Database.Deploy = new(false)
-	cfg.Spec.Cache.Deploy = new(false)
+	// This case intentionally uses closed local ports; restore the real TCP
+	// probe instead of the reachable-dependency stub from upgradeFixture.
+	r.dependencyProbe = nil
 	attachUpgrade(cfg, cost.UpgradeStageMigrating, true)
 
 	result, err := r.migrateUpgrade(context.Background(), cfg)
@@ -1462,11 +1455,19 @@ func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
 	})
 	installed := cfg.Status.Upgrade.Installed.ID
-	originalDeploy, originalHost, originalPort := cfg.Spec.Database.Deploy, cfg.Spec.Database.Host, cfg.Spec.Database.Port
+	originalHost, originalPort := cfg.Spec.Database.Host, cfg.Spec.Database.Port
 
-	cfg.Spec.Database.Deploy = new(false)
 	cfg.Spec.Database.Host = "127.0.0.1"
 	cfg.Spec.Database.Port = closedLoopbackPort(t)
+	// upgradeFixture stubs every dependency as reachable. Make only the injected
+	// endpoint unreachable so the original (restored) host still probes healthy.
+	unreachable := net.JoinHostPort(cfg.Spec.Database.Host, strconv.Itoa(int(cfg.Spec.Database.Port)))
+	r.dependencyProbe = func(addr string, _ time.Duration) error {
+		if addr == unreachable {
+			return errors.New("connection refused")
+		}
+		return nil
+	}
 	cfg.Generation++
 	for pass := range 5 {
 		if _, err := r.reconcile(context.Background(), cfg); err != nil {
@@ -1512,7 +1513,7 @@ func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 
 	// Restoring the original endpoint (what OP-E2E-007's restore() does) must
 	// return to Ready without any recovery request.
-	cfg.Spec.Database.Deploy, cfg.Spec.Database.Host, cfg.Spec.Database.Port = originalDeploy, originalHost, originalPort
+	cfg.Spec.Database.Host, cfg.Spec.Database.Port = originalHost, originalPort
 	cfg.Generation++
 	driveLifecycle(t, r, cfg, c, "", func() bool { return cfg.Status.Phase == cost.PhaseReady })
 	if cfg.Status.Upgrade.Operation != nil || cfg.Status.Upgrade.Installed.ID != installed {
@@ -2000,7 +2001,7 @@ func TestPausedRestoreResumePlansQuiescedReplayBeforeAnyChildWrite(t *testing.T)
 	reconcileStored()
 
 	// Step 2: stop the writers by hand — every operator-managed application
-	// Deployment except the bundled cache, and every operator-managed CronJob.
+	// Deployment, and every operator-managed CronJob.
 	deployments := &appsv1.DeploymentList{}
 	if err := c.List(context.Background(), deployments, client.InNamespace(cfg.Namespace)); err != nil {
 		t.Fatal(err)

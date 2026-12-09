@@ -4,9 +4,8 @@ How to run a lasting BYOI deploy of Cost Management on OpenShift. This is
 **not** a claim that every Jira “HA / monitoring / NetworkPolicy” item is
 implemented. Read the honesty notes in each section.
 
-**Beta.** Keep `spec.ros.enabled: false`. `spec.profile` selects a sizing tier
-(`small|medium|large|xlarge`), not an HA switch; HA of Postgres, Kafka, and
-object storage stays with your infrastructure.
+`spec.profile` selects a sizing tier (`small|medium|large|xlarge`), not an HA
+switch; HA of Postgres, Kafka, and object storage stays with your infrastructure.
 
 Prerequisites and a first CR: [prerequisites.md](prerequisites.md),
 [quickstart.md](quickstart.md).
@@ -17,12 +16,11 @@ Use
 [`config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_production.yaml`](../../config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_production.yaml)
 as the template. It demonstrates:
 
-- External DB, cache, Kafka, S3, OIDC (`deploy: false`)
+- External DB, cache, Kafka, S3, OIDC
 - `spec.profile: large` (see [Sizing profile](#sizing-profile))
 - `monitoring.enabled: true`
 - A single explicit `resources` override on the listener (no replica counts; replicas come from the profile)
 - SASL_SSL Kafka, cache TLS, S3 CA
-- `ros.enabled: false`
 
 Pin **release** image tags. The sample’s ingress tag `master` is a placeholder
 and is not a production pin.
@@ -34,9 +32,8 @@ It sizes the Cost workloads the operator runs: CPU/memory requests and limits, r
 ingress upload limits (`spec.ingress.maxUploadSize`, `spec.ingress.maxMemory`),
 Envoy ingress timeouts (`spec.auth.envoy.ingressTimeout`,
 `spec.auth.envoy.ingressPerTryTimeout`), and the HAProxy route timeout. The
-tier whose sized workloads were applied is reported in `status.profile`. BYOI infrastructure, the
-dev-only bundled DB/cache, migration Jobs, and SaaS Celery queues are outside
-profiles; ROS API/poller/housekeeper stay at `small`. The exact set is in
+tier whose sized workloads were applied is reported in `status.profile`. BYOI infrastructure, migration Jobs, and SaaS Celery queues are outside
+profiles. The exact set is in
 [design §5](../design/profile-sizing-maps.md).
 
 The HAProxy route timeout comes from the profile (180s for `small`/`medium`,
@@ -48,9 +45,7 @@ value at least as large, otherwise HAProxy cuts uploads off first.
 Any field you set explicitly in the CR overrides the profile value for that
 field only (for example, an explicit `resources` block replaces the profile's
 resources for that component). Per-tier values and precedence rules are in
-[docs/design/profile-sizing-maps.md](../design/profile-sizing-maps.md); the
-validated numbers behind them are in
-[sizing-guide.md](../performance/sizing-guide.md).
+[docs/design/profile-sizing-maps.md](../design/profile-sizing-maps.md).
 
 For true HA of Postgres, Kafka, and object storage, use your infrastructure
 operators (AMQ Streams, ODF, and so on). This operator does not manage them.
@@ -116,9 +111,9 @@ CR; the TLS settings above only protect data in transit.
 
 Do not put database, cache, Kafka, or S3 passwords in the CR spec. Use
 `database.secretName`, `cache.auth.secretName`, `kafka.sasl.existingSecret`,
-and `objectStorage.secretName` to reference Kubernetes Secrets. Bundled
-`database.deploy` / `cache.deploy` volumes are for lab and CI; they are not a
-production at-rest story.
+and `objectStorage.secretName` to reference Kubernetes Secrets. PostgreSQL
+and cache are externally managed and must follow your database and storage
+encryption policies.
 
 ## NetworkPolicies
 
@@ -136,12 +131,8 @@ It does **not** cover Celery workers/beat. External Postgres, Kafka, cache, and
 S3 in other namespaces are **your** NetworkPolicies (the operator does not
 watch those namespaces).
 
-Bundled DB/cache NetworkPolicies exist only when `database.deploy` /
-`cache.deploy` are true (dev). Production BYOI should restrict those services
-on the infrastructure side.
-
-ROS/Kruize policies are applied only when `ros.enabled` is true — leave them
-off for beta.
+The operator does not manage NetworkPolicies for external PostgreSQL or cache
+services. Restrict those services on the infrastructure side.
 
 ## Monitoring
 
@@ -155,8 +146,6 @@ What exists today:
   Services
 - Five alert rules, including `CostManagementMigrationFailed` and
   `CostManagementDegraded`
-- A Kruize ServiceMonitor is still applied even with ROS off (no scrape target
-  in beta)
 
 What is **not** a complete in-cluster monitoring story yet: many scrape
 targets do not match Service ports/labels, custom operator metrics are not
@@ -178,7 +167,7 @@ The operator does **not** back up or restore anything. You own:
 
 | Data | Typical backup |
 |------|----------------|
-| PostgreSQL (`costonprem_koku`, `costonprem_rbac`; plus ROS/Kruize DBs only if enabled) | Your DBA / Postgres operator |
+| PostgreSQL (`costonprem_koku`, `costonprem_rbac`) | Your DBA / Postgres operator |
 | Object storage buckets | Bucket versioning / replication on the S3 provider |
 | Kafka topics | AMQ Streams / Kafka ops (offset and topic config) |
 | OIDC (Keycloak) | RHBK backup |

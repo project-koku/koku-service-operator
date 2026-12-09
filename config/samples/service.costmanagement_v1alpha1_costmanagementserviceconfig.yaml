@@ -7,16 +7,14 @@
 # Fill in the empty required fields below for your environment.
 #
 # Admission intentionally REJECTS this CR until you provide, at minimum:
-#   - database.host + database.secretName        (or set database.deploy: true)
-#   - cache.host + cache.auth.secretName         (or set cache.deploy: true)
+#   - database.host + database.secretName
+#   - cache.host + cache.auth.secretName
 #   - kafka.bootstrapServers
 #   - auth.keycloak.url
 #   - objectStorage.endpoint + secretName + buckets.koku
 #     (or leave all three empty to let discovery resolve an in-cluster bucket)
 #
-# For a turnkey dev/ci/lab config with bundled Postgres/Valkey and public
-# images, use the community sample instead (name: cost-onprem-community):
-#   service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml
+# For a local external-infrastructure fixture, see config/samples/byoi/README.md.
 # For fuller external examples, see the _minimal, _byoi, and _production samples.
 apiVersion: service.costmanagement.openshift.io/v1alpha1
 kind: CostManagementServiceConfig
@@ -28,17 +26,14 @@ spec:
   profile: small
   global:
     clusterDomain: "apps.cluster.local"
-    storageClass: ""  # empty = use cluster default; set to ocs-storagecluster-ceph-rbd on ODF clusters
 
   database:
-    deploy: false
     host: ""
     port: 5432
     sslMode: "require"
     secretName: ""
 
   cache:
-    deploy: false
     host: ""
     port: 6379
     auth:
@@ -64,7 +59,7 @@ spec:
     buckets:
       # Required when objectStorage.secretName is set; otherwise resolved by
       # discovery. Ingress uploads inherit this bucket unless buckets.ingress is
-      # set. Add buckets.ros only when ros.enabled: true.
+
       koku: ""
 
   costManagement:
@@ -76,25 +71,6 @@ spec:
       image:
         repository: quay.io/project-koku/koku
         tag: "422f758"
-
-  # Beta: ROS and Kruize are out of scope — omit or keep enabled: false (CRD default).
-  # Set enabled: true and fill ros.image / kruize.image only when opting in.
-  ros:
-    enabled: false
-    image:
-      repository: quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend
-      tag: "ae8c990"
-
-  rbac:
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "73870d8"
-
-  # Only applied when ros.enabled: true
-  kruize:
-    image:
-      repository: quay.io/redhat-services-prod/kruize-autotune-tenant/autotune
-      tag: "d1f0140"
 
   # Envoy JWT gateway requires a reachable Keycloak/RHBK JWKS endpoint.
   # Without it, gateway pods can become Ready while API calls return 401.

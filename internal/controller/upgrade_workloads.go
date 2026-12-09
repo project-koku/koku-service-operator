@@ -209,7 +209,7 @@ func (r *CostManagementServiceConfigReconciler) applyBeat(ctx context.Context, d
 }
 
 // waitForApplicationRollout checks every enabled target, not only the API. It
-// includes workers, Beat, UI, optional ROS and deliberately disabled queues.
+// includes workers, Beat, UI, and deliberately disabled queues.
 func (r *CostManagementServiceConfigReconciler) waitForApplicationRollout(ctx context.Context, cfg *cost.CostManagementServiceConfig) (Result, error) {
 	reader := client.Reader(r.Client)
 	if cfg.Status.Upgrade.Operation != nil {

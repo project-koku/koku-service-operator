@@ -1,7 +1,7 @@
 """Keycloak Admin API helpers for RBAC-related tests.
 
 Creates ephemeral realm users that match RBAC principal names so JWTs
-obtained via password grant exercise the same Envoy → Koku/ROS path as real
+obtained via password grant exercise the same Envoy → Koku path as real
 clients. Intended for CI / lab clusters only (see deploy-rhbk.sh).
 """
 

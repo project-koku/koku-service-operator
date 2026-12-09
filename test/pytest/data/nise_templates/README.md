@@ -15,7 +15,6 @@ iqe-cost-management-plugin/iqe_cost_management/data/openshift/
 
 | Template | Purpose |
 |----------|---------|
-| `ocp_report_ros_0.yml` | ROS optimization testing - multiple nodes with varied CPU/memory usage patterns |
 | `ocp_report_advanced.yml` | Complex OCP scenario with multiple nodes, namespaces, volumes, and labels |
 | `ocp_report_advanced_daily.yml` | Same as advanced but with daily data granularity |
 | `ocp_report_distro.yml` | Distribution testing across multiple configurations |
@@ -36,9 +35,6 @@ iqe-cost-management-plugin/iqe_cost_management/data/openshift/
 Set the `NISE_IQE_TEMPLATE` environment variable when running tests:
 
 ```bash
-# Use ROS optimization template
-NISE_IQE_TEMPLATE=ocp_report_ros_0.yml pytest -v suites/ui/test_data_validation.py
-
 # Use advanced multi-node template
 NISE_IQE_TEMPLATE=ocp_report_advanced.yml pytest -v suites/cost_management/
 ```

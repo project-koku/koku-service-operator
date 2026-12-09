@@ -5,13 +5,13 @@ import (
 	"net"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
-	"github.com/project-koku/koku-service-operator/internal/resources"
 )
 
 // listenLocal returns a reachable TCP port on localHost for TCP probes.
@@ -31,8 +31,8 @@ func byoiCfg(dbPort, cachePort int32) *costv1alpha1.CostManagementServiceConfig 
 	return &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: falsePtr(), Host: localHost, Port: dbPort},
-			Cache:    costv1alpha1.CacheConfig{Deploy: falsePtr(), Host: localHost, Port: cachePort},
+			Database: costv1alpha1.DatabaseConfig{Host: localHost, Port: dbPort, SecretName: testDBSecret},
+			Cache:    costv1alpha1.CacheConfig{Host: localHost, Port: cachePort},
 		},
 	}
 }
@@ -40,8 +40,13 @@ func byoiCfg(dbPort, cachePort int32) *costv1alpha1.CostManagementServiceConfig 
 func newInfraEventsReconciler(t *testing.T) *CostManagementServiceConfigReconciler {
 	t.Helper()
 	scheme := testScheme(t)
+	databaseSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: testNamespace},
+		Data:       costOnlyDBSecretData(),
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(databaseSecret).Build()
 	return &CostManagementServiceConfigReconciler{
-		Client:   fake.NewClientBuilder().WithScheme(scheme).Build(),
+		Client:   c,
 		Scheme:   scheme,
 		Recorder: record.NewFakeRecorder(100),
 	}
@@ -51,7 +56,7 @@ func newInfraEventsReconciler(t *testing.T) *CostManagementServiceConfigReconcil
 // wires them for one reconcile pass.
 func infraPass(t *testing.T, r *CostManagementServiceConfigReconciler, cfg *costv1alpha1.CostManagementServiceConfig) {
 	t.Helper()
-	for i, phase := range r.infrastructurePhases(context.Background(), cfg) {
+	for i, phase := range r.dependencyValidationPhases(context.Background(), cfg) {
 		if _, err := phase(); err != nil {
 			t.Fatalf("infrastructure stage %d: %v", i, err)
 		}
@@ -133,38 +138,15 @@ func TestExternalDependencyRecovery_InfrastructureReadyOnce(t *testing.T) {
 	}
 }
 
-// The infrastructure stage no longer writes conditions for external
-// dependencies; only validation (which probes) does.
-func TestReconcileInfrastructure_ExternalLeavesConditionsToValidation(t *testing.T) {
-	r := newInfraEventsReconciler(t)
-	cfg := byoiCfg(1, 1)
-
-	result, err := r.reconcileInfrastructure(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("reconcileInfrastructure: %v", err)
-	}
-	if !result.IsZero() {
-		t.Fatalf("expected zero result for external infra, got %+v", result)
-	}
-	for _, typ := range []string{costv1alpha1.ConditionDatabaseReady, costv1alpha1.ConditionCacheReady} {
-		if c := apimeta.FindStatusCondition(cfg.Status.Conditions, typ); c != nil {
-			t.Errorf("reconcileInfrastructure wrote %s for an external dependency: %+v", typ, c)
-		}
-	}
-	if events := drainEvents(r); len(events) != 0 {
-		t.Errorf("reconcileInfrastructure emitted events: %v", events)
-	}
-}
-
 // A validation-blocked pass keeps the pipeline stopped and emits no
 // InfrastructureReady even when the stage before it succeeded.
-func TestInfrastructurePhases_BlockedValidationStopsPipeline(t *testing.T) {
+func TestDependencyValidationPhases_BlockedValidationStopsPipeline(t *testing.T) {
 	r := newInfraEventsReconciler(t)
 	cfg := byoiCfg(1, listenLocal(t))
 
-	phases := r.infrastructurePhases(context.Background(), cfg)
-	if len(phases) != 2 {
-		t.Fatalf("expected infrastructure and validation stages, got %d", len(phases))
+	phases := r.dependencyValidationPhases(context.Background(), cfg)
+	if len(phases) != 1 {
+		t.Fatalf("expected one external dependency validation stage, got %d", len(phases))
 	}
 	result, err := runPhases(phases)
 	if err != nil {
@@ -175,40 +157,5 @@ func TestInfrastructurePhases_BlockedValidationStopsPipeline(t *testing.T) {
 	}
 	if got := countEvents(drainEvents(r), "InfrastructureReady"); got != 0 {
 		t.Errorf("InfrastructureReady events = %d, want 0 while blocked", got)
-	}
-}
-
-// Bundled PostgreSQL and Valkey keep the once-per-transition InfrastructureReady
-// Event: none while Valkey is still starting, one when both are ready, none on
-// the following steady-state pass.
-func TestInfrastructurePhases_BundledInfraReadyOnce(t *testing.T) {
-	scheme := ownershipScheme(t)
-	cfg := minimalCR(testCRName, testNamespace)
-	cfg.Spec.Database.Deploy = truePtr()
-	cfg.Spec.Cache.Deploy = truePtr()
-
-	db := resources.DatabaseStatefulSet(cfg)
-	replicas := int32(1)
-	db.Spec.Replicas = &replicas
-	c := fakeClientPreservingStatus(scheme, db)
-	markStatefulSetReady(t, c, testNamespace, resources.NameDatabase(cfg))
-	r := &CostManagementServiceConfigReconciler{Client: c, Scheme: scheme, Recorder: record.NewFakeRecorder(100)}
-
-	// Pass 1: Valkey Deployment created but not ready — pipeline waits.
-	if _, err := runPhases(r.infrastructurePhases(context.Background(), cfg)); err != nil {
-		t.Fatalf("pass 1: %v", err)
-	}
-	if got := countEvents(drainEvents(r), "InfrastructureReady"); got != 0 {
-		t.Fatalf("pass 1: InfrastructureReady events = %d, want 0 while Valkey starts", got)
-	}
-
-	markDeploymentReady(t, c, testNamespace, resources.NameValkey(cfg))
-	for pass, want := range []int{1, 0} {
-		if _, err := runPhases(r.infrastructurePhases(context.Background(), cfg)); err != nil {
-			t.Fatalf("pass %d: %v", pass+2, err)
-		}
-		if got := countEvents(drainEvents(r), "InfrastructureReady"); got != want {
-			t.Fatalf("pass %d: InfrastructureReady events = %d, want %d", pass+2, got, want)
-		}
 	}
 }

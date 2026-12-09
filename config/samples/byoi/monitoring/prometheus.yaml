@@ -30,24 +30,11 @@ data:
           - targets: ['cost-management-koku-listener.cost-byoi.svc:9000']
             labels: {component: listener}
 
-      # ── ROS ──────────────────────────────────────────────────────────────
-      - job_name: ros-api
-        static_configs:
-          - targets: ['cost-management-ros-api.cost-byoi.svc:9000']
-            labels: {component: ros-api}
-
       # ── Ingress upload handler ────────────────────────────────────────────
       - job_name: ingress
         static_configs:
           - targets: ['cost-management-ingress.cost-byoi.svc:9000']
             labels: {component: ingress}
-
-      # ── Kruize (resource optimiser) ───────────────────────────────────────
-      - job_name: kruize
-        static_configs:
-          - targets: ['cost-management-kruize.cost-byoi.svc:8080']
-            labels: {component: kruize}
-        metrics_path: /metrics
 
       # ── Prometheus self-monitoring ────────────────────────────────────────
       - job_name: prometheus

@@ -9,7 +9,6 @@ import pytest
 from utils import (
     run_oc_command,
     check_pod_exists,
-    check_pod_ready,
     exec_in_pod,
 )
 
@@ -19,30 +18,6 @@ from utils import (
 @pytest.mark.smoke
 class TestPodHealth:
     """Tests for pod health status."""
-
-    def test_database_pod_exists(self, cluster_config, database_deployed):
-        """Verify the operator-deployed database pod exists (bundled deployments only)."""
-        if not database_deployed:
-            pytest.skip(
-                "No operator-deployed database pod in this namespace (BYOI: the "
-                "database is external; its health is covered by TestDatabaseConnectivity)"
-            )
-        assert check_pod_exists(
-            cluster_config.namespace,
-            "app.kubernetes.io/component=database"
-        ), "Database pod not found"
-
-    def test_database_pod_ready(self, cluster_config, database_deployed):
-        """Verify the operator-deployed database pod is ready (bundled deployments only)."""
-        if not database_deployed:
-            pytest.skip(
-                "No operator-deployed database pod in this namespace (BYOI: the "
-                "database is external; its health is covered by TestDatabaseConnectivity)"
-            )
-        assert check_pod_ready(
-            cluster_config.namespace,
-            "app.kubernetes.io/component=database"
-        ), "Database pod is not ready"
 
     def test_ingress_pod_exists(self, cluster_config):
         """Verify ingress pod exists."""
@@ -75,9 +50,8 @@ class TestDatabaseConnectivity:
     def test_database_accepts_connections(self, cluster_config, database_config):
         """Verify database accepts connections.
 
-        Marked smoke so a real readiness probe (pg_isready) runs in every
-        deployment mode. In BYOI the operator-created database pod tests skip,
-        so this connectivity check is what actually asserts DB readiness there.
+        Marked smoke so the externally managed database is checked in the
+        operator deployment path.
         """
         result = exec_in_pod(
             database_config.namespace,
@@ -103,24 +77,6 @@ class TestDatabaseConnectivity:
         result = exec_in_pod(database_config.namespace, database_config.pod_name, cmd)
         
         assert result is not None and "1" in result, f"{db_name} database not found"
-
-    def test_kruize_database_exists(
-        self, require_ros_enabled, cluster_config, kruize_database_config
-    ):
-        """Verify Kruize database exists."""
-        db_name = kruize_database_config.database
-        cmd = [
-            "psql", "-U", kruize_database_config.user, "-d", "postgres",
-            "-t", "-c", f"SELECT 1 FROM pg_database WHERE datname='{db_name}'"
-        ]
-        
-        if kruize_database_config.password:
-            cmd = ["env", f"PGPASSWORD={kruize_database_config.password}"] + cmd
-        
-        result = exec_in_pod(kruize_database_config.namespace, kruize_database_config.pod_name, cmd)
-        
-        assert result is not None and "1" in result, f"{db_name} database not found"
-
 
 @pytest.mark.infrastructure
 @pytest.mark.component

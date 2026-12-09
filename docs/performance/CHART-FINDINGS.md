@@ -1,5 +1,10 @@
 # Chart Performance Testing Findings
 
+> **Historical chart results:** PERF-DB-001 and PERF-DB-002 changed resource
+> limits on a Helm-managed PostgreSQL StatefulSet. That test path was removed
+> when the operator became BYOI-only; these measurements are retained as chart
+> history and are not guidance for external database sizing.
+
 Issues and sizing requirements discovered during **cost-onprem Helm chart**
 performance testing (FLPATH-4036, COST-7567). All findings here were
 validated against chart deployments; operator-specific findings live in
@@ -330,7 +335,7 @@ Constrained Valkey `maxmemory` via runtime `CONFIG SET` (no pod restart) and ran
 **Status**: Validated at medium and large profiles  
 **Severity**: Low (informational)  
 **Related Jira**: [COST-7605](https://redhat.atlassian.net/browse/COST-7605) (Backend bottleneck analysis)  
-**Test**: PERF-DB-001 (`test_db_resource_sweep.py`)
+**Test**: PERF-DB-001 (retired Helm PostgreSQL CPU sweep)
 
 **Question**:
 At what CPU limit does PostgreSQL API query latency stop improving?
@@ -371,7 +376,7 @@ Patched the database StatefulSet CPU across three levels (2000m → 4000m → 80
 **Status**: Validated at medium and large profiles  
 **Severity**: Low (informational)  
 **Related Jira**: [COST-7605](https://redhat.atlassian.net/browse/COST-7605) (Backend bottleneck analysis)  
-**Test**: PERF-DB-002 (`test_db_resource_sweep.py`)
+**Test**: PERF-DB-002 (retired Helm PostgreSQL memory sweep)
 
 **Question**:
 Does increasing PostgreSQL memory (and thus `shared_buffers`) improve API query latency?

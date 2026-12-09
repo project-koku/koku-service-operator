@@ -30,7 +30,7 @@ type migrationContainerInput struct {
 	VolumeMounts []corev1.VolumeMount   `json:"volumeMounts,omitempty"`
 }
 
-// migrationRuntimeOnlyEnv lists settings that `manage.py migrate` and the RBAC
+// migrationRuntimeOnlyEnv lists settings that the Koku migration and rbac-mini
 // seed do not read: object storage, cache, Kafka, RBAC service wiring, report
 // scheduling, retention, logging and cache tuning, and the database endpoint
 // (host and port). Changing them must not stop every application writer for a
@@ -48,12 +48,14 @@ type migrationContainerInput struct {
 // A database restored from an older snapshot is repaired through the explicit
 // recovery path (docs/design/application-upgrades.md), never by editing the host.
 var migrationRuntimeOnlyEnv = map[string]bool{
-	// Koku (DATABASE_SERVICE_*), RBAC (DATABASE_HOST/PORT) and ROS (DB_HOST/PORT).
+	// Koku (DATABASE_SERVICE_*) and RBAC (DATABASE_HOST/PORT). DB_HOST/PORT was the
+	// removed ROS migration's alias; no current Job reads it, so it stays listed only
+	// to keep it inert if an alias is ever reintroduced.
 	"DATABASE_SERVICE_HOST": true, "DATABASE_SERVICE_PORT": true,
 	"DATABASE_HOST": true, "DATABASE_PORT": true,
 	"DB_HOST": true, "DB_PORT": true,
 	"S3_ENDPOINT": true, "S3_REGION": true, "S3_ACCESS_KEY": true, "S3_SECRET": true,
-	"REQUESTED_BUCKET": true, "REQUESTED_ROS_BUCKET": true,
+	"REQUESTED_BUCKET":  true,
 	"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_CONFIG_FILE": true,
 	"AWS_CA_BUNDLE": true, "REQUESTS_CA_BUNDLE": true,
 	"REDIS_HOST": true, "REDIS_PORT": true, "REDIS_USERNAME": true, "REDIS_PASSWORD": true,

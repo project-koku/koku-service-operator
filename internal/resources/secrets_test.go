@@ -29,12 +29,6 @@ func TestGeneratedCredentialFormats(t *testing.T) {
 			}
 		}
 	}
-	db := DBCredentialsSecret(cfg)
-	for _, component := range []string{"postgres", "koku", "ros", "kruize", "rbac"} {
-		t.Run(component+" password", func(t *testing.T) {
-			checkFormat(t, db.StringData[component+"-password"], passwordAlphabet, 32)
-		})
-	}
 	t.Run("Django signing key", func(t *testing.T) {
 		checkFormat(t, DjangoSecret(cfg).StringData["secret-key"], djangoKeyCharset, 50)
 	})

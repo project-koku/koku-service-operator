@@ -5,8 +5,8 @@ Cost Management instance this operator deployed — not at `console.redhat.com`.
 
 CMMO is a **separate** product. This operator does not install or manage it.
 
-**Beta.** Disable Resource Optimization collection on CMMO. Do not enable
-`spec.ros.enabled` on the Cost Management CR.
+Keep Resource Optimization collection disabled in CMMO for this installation;
+the operator does not deploy ROS APIs.
 
 ### Upload URL status
 
@@ -78,10 +78,9 @@ when issuer is derived from it).
 | Ingress upload (`202 Accepted`) | Valid JWT + identity (`org_id`, `account_number`, matching `aud`). No RBAC role. |
 | Source create (`create_source: true`) | RBAC **Sources administrator** (`sources:*:*`) on the principal the gateway sees |
 
-These steps apply to the default RBAC backend (insights-rbac / omit
-`spec.rbac.backend`, or `django`). There is no User Access “create principal”
-action: `/api/rbac/v1/principals/` is list-only, and adding an unknown
-username to a group returns 400 until the principal row exists.
+The operator uses `rbac-mini` for authorization. There is no User Access
+“create principal” action: `/api/rbac/v1/principals/` is list-only, and adding
+an unknown username to a group returns 400 until the principal exists.
 
 1. Create the Keycloak CMMO client and claim mappers as in
    [keycloak.md](keycloak.md#cmmo-client_credentials).
@@ -90,12 +89,12 @@ username to a group returns 400 until the principal row exists.
    `cost-mgmt-operator`. Keycloak’s internal user is typically
    `service-account-<client-id>` — bind the JWT username, not that internal
    name, unless they match.
-3. Materialize the principal by making one authenticated call as the CMMO
-   service account through the gateway (for example
-   `GET /api/rbac/v1/access/` or a source create that may return 403). On
-   insights-rbac, that call creates the principal for the caller’s username.
-   Then, as a human org-admin, open User Access (or the RBAC API) and bind
-   that principal to a group with **Sources administrator** only.
+3. If the gateway username is a user in the organization's Keycloak group,
+   enable `spec.rbac.keycloakSync` and let the sync create its principal. Then,
+   as a human org-admin, open User Access (or the RBAC API) and bind that
+   principal to a group with **Sources administrator** only. rbac-mini does
+   not create principals when `/access/` is called, so a gateway-only service
+   account cannot be added through this flow.
 4. If `spec.rbac.keycloakSync` is enabled and the gateway username is not a
    Keycloak user (common with a `preferred_username` mapper), set
    `spec.rbac.keycloakSync.pruneOrphans: false`. Sync skips
@@ -104,11 +103,10 @@ username to a group returns 400 until the principal row exists.
    and its group membership. Turning prune off keeps the bind, but orphaned
    Keycloak users for that org are no longer cleaned up automatically.
 
-With `spec.rbac.backend: go` (rbac-mini), `/access/` does not create
-principals, group member add rejects unknown usernames, and Keycloak sync
-still skips `service-account-*` / never sees a mapped gateway-only username.
-There is not yet a supported customer path to materialize that principal on
-Mini; track that gap under [COST-8231](https://redhat.atlassian.net/browse/COST-8231)
+rbac-mini's group member endpoint rejects unknown usernames, and Keycloak sync
+skips `service-account-*` identities or cannot see a mapped gateway-only
+username. There is not yet a supported customer path to materialize that
+principal; track the gap under [COST-8231](https://redhat.atlassian.net/browse/COST-8231)
 / [COST-8648](https://redhat.atlassian.net/browse/COST-8648).
 
 ## CostManagementMetricsConfig
@@ -166,8 +164,13 @@ certificates instead.
   same-cluster E2E helper (installs CMMO next to the stack, skips cert
   validation).
 - Do not leave `api_url` unset — CMMO then talks to hosted console.redhat.com.
-- Do not enable ROS collection against a Cost-only (`ros.enabled: false`)
-  instance.
+- Do not enable ROS collection against this instance; its operator stack has no ROS APIs.
+
+For same-cluster lab verification only, [the setup helper](../../scripts/setup-cost-mgmt-tls.sh)
+selects the current stable CMMO CSV from the cluster catalog and disables
+Resource Optimization collection. Set `CMMO_UPLOAD_CYCLE=60` for a lab run
+that needs a faster upload cycle; 60 minutes is CMMO's minimum. The helper
+still disables certificate validation for its self-signed lab setup.
 
 ## Upload timing
 

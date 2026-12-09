@@ -13,8 +13,6 @@
 # Everything else (replicas, requests/limits) comes from the profile. Change
 # spec.profile to resize the whole stack; no per-component tuning is needed.
 #
-# Beta: ROS/Kruize are out of scope — ros.enabled stays false.
-#
 # Pre-create Secrets in the CR namespace before applying.
 # Start with the minimal sample commands, then add production-only Secrets:
 #
@@ -45,14 +43,12 @@ spec:
     clusterDomain: "apps.cluster.example.com"
 
   database:
-    deploy: false
     host: "postgresql.databases.svc.cluster.local"
     port: 5432
     sslMode: "require"
     secretName: "my-db-credentials"
 
   cache:
-    deploy: false
     host: "redis.cache.svc.cluster.local"
     port: 6379
     auth:
@@ -81,7 +77,6 @@ spec:
       koku: "koku-bucket"
       # buckets.ingress is optional and inherits buckets.koku; uploads land in the
       # same bucket Koku reads. See the _byoi sample to route uploads elsewhere.
-      ros: "ros-data"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -120,14 +115,6 @@ spec:
         limits:
           cpu: 1000m
           memory: 4Gi
-
-  ros:
-    enabled: false
-
-  rbac:
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
 
   ingress:
     # Pin a release tag for production — master is mutable (dev-only).

@@ -49,33 +49,31 @@ With no extra env vars beyond `E2E_CLUSTER=1`:
 | Runs | Skips |
 |------|-------|
 | OP-E2E-001/004 (pause halts drift) | OP-E2E-005 (needs `E2E_KOKU_UPGRADE_TAG`) |
-| OP-E2E-002 (resume + drift correction) | OP-E2E-006 (needs `E2E_RBAC_UPGRADE_TAG`) |
-| OP-E2E-003 (drift correction) | OP-E2E-007b / 008b (need `E2E_BUNDLED_INFRA_PROBE=1`) |
-| OP-E2E-005b (downgrade gating + explicit recovery, ~10–20 min) | OP-E2E-009 (blocked on COST-7694) |
+| OP-E2E-002 (resume + drift correction) | OP-E2E-009 (blocked on COST-7694) |
+| OP-E2E-003 (drift correction) | |
+| OP-E2E-005b (downgrade gating + explicit recovery, ~10–20 min) | |
 | OP-E2E-007 / 008 (dependency validation) | |
 
 ## Operator vs application images
 
-Deploy uses the **operator** image (`IMG=...`). Migration specs patch **application**
-image tags on the CMSC. A new operator tag does not satisfy `E2E_KOKU_UPGRADE_TAG` or
-`E2E_RBAC_UPGRADE_TAG`.
+Deploy uses the **operator** image (`IMG=...`). Migration specs patch the Koku
+application image on the CMSC. A new operator tag does not satisfy
+`E2E_KOKU_UPGRADE_TAG`.
 
 | Image | Example registry path | How it is set | Go e2e specs |
 |-------|----------------------|---------------|--------------|
 | Operator | `quay.io/project-koku/koku-service-operator:<tag>` | `IMG=` at deploy | All specs after deploy (pause, drift, dependency, …) |
 | Koku app | `quay.io/project-koku/koku:<tag>` | CMSC `spec.costManagement.api.image` | OP-E2E-005 (`E2E_KOKU_UPGRADE_TAG`), OP-E2E-005b (`E2E_KOKU_DOWNGRADE_TAG`) |
-| RBAC app | `quay.io/project-koku/insights-rbac:<tag>` | CMSC `spec.rbac.image` | OP-E2E-006 (`E2E_RBAC_UPGRADE_TAG`) |
 
 **What you need to run migration specs**
 
 | Spec | Application tag required? | Notes |
 |------|---------------------------|-------|
-| Default suite (no `E2E_*_UPGRADE_TAG`) | No | OP-E2E-005 and 006 skip; OP-E2E-005b runs if downgrade tag ≠ current Koku tag |
+| Default suite (no `E2E_*_UPGRADE_TAG`) | No | OP-E2E-005 skips; OP-E2E-005b runs if downgrade tag ≠ current Koku tag |
 | OP-E2E-005 (upgrade) | Yes — Koku | Set `E2E_KOKU_UPGRADE_TAG` to a pullable tag **different** from CMSC; migrate Job must succeed |
 | OP-E2E-005b (downgrade gating) | Yes — Koku | Uses `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); passes on migrate success, or on `UpgradeFailed`/`RecoveryRequired` followed by explicit recovery to Ready |
-| OP-E2E-006 (RBAC upgrade) | Yes — RBAC | Set `E2E_RBAC_UPGRADE_TAG` to a pullable tag **different** from CMSC |
 
-Lab sample tags (BYOI CMSC): Koku `768be82`, RBAC `73870d8` — see
+Lab sample tag (BYOI CMSC): Koku `768be82` — see
 `config/samples/byoi/app/costmanagementserviceconfig.yaml`. You do not need a
 newly published tag for 005b; any **different** pullable tag is enough.
 
@@ -103,9 +101,6 @@ newly published tag for 005b; any **different** pullable tag is enough.
 | `KUBECTL` | No | `kubectl` | CLI for jobs/logs (`oc` works if `KUBECTL=oc`) |
 | `E2E_KOKU_UPGRADE_TAG` | For OP-E2E-005 only | — | **Newer** pullable `spec.costManagement.api.image.tag`; spec **skipped** if unset |
 | `E2E_KOKU_DOWNGRADE_TAG` | No | `5432d06` | OP-E2E-005b downgrade target; must differ from current tag |
-| `E2E_RBAC_UPGRADE_TAG` | For OP-E2E-006 only | — | Pullable `spec.rbac.image.tag`; spec **skipped** if unset |
-| `E2E_BUNDLED_INFRA_PROBE` | For 007b/008b only | unset (off) | Set to `1` to run bundled pod-delete readiness specs |
-| `E2E_CACHE_WORKLOAD` | No | auto | `deployment` or `statefulset` for OP-E2E-008b when Valkey shape differs |
 
 `make test-e2e-cmsc` fails fast if `E2E_CLUSTER` is not `1`.
 
@@ -118,11 +113,8 @@ newly published tag for 005b; any **different** pullable tag is enough.
 | OP-E2E-003 | Drift correction | Yes | Same; revert is event-driven (sub-second); waits up to **~6 min** (5m `requeueDrift` backstop) |
 | OP-E2E-005 | Koku **upgrade** migrate → rollout | **Skipped** | `E2E_KOKU_UPGRADE_TAG` = newer tag than CMSC; image pullable from cluster; migrate Job must **succeed** |
 | OP-E2E-005b | Koku **downgrade** gating | Yes | `E2E_KOKU_DOWNGRADE_TAG` (default `5432d06`); accepts migrate **success**, or **`UpgradeFailed` → `RecoveryRequired` → explicit recovery → Ready**; **~10–25 min** |
-| OP-E2E-006 | RBAC migrate → rollout | **Skipped** | `E2E_RBAC_UPGRADE_TAG`; `cost-onprem-rbac-api` Deployment |
-| OP-E2E-007 | DB dependency (validation) | Yes | Temporarily sets `database.deploy=false` + unreachable host; needs `{CMSC_NAME}-db-credentials` Secret (or `spec.database.secretName`). Asserts **no upgrade operation** is planned |
-| OP-E2E-008 | Cache dependency (validation) | Yes | Temporarily sets `cache.deploy=false` + unreachable host; creates `{CMSC_NAME}-cache-credentials` if needed (CEL requires `auth.secretName`). Asserts **no upgrade operation** is planned |
-| OP-E2E-007b | Bundled DB pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `database.deploy=true`, `{CMSC_NAME}-database` StatefulSet |
-| OP-E2E-008b | Bundled cache pod loss | **Skipped** | `E2E_BUNDLED_INFRA_PROBE=1`, `cache.deploy=true`, Valkey workload (Deployment by default) |
+| OP-E2E-007 | DB dependency (validation) | Yes | Temporarily sets an unreachable external host; retains the configured database Secret. Asserts **no upgrade operation** is planned |
+| OP-E2E-008 | Cache dependency (validation) | Yes | Temporarily sets an unreachable external host; retains the configured cache authentication settings. Asserts **no upgrade operation** is planned |
 | OP-E2E-009 | Secret rotation | **Skipped** | Blocked on [COST-7694](https://redhat.atlassian.net/browse/COST-7694) |
 
 ### Notes on drift correction (003)
@@ -137,12 +129,9 @@ operator reverted it by waiting for `metadata.generation` to advance again.
 
 ### Notes on dependency tests (007/008)
 
-The primary path simulates **BYOI validation** by patching CMSC to external mode
-with an unreachable hostname. It does **not** require a separate infra namespace.
-
-Scaling bundled Postgres/Valkey to **0 replicas does not flip conditions** — the
-operator treats zero replicas as ready. Use 007b/008b (pod delete) for bundled
-readiness, or the external-probe path above.
+The tests simulate dependency failures by patching the configured external
+hostname to an unreachable value. They do not require a separate infra
+namespace.
 
 While unreachable, OP-E2E-007/008 also assert top-level conditions:
 `Available=False` (`DependencyNotReady`) and `Degraded=True`
@@ -248,8 +237,7 @@ Each `Describe` block sets labels for `-ginkgo.label-filter`:
 | `dependency` | OP-E2E-007, 008, 007b, 008b |
 | `secret-rotation` | OP-E2E-009 (stub) |
 
-The `upgrade` label runs all three migration specs. OP-E2E-006 still **skips**
-unless `E2E_RBAC_UPGRADE_TAG` is set.
+The `upgrade` label runs the two Koku migration specs.
 
 Every filtered run still requires `E2E_CLUSTER=1` (and usually `KUBECTL=oc` on
 OpenShift).
@@ -274,7 +262,7 @@ go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
   -ginkgo.label-filter='dependency' -timeout 30m
 
-# Upgrade label — 005, 005b, and 006 (006 skips without E2E_RBAC_UPGRADE_TAG)
+# Upgrade label — 005 and 005b
 export E2E_KOKU_UPGRADE_TAG=768be82   # must differ from current CMSC Koku tag
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
   -ginkgo.label-filter='upgrade' -timeout 45m

@@ -11,21 +11,13 @@ metadata:
     app.kubernetes.io/name: koku-service-operator
     app.kubernetes.io/managed-by: kustomize
 rules:
-# Discovery: OpenShift ingress domain + default StorageClass.
+# Discovery: OpenShift ingress domain.
 - apiGroups: [config.openshift.io]
   resources: [ingresses]
   verbs: [get]
-- apiGroups: [storage.k8s.io]
-  resources: [storageclasses]
-  # watch required: controller-runtime caches List via informers
-  verbs: [get, list, watch]
 # UI Application Menu entry.
 - apiGroups: [console.openshift.io]
   resources: [consolelinks]
-  verbs: [create, delete, get, patch, update]
-# Kruize workload monitoring. list/watch omitted — SSA Patch; Get for delete.
-- apiGroups: [rbac.authorization.k8s.io]
-  resources: [clusterroles, clusterrolebindings]
   verbs: [create, delete, get, patch, update]
 # NooBaa discovery: read only the named admin Secret in an allowlisted
 # namespace (openshift-storage or noobaa). Not a blanket secrets grant.

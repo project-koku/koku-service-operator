@@ -88,9 +88,10 @@ func TestMigrationExecutionID_DigestPinIgnoresDescriptiveTag(t *testing.T) {
 }
 
 func TestMigrationExecutionID_LegacyRBACSeedReceipt(t *testing.T) {
-	t.Parallel()
+	old := OperatorImage
+	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+	t.Cleanup(func() { OperatorImage = old })
 	cfg := minimalCRForResources("cm", "ns")
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/rbac", Tag: "v1"}
 	current := RBACMigrationJob(cfg, "v1")
 	legacy := current.DeepCopy()
 	delete(legacy.Annotations, MigrationExecutionAnnotation)
@@ -105,11 +106,11 @@ func TestMigrationExecutionID_LegacyRBACSeedReceipt(t *testing.T) {
 }
 
 func TestMigrationJobs_RecordExecutionIdentity(t *testing.T) {
-	t.Parallel()
+	old := OperatorImage
+	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+	t.Cleanup(func() { OperatorImage = old })
 	cfg := minimalCRForResources("cm", "ns")
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "r", Tag: "v1"}
-	cfg.Spec.ROS.Image = costv1alpha1.ImageSpec{Repository: "ros", Tag: "v1"}
-	for _, job := range []*batchv1.Job{MigrationJob(cfg, "v1"), RBACMigrationJob(cfg, "v1"), ROSMigrationJob(cfg, "v1")} {
+	for _, job := range []*batchv1.Job{MigrationJob(cfg, "v1"), RBACMigrationJob(cfg, "v1")} {
 		if got := job.Annotations[MigrationExecutionAnnotation]; len(got) != 64 || got != MigrationExecutionID(job) {
 			t.Errorf("%s execution annotation = %q; expected computed SHA-256", job.Name, got)
 		}
@@ -139,8 +140,7 @@ func TestMigrationExecutionID_IgnoresRuntimeOnlySettings(t *testing.T) {
 			c.Status.DiscoveredConfig = &costv1alpha1.DiscoveredConfig{S3: &costv1alpha1.DiscoveredS3{Endpoint: "https://s3.odf.svc", Bucket: "obc-bucket"}}
 		}},
 		{"cache host", func(c *costv1alpha1.CostManagementServiceConfig) { c.Spec.Cache.Host = "valkey.other.svc" }},
-		{"database host (external)", func(c *costv1alpha1.CostManagementServiceConfig) {
-			c.Spec.Database.Deploy = new(false)
+		{"database host (unreachable)", func(c *costv1alpha1.CostManagementServiceConfig) {
 			c.Spec.Database.Host = "cmsc-e2e-dep-unreachable.invalid"
 		}},
 		{"database port", func(c *costv1alpha1.CostManagementServiceConfig) { c.Spec.Database.Port = 6543 }},
@@ -170,41 +170,53 @@ func TestMigrationExecutionID_UnknownEnvStillCounts(t *testing.T) {
 }
 
 // COST-8548: the database endpoint is an infrastructure pointer, not a schema
-// input. Every migration Job (Koku, ROS, RBAC) must keep its identity when only
-// the host or port moves, while an image change still replays the migration.
+// input. Every migration Job (Koku, RBAC) must keep its identity when only the
+// host or port moves, while an image change still replays the migration. The
+// RBAC Job runs the operator image (rbac-mini), so its "image change" is a change
+// of OperatorImage; the Koku Job's is the application image tag.
 func TestMigrationExecutionID_DatabaseEndpointIsRuntimeOnly(t *testing.T) {
-	t.Parallel()
+	old := OperatorImage
+	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+	t.Cleanup(func() { OperatorImage = old })
+
 	base := minimalCRForResources("cm", "ns")
-	base.Spec.Database.Deploy = new(false)
 	base.Spec.Database.Host = "db-a"
-	base.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/rbac", Tag: "v1"}
-	base.Spec.ROS.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/ros", Tag: "v1"}
-	builders := map[string]func(*costv1alpha1.CostManagementServiceConfig) *batchv1.Job{
-		"koku": func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return MigrationJob(c, "v1") },
-		"ros":  func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return ROSMigrationJob(c, "v1") },
-		"rbac": func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return RBACMigrationJob(c, "v1") },
-	}
-	for name, build := range builders {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			want := MigrationExecutionID(build(base))
+	for _, test := range []struct {
+		name    string
+		build   func(*costv1alpha1.CostManagementServiceConfig) *batchv1.Job
+		reimage func(*costv1alpha1.CostManagementServiceConfig) func()
+	}{
+		{
+			name:  "koku",
+			build: func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return MigrationJob(c, "v1") },
+			reimage: func(c *costv1alpha1.CostManagementServiceConfig) func() {
+				c.Spec.CostManagement.API.Image.Tag = "v2"
+				return func() {}
+			},
+		},
+		{
+			name:  "rbac",
+			build: func(c *costv1alpha1.CostManagementServiceConfig) *batchv1.Job { return RBACMigrationJob(c, "v1") },
+			reimage: func(*costv1alpha1.CostManagementServiceConfig) func() {
+				prior := OperatorImage
+				OperatorImage = "quay.io/project-koku/koku-service-operator:next"
+				return func() { OperatorImage = prior }
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			want := MigrationExecutionID(test.build(base))
 			moved := base.DeepCopy()
 			moved.Spec.Database.Host = "db-b"
 			moved.Spec.Database.Port = 6543
-			if got := MigrationExecutionID(build(moved)); got != want {
+			if got := MigrationExecutionID(test.build(moved)); got != want {
 				t.Fatal("moving the database host/port must not change the migration execution identity")
 			}
-			bundled := base.DeepCopy()
-			bundled.Spec.Database.Deploy = new(true)
-			if got := MigrationExecutionID(build(bundled)); got != want {
-				t.Fatal("switching between bundled and external database must not change the migration execution identity")
-			}
-			retagged := base.DeepCopy()
-			retagged.Spec.CostManagement.API.Image.Tag = "v2"
-			retagged.Spec.RBAC.Image.Tag = "v2"
-			retagged.Spec.ROS.Image.Tag = "v2"
-			if got := MigrationExecutionID(build(retagged)); got == want {
-				t.Fatal("an application image change must still change the migration execution identity")
+			reimaged := base.DeepCopy()
+			restore := test.reimage(reimaged)
+			defer restore()
+			if got := MigrationExecutionID(test.build(reimaged)); got == want {
+				t.Fatal("an image change must still change the migration execution identity")
 			}
 		})
 	}

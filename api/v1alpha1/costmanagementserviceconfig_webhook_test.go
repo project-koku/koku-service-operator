@@ -141,35 +141,3 @@ func TestCostManagementServiceConfigValidate_KeycloakURLProducesSingleError(t *t
 		t.Fatalf("expected exactly one spec.auth.keycloak.url error, got %d: %v", got, err)
 	}
 }
-
-func TestCostManagementServiceConfigValidate_RequiresROSBucketWhenROSEnabled(t *testing.T) {
-	t.Parallel()
-
-	enabled := true
-	cfg := &CostManagementServiceConfig{
-		Spec: CostManagementServiceConfigSpec{
-			Auth: AuthConfig{
-				Keycloak: KeycloakSpec{
-					URL: "https://keycloak.example.com",
-				},
-			},
-			ROS: ROSConfig{Enabled: &enabled},
-			ObjectStorage: ObjectStorageConfig{
-				Endpoint:   "s3.example.com",
-				SecretName: "my-s3-credentials",
-				Buckets: ObjectStorageBucketsSpec{
-					Koku:    "koku-bucket",
-					Ingress: "koku-upload-bucket",
-				},
-			},
-		},
-	}
-
-	err := cfg.validateCostManagementServiceConfig()
-	if err == nil {
-		t.Fatal("expected validation error for missing ros bucket")
-	}
-	if !strings.Contains(err.Error(), "spec.objectStorage.buckets.ros") {
-		t.Fatalf("expected objectStorage.buckets.ros validation error, got %v", err)
-	}
-}

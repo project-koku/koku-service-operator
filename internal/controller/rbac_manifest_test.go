@@ -343,7 +343,7 @@ func TestManagerRole_TierAGrantsTrimmed(t *testing.T) {
 		{"CSV clusterPermissions", csvRules},
 	} {
 		// A1: no namespaced roles/rolebindings grant. (clusterroles/
-		// clusterrolebindings are separate exact strings and stay — Kruize.)
+		// clusterrolebindings are checked separately.)
 		assertNoGrant(t, tc.source, "rbac.authorization.k8s.io", "roles", tc.rules)
 		assertNoGrant(t, tc.source, "rbac.authorization.k8s.io", "rolebindings", tc.rules)
 
@@ -509,7 +509,7 @@ func TestManagerRole_NoClusterScopedResources(t *testing.T) {
 	assertNoClusterScopedResources(t, "manager-role", cr.Rules)
 
 	// Leader-election RoleBinding stays namespaced. Cluster-scoped kinds
-	// (consolelinks, storageclasses, …) must not appear there.
+	// (consolelinks, clusterroles, …) must not appear there.
 	var csv olmCSVInstallPermissions
 	decodeYAMLFile(t, bundleCSVPath(t), &csv)
 	if len(csv.Spec.Install.Spec.Permissions) == 0 {

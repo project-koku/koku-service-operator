@@ -19,9 +19,6 @@ limitations under the License.
 package e2e
 
 import (
-	"fmt"
-	"os"
-
 	. "github.com/onsi/ginkgo/v2"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,11 +32,6 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 	})
 
 	// OP-E2E-007 — external DB probe failure (BYOI validation path).
-	// Works on bundled lab clusters by temporarily setting deploy=false and an
-	// unreachable host. Scaling bundled PostgreSQL to 0 does not flip the
-	// condition: the operator treats 0 replicas as "ready" and only probes
-	// external hosts when deploy=false.
-	//
 	// The database host/port is runtime-only for the migration execution identity
 	// (COST-8548, internal/resources/migration_identity.go), so this injection is a
 	// pure dependency failure: no upgrade operation is planned, koku-api keeps
@@ -90,58 +82,4 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 		assertNoUpgradeOperationPlanned(cmscPlanSettleWait, apiReplicas)
 	})
 
-	// Optional: bundled infrastructure readiness (pod churn), not BYOI validation.
-	// Set E2E_BUNDLED_INFRA_PROBE=1 to run after the primary external-probe tests.
-	It("OP-E2E-007b: bundled database pod loss sets WaitingForDatabase", func() {
-		if os.Getenv("E2E_BUNDLED_INFRA_PROBE") != "1" {
-			Skip("set E2E_BUNDLED_INFRA_PROBE=1 to exercise bundled StatefulSet readiness")
-		}
-		cfg := getCMSC()
-		if !databaseBundledDeployed(cfg) {
-			Skip("database.deploy=false — use OP-E2E-007 external probe test")
-		}
-		stsName := databaseStatefulSetName()
-		if !statefulSetExists(stsName) {
-			Skip("bundled database StatefulSet not found")
-		}
-
-		By("deleting PostgreSQL pod to simulate brief bundled outage")
-		deleteWorkloadPods("statefulset", stsName)
-
-		waitCMSCCondition(
-			costv1alpha1.ConditionDatabaseReady, string(metav1.ConditionFalse), cmscDependencyWait,
-			"WaitingForDatabase",
-		)
-		waitCMSCCondition(
-			costv1alpha1.ConditionDatabaseReady, string(metav1.ConditionTrue), cmscMigrationWait,
-			"DatabaseAvailable",
-		)
-	})
-
-	It("OP-E2E-008b: bundled cache pod loss sets WaitingForCache", func() {
-		if os.Getenv("E2E_BUNDLED_INFRA_PROBE") != "1" {
-			Skip("set E2E_BUNDLED_INFRA_PROBE=1 to exercise bundled cache readiness")
-		}
-		cfg := getCMSC()
-		if !cacheBundledDeployed(cfg) {
-			Skip("cache.deploy=false — use OP-E2E-008 external probe test")
-		}
-		kind := bundledCacheWorkloadKind()
-		name := valkeyWorkloadName()
-		if !bundledWorkloadExists(kind, name) {
-			Skip(fmt.Sprintf("bundled Valkey workload %s/%s not found", kind, name))
-		}
-
-		By("deleting Valkey pod to simulate brief bundled outage (" + kind + ")")
-		deleteWorkloadPods(kind, name)
-
-		waitCMSCCondition(
-			costv1alpha1.ConditionCacheReady, string(metav1.ConditionFalse), cmscDependencyWait,
-			"WaitingForCache",
-		)
-		waitCMSCCondition(
-			costv1alpha1.ConditionCacheReady, string(metav1.ConditionTrue), cmscMigrationWait,
-			"CacheAvailable",
-		)
-	})
 })

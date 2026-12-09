@@ -68,7 +68,7 @@ CronJobs (resumed by the target rollout), scale application Deployments to zero,
 and earlier migration writers to stop. Database/cache infrastructure remains up.
 Target shared configuration is applied after quiescence.
 
-Koku, optional ROS and RBAC migrate/seed Jobs run sequentially. The controller
+Koku and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
 Migration identity includes image, command, database bindings (name and credential
@@ -82,7 +82,7 @@ maintenance. Unknown environment inputs still count.
 The database host and port (`DATABASE_SERVICE_HOST/PORT`, `DATABASE_HOST/PORT`,
 `DB_HOST/PORT`) are infrastructure pointers, not schema inputs (COST-8548; see
 `migrationRuntimeOnlyEnv` in `internal/resources/migration_identity.go`). Editing
-them — a failover, a DNS move, a bundled/external switch, or an unreachable address
+them — a failover, a DNS move, or an unreachable address
 under test — must not plan a quiesced migration upgrade, and restoring the original
 host must not leave one dangling. A change that points the database elsewhere is
 reported by the ordinary dependency gate (`DatabaseReady=False`/`DatabaseUnreachable`,
@@ -138,19 +138,18 @@ restore.
    does not revert manual edits:
    `oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause=true`
 2. **Stop the writers by hand.** Scale every operator-managed application Deployment to
-   zero (the bundled cache and database are not writers) and suspend every
-   operator-managed CronJob, then wait until no application Pod or CronJob-created Job
+   zero and suspend every operator-managed CronJob, then wait until no application Pod or CronJob-created Job
    is running:
 
    ```sh
-   oc -n <ns> scale deploy -l 'app.kubernetes.io/instance=<name>,app.kubernetes.io/component!=cache' --replicas=0
+   oc -n <ns> scale deploy -l app.kubernetes.io/instance=<name> --replicas=0
    oc -n <ns> get cronjob -l app.kubernetes.io/instance=<name> -o name \
      | xargs -r -I{} oc -n <ns> patch {} --type merge -p '{"spec":{"suspend":true}}'
    ```
 
 3. **Restore the database** and verify it (outside the operator).
-4. **Delete the completed migration Job(s)**: `<name>-koku-migrate`, and
-   `<name>-rbac-migrate` and `<name>-ros-migrate` when they exist.
+4. **Delete the completed migration Job(s)**: `<name>-koku-migrate` and
+   `<name>-rbac-migrate`.
 5. **Resume** by removing the pause annotation.
 
 On resume the first pass only plans the replay (`SchemaUpToDate=False`,
@@ -242,16 +241,14 @@ stop-before-start behavior beyond rollout percentages alone.
 The listener installs a SIGTERM handler that uses its normal Python interrupt
 shutdown path; Python running as PID 1 would otherwise ignore the default signal.
 
-Readiness uses application endpoints where available, a local process check for
-the RBAC `--pool=solo` worker (a Celery ping can be blocked while it runs a task),
-and the Listener's `/livez` endpoint so Kafka outages do not stall an image
-rollout. `/livez` checks the listener consumer thread after startup but returns
+Readiness uses application endpoints where available and the Listener's
+`/livez` endpoint so Kafka outages do not stall an image rollout. `/livez`
+checks the listener consumer thread after startup but returns
 success before the application reports ready, so it is not a full startup
 readiness signal. A dependency-independent listener startup-readiness endpoint
-and a verified RBAC worker readiness contract remain open application-image
-integration work.
+remains open application-image integration work.
 Completion checks every enabled application Deployment, including UI, workers,
-Beat and optional ROS: target images, intended replica count, observed generation,
+Beat: target images, intended replica count, observed generation,
 updated/ready/available replicas and old ReplicaSet Pod termination. Zero-replica
 queues must have no remaining active Pods. Percentage settings alone do not
 promise zero downtime; schema maintenance deliberately interrupts service.

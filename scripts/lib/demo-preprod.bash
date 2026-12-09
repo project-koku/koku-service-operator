@@ -25,7 +25,6 @@ patch_operator_dockerfile() {
 # Optional workload image overrides (used by `demo-preprod.sh --crc` for arm64;
 # unset on the amd64/clusterbot path, so the rendered CR is byte-identical there):
 #   DEMO_KOKU_IMAGE / DEMO_KOKU_TAG              koku api + masu
-#   DEMO_RBAC_IMAGE / DEMO_RBAC_TAG              insights-rbac
 #   DEMO_INGRESS_IMAGE / DEMO_INGRESS_TAG        ingress
 #   DEMO_UI_IMAGE / DEMO_UI_TAG                  koku-ui-onprem
 
@@ -73,8 +72,6 @@ text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer
 _overrides = [
     ("DEMO_KOKU_IMAGE",       "repository: quay.io/project-koku/koku"),
     ("DEMO_KOKU_TAG",         'tag: "422f758"'),
-    ("DEMO_RBAC_IMAGE",       "repository: quay.io/project-koku/insights-rbac"),
-    ("DEMO_RBAC_TAG",         'tag: "34e25ed"'),
     ("DEMO_INGRESS_IMAGE",    "repository: quay.io/iop/ingress"),
     ("DEMO_INGRESS_TAG",      'tag: "sha-6dde23d"'),
     ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
@@ -554,9 +551,8 @@ build_operator_image() {
 
 # Print a pass/fail table of the CMSC conditions and exit non-zero when any
 # expected condition is unhealthy. Positive conditions pass on True;
-# Progressing/Degraded pass on False (their healthy state); ROSEnabled is
-# informational (False is expected while ROS is disabled). Absent conditions
-# are reported as MISSING and count as failures.
+# Progressing/Degraded pass on False. Absent required conditions count as
+# failures.
 verify_conditions() {
   local kubectl="${1:?kubectl/oc binary}"
   local namespace="${2:?namespace required}"
@@ -597,10 +593,8 @@ for t in negative:
         row(t, "PASS", "False (%s)" % c.get("reason", ""))
     else:
         row(t, "FAIL", "%s (%s)" % (c.get("status"), c.get("reason", ""))); fails += 1
-# Informational conditions: present in status but explicitly non-gating
-# (RBACWorkerReady per the CRD docs) or contextual (ROSEnabled while ROS is
-# off, CoreServicesReady is a roll-up) — printed, never fatal.
-for _info in ("ROSEnabled", "RBACWorkerReady", "CoreServicesReady"):
+# Informational conditions are non-gating and are printed when present.
+for _info in ("CoreServicesReady",):
     c = conds.get(_info)
     if c is not None:
         row(_info, "INFO", "%s (%s)" % (c.get("status"), c.get("reason", "")))
@@ -825,7 +819,7 @@ recreate_demo_databases() {
   local kubectl="${1:?kubectl/oc binary}"
   local secret_ns="${2:?credentials namespace required}"
   local db_ns="${3:?database namespace required}"
-  local user koku_role rbac_role ros_role kruize_role
+  local user koku_role rbac_role
   user="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.postgres-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   if [[ -z "$user" ]]; then
     # Strict (fork #40): missing credentials are only a clean skip when there
@@ -851,10 +845,8 @@ recreate_demo_databases() {
   fi
   koku_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.koku-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   rbac_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.rbac-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
-  ros_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.ros-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
-  kruize_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.kruize-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   local role
-  for role in "$user" "$koku_role" "$rbac_role" "$ros_role" "$kruize_role"; do
+  for role in "$user" "$koku_role" "$rbac_role"; do
     if [[ ! "$role" =~ ^[a-zA-Z0-9_]+$ ]]; then
       echo "error: unexpected role name in byoi-db-credentials — refusing to run SQL" >&2
       return 1
@@ -882,8 +874,10 @@ recreate_demo_databases() {
 \\c costonprem_koku
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 DROP DATABASE IF EXISTS costonprem_rbac WITH (FORCE); CREATE DATABASE costonprem_rbac OWNER ${rbac_role};
-DROP DATABASE IF EXISTS costonprem_ros WITH (FORCE); CREATE DATABASE costonprem_ros OWNER ${ros_role};
-DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE); CREATE DATABASE costonprem_kruize OWNER ${kruize_role};"
+-- Remove databases created by older ROS-enabled operator demos.
+DROP DATABASE IF EXISTS costonprem_ros WITH (FORCE);
+DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE);
+"
   if ! printf '%s\n%s\n' "$pass" "$sql" | "$kubectl" exec -i -n "$db_ns" deploy/postgresql -- \
       sh -c 'read -r pgpass; PGPASSWORD="$pgpass" psql -U "'"$user"'" -d postgres -v ON_ERROR_STOP=1' >/dev/null 2>&1; then
     echo "error: database drop/recreate failed in ${db_ns}/deploy/postgresql" >&2
