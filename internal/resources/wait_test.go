@@ -9,10 +9,10 @@ func TestWaitForPostgres_UsesDatabaseImage(t *testing.T) {
 	cfg := testCfg()
 	deploy := true
 	cfg.Spec.Database.Deploy = &deploy
-	cfg.Spec.Database.Image.Repository = "quay.io/sclorg/postgresql-16-c10s"
-	cfg.Spec.Database.Image.Tag = "c10s"
+	cfg.Spec.Database.Image.Repository = "quay.io/sclorg/postgresql-16-c9s"
+	cfg.Spec.Database.Image.Tag = "c9s"
 	c := waitForPostgres(cfg, "db.svc", "5432")
-	if c.Image != "quay.io/sclorg/postgresql-16-c10s:c10s" {
+	if c.Image != "quay.io/sclorg/postgresql-16-c9s:c9s" {
 		t.Errorf("bundled wait-for-postgres image = %q", c.Image)
 	}
 	if c.Name != "wait-for-postgres" {
