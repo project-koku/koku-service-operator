@@ -201,10 +201,12 @@ Ginkgo randomizes spec order, so every spec must start from — and leave behind
   operation is parked in `RecoveryRequired`/`RolledBack`, submits a bound `Retry`.
   It is a no-op when the stack is already settled. `AfterSuite` repeats this and
   re-checks the day-one gate, so a run ends on the state it started from.
-- Recovery uses `Retry`, which drains the applications and re-runs only failed or
-  changed migration Jobs (completed, matching receipts are kept); it never edits the
-  database. If the database really needs repair, the recovery times out and the
-  failure is reported instead of being masked.
+- Recovery uses `Retry`; it never edits the database. An image-only `Retry` (no schema
+  mutation recorded, unchanged migration identities, matching completed receipts) goes
+  straight to `RollingOut` with no drain and no Job. Any other `Retry` drains the
+  applications and recreates only failed, missing or changed migration Jobs (completed,
+  matching receipts are kept). If the database really needs repair, the recovery times
+  out and the failure is reported instead of being masked.
 - To clear a stack left held by an aborted run before starting:
 
   ```bash

@@ -2193,3 +2193,102 @@ func TestRetryAfterSchemaRiskDrainsButKeepsCompletedMatchingReceipts(t *testing.
 		}
 	}
 }
+
+// COST-8548: for a HELD operation the receipt-deletion shortcut alone does
+// nothing (reconcile routes to advanceUpgrade, not to the receipt check); the
+// replay needs an operation-bound Retry submitted after the completed Jobs are
+// deleted. With the Jobs deleted the Retry is not image-only (a missing receipt
+// forces a refresh), so it drains, passes Quiescing/Migrating and recreates the
+// Jobs. The contrast: the same held operation with the receipts still in place
+// is image-only and replays nothing. docs/design/application-upgrades.md.
+func TestHeldOperationBoundRetryAfterReceiptDeletionReplaysMigration(t *testing.T) {
+	for _, stage := range []string{cost.UpgradeStageRecoveryRequired, cost.UpgradeStageRolledBack} {
+		hold := func(t *testing.T) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client, []string) {
+			t.Helper()
+			r, cfg, c := lifecyclePlatform(t)
+			driveLifecycle(t, r, cfg, c, "", func() bool {
+				return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+			})
+			receipts := stampJobReceipts(t, c, cfg.Namespace)
+			if len(receipts) == 0 {
+				t.Fatal("precondition: migration receipts must exist")
+			}
+			installed := cfg.Status.Upgrade.Installed
+			// No schema mutation recorded and identical source/target migration
+			// identities: exactly the case where an image-only Retry skips the replay.
+			cfg.Status.Upgrade.Operation = &cost.UpgradeOperation{
+				ID: "held", TargetGeneration: cfg.Generation, Source: installed.DeepCopy(), Target: *installed.DeepCopy(),
+				Stage: stage, StartedAt: metav1.Now(), StageStartedAt: metav1.Now(),
+			}
+			return r, cfg, c, receipts
+		}
+		retry := func(cfg *cost.CostManagementServiceConfig) {
+			cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: "held", RequestID: "retry-1", Action: cost.RecoveryRetry}
+			cfg.Generation++
+		}
+
+		t.Run(stage+"/receipts kept: image-only, nothing replays", func(t *testing.T) {
+			r, cfg, c, receipts := hold(t)
+			retry(cfg)
+			if _, err := r.reconcile(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != cost.UpgradeStageRollingOut || !op.RecoveryImageOnly {
+				t.Fatalf("Retry with matching receipts must be image-only, going straight to RollingOut: %+v", op)
+			}
+			driveLifecycle(t, r, cfg, c, "", func() bool {
+				return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+			})
+			for _, name := range receipts {
+				if !isOriginalReceipt(t, c, cfg.Namespace, name) {
+					t.Fatalf("image-only Retry recreated migration Job %s", name)
+				}
+			}
+		})
+
+		t.Run(stage+"/receipts deleted: bound Retry replays", func(t *testing.T) {
+			r, cfg, c, receipts := hold(t)
+			// Deleting the receipts alone leaves the operation held and replays nothing.
+			for _, name := range receipts {
+				if err := c.Delete(context.Background(), getMigrationJob(t, c, cfg.Namespace, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 3 {
+				if _, err := r.reconcile(context.Background(), cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != stage {
+				t.Fatalf("receipt deletion alone must leave the held operation in %s: %+v", stage, op)
+			}
+			for _, name := range receipts {
+				if jobExists(c, cfg.Namespace, name) {
+					t.Fatalf("migration Job %s was recreated without a bound Retry", name)
+				}
+			}
+
+			retry(cfg)
+			seen := map[string]bool{}
+			driveLifecycle(t, r, cfg, c, "", func() bool {
+				if op := cfg.Status.Upgrade.Operation; op != nil {
+					seen[op.Stage] = true
+					if op.RecoveryImageOnly {
+						t.Fatal("a Retry after the receipts were deleted must not be image-only")
+					}
+				}
+				return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+			})
+			for _, want := range []string{cost.UpgradeStageRecovering, cost.UpgradeStageQuiescing, cost.UpgradeStageMigrating} {
+				if !seen[want] {
+					t.Fatalf("Retry did not pass through %s (saw %v)", want, seen)
+				}
+			}
+			for _, name := range receipts {
+				if isOriginalReceipt(t, c, cfg.Namespace, name) {
+					t.Fatalf("migration Job %s was not recreated", name)
+				}
+			}
+		})
+	}
+}

@@ -179,7 +179,8 @@ are not re-run for a tag that already succeeded, so a database restored from an
 older snapshot is not re-migrated automatically. Stop the application writers
 **before** restoring, then have the operator replay the migrations: see
 [Replaying migrations after a snapshot restore](../design/application-upgrades.md#replaying-migrations-after-a-snapshot-restore-operator-assisted)
-(pause, stop writers, restore, delete receipts, resume).
+(pause, wait for `Paused=True`, stop writers, restore, delete receipts, resume; a held
+upgrade also needs an operation-bound `Retry`).
 
 ## Operator behavior you should plan for
 
