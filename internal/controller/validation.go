@@ -47,11 +47,15 @@ func requiredDBSecretKeys() []string {
 	return keys
 }
 
-// Reasons for a failed TCP probe of an external database or cache. The upgrade
-// lifecycle treats these as transient (transientDatabaseOrCacheDependency).
+// Reasons for external database and cache validation. The upgrade lifecycle
+// treats network failures as transient (transientDatabaseOrCacheDependency).
 const (
-	reasonDatabaseUnreachable = "DatabaseUnreachable"
-	reasonCacheUnreachable    = "CacheUnreachable"
+	reasonDatabaseHostMissing       = "DatabaseHostMissing"
+	reasonDatabaseSecretNameMissing = "DatabaseSecretNameMissing"
+	reasonDatabaseUnreachable       = "DatabaseUnreachable"
+	reasonCacheHostMissing          = "CacheHostMissing"
+	reasonCacheSecretNameMissing    = "CacheSecretNameMissing"
+	reasonCacheUnreachable          = "CacheUnreachable"
 )
 
 // reconcileValidation probes all external dependencies and validates referenced
@@ -65,19 +69,31 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 
 	// --- External DB ---
 	host := resources.DatabaseHost(cfg)
-	port := cfg.Spec.Database.Port
-	if port == 0 {
-		port = 5432
-	}
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	if err := r.probeTCP(addr, validationTimeout); err != nil {
-		msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
+	if strings.TrimSpace(host) == "" {
+		msg := "spec.database.host is required for the external database"
 		r.emitDependencyFailed(cfg, costv1alpha1.ConditionDatabaseReady, msg)
 		r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
-			reasonDatabaseUnreachable, msg)
+			reasonDatabaseHostMissing, msg)
 		allReady = false
-	} else if cfg.Spec.Database.SecretName != "" {
-		if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Database.SecretName, requiredDBSecretKeys()); err != nil {
+	} else if strings.TrimSpace(cfg.Spec.Database.SecretName) == "" {
+		msg := "spec.database.secretName is required for the external database"
+		r.emitDependencyFailed(cfg, costv1alpha1.ConditionDatabaseReady, msg)
+		r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
+			reasonDatabaseSecretNameMissing, msg)
+		allReady = false
+	} else {
+		port := cfg.Spec.Database.Port
+		if port == 0 {
+			port = 5432
+		}
+		addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+		if err := r.probeTCP(addr, validationTimeout); err != nil {
+			msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
+			r.emitDependencyFailed(cfg, costv1alpha1.ConditionDatabaseReady, msg)
+			r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
+				reasonDatabaseUnreachable, msg)
+			allReady = false
+		} else if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Database.SecretName, requiredDBSecretKeys()); err != nil {
 			r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse,
 				"DatabaseSecretInvalid", err.Error())
 			allReady = false
@@ -85,36 +101,47 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 			r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionTrue,
 				"DatabaseReachable", addr)
 		}
-	} else {
-		r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionTrue,
-			"DatabaseReachable", addr)
 	}
 
 	// --- External Cache ---
 	host = resources.CacheHost(cfg)
-	port = cfg.Spec.Cache.Port
-	if port == 0 {
-		port = 6379
-	}
-	addr = net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	if err := r.probeTCP(addr, validationTimeout); err != nil {
-		msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
+	if strings.TrimSpace(host) == "" {
+		msg := "spec.cache.host is required for the external cache"
 		r.emitDependencyFailed(cfg, costv1alpha1.ConditionCacheReady, msg)
 		r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse,
-			reasonCacheUnreachable, msg)
+			reasonCacheHostMissing, msg)
 		allReady = false
-	} else if cfg.Spec.Cache.Auth.SecretName != "" {
-		if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Cache.Auth.SecretName, []string{"redis-password"}); err != nil {
+	} else if cfg.Spec.Cache.Auth.Enabled && strings.TrimSpace(cfg.Spec.Cache.Auth.SecretName) == "" {
+		msg := "spec.cache.auth.secretName is required when cache authentication is enabled"
+		r.emitDependencyFailed(cfg, costv1alpha1.ConditionCacheReady, msg)
+		r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse,
+			reasonCacheSecretNameMissing, msg)
+		allReady = false
+	} else {
+		port := cfg.Spec.Cache.Port
+		if port == 0 {
+			port = 6379
+		}
+		addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+		if err := r.probeTCP(addr, validationTimeout); err != nil {
+			msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
+			r.emitDependencyFailed(cfg, costv1alpha1.ConditionCacheReady, msg)
 			r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse,
-				"CacheSecretInvalid", err.Error())
+				reasonCacheUnreachable, msg)
 			allReady = false
+		} else if cfg.Spec.Cache.Auth.SecretName != "" {
+			if _, err := r.getSecret(ctx, cfg.Namespace, cfg.Spec.Cache.Auth.SecretName, []string{"redis-password"}); err != nil {
+				r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse,
+					"CacheSecretInvalid", err.Error())
+				allReady = false
+			} else {
+				r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue,
+					"CacheReachable", addr)
+			}
 		} else {
 			r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue,
 				"CacheReachable", addr)
 		}
-	} else {
-		r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue,
-			"CacheReachable", addr)
 	}
 
 	// --- Kafka (always external; non-blocking) ---

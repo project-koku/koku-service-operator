@@ -187,7 +187,7 @@ func TestS3TLSRejectionAndRecovery(t *testing.T) {
 			cfg.Spec.ObjectStorage.Endpoint = step.host
 			cfg.Spec.ObjectStorage.CACertSecretName = step.caName
 			deny.Store(step.deny)
-			result, err := r.reconcileValidation(context.Background(), cfg)
+			result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 			if err != nil || !result.IsZero() {
 				t.Fatalf("nonblocking S3 validation: result=%+v err=%v", result, err)
 			}
@@ -229,7 +229,7 @@ func TestOIDCTLSRejectionAndRecovery(t *testing.T) {
 		t.Run(step.name, func(t *testing.T) {
 			cfg.Spec.Auth.Keycloak.URL = step.endpoint
 			cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = step.caName
-			result, err := r.reconcileValidation(context.Background(), cfg)
+			result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 			if err != nil || !result.IsZero() {
 				t.Fatalf("nonblocking OIDC validation: result=%+v err=%v", result, err)
 			}

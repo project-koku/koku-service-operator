@@ -108,7 +108,7 @@ func reconcileStorageForBuckets(t *testing.T, listStatus int, bucketStatuses map
 	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	return findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
 }
 
@@ -187,7 +187,7 @@ func TestReconcileValidation_S3ListBucketsReachable(t *testing.T) {
 	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestReconcileValidation_S3IngressBucketOnlyDoesNotPass(t *testing.T) {
 	cfg.Spec.ObjectStorage.Buckets.Ingress = "uploads-only"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
 	if found == nil || found.Status != metav1.ConditionFalse {
@@ -265,7 +265,7 @@ func TestReconcileValidation_S3ListBucketsUnreachableNonBlocking(t *testing.T) {
 	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestReconcileValidation_S3ListBucketsDiscovered(t *testing.T) {
 	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
 	if found == nil || found.Status != metav1.ConditionTrue || found.Reason != "StorageBucketsAccessible" {
@@ -343,7 +343,7 @@ func TestReconcileValidation_S3CACertSecretMissing(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
 	if found == nil || found.Status != metav1.ConditionFalse {
@@ -375,7 +375,7 @@ func TestReconcileValidation_S3CACertInvalidPEM(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret), badCASecret)
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
 	if found == nil || found.Status != metav1.ConditionFalse {
@@ -403,7 +403,7 @@ func TestReconcileValidation_S3InsecureSkipVerifyBypassesCACert(t *testing.T) {
 	cfg.Spec.ObjectStorage.CACertSecretName = "stale-ca-that-does-not-exist"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
 	if found == nil || found.Status != metav1.ConditionTrue {
@@ -440,7 +440,7 @@ func TestReconcileValidation_S3CACertValid(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret), caSecret)
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)
 	if found == nil || found.Status != metav1.ConditionTrue {

@@ -39,13 +39,20 @@ func upgradeFixture(t *testing.T) (*CostManagementServiceConfigReconciler, *cost
 	// Upgrade-state tests model reachable external infrastructure. Dependency
 	// probe failure behavior is covered independently in validation tests.
 	r.dependencyProbe = func(string, time.Duration) error { return nil }
+	cfg.Spec.Database.Host = "postgresql.example.test"
+	cfg.Spec.Database.SecretName = testDBSecret
+	cfg.Spec.Cache.Host = "valkey.example.test"
 	cfg.Spec.Upgrade.ImagePolicy = "FollowOperator"
 	bundle := mustCurrentReleaseBundle()
 	if err := bundle.Resolve(cfg); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Status.Upgrade.Installed = applicationRevision(cfg, bundle)
-	c := fake.NewClientBuilder().WithScheme(r.Scheme).WithStatusSubresource(cfg, &batchv1.Job{}, &appsv1.Deployment{}).WithInterceptorFuncs(ssaCreateOrUpdate()).Build()
+	databaseSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: cfg.Namespace},
+		Data:       costOnlyDBSecretData(),
+	}
+	c := fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(databaseSecret).WithStatusSubresource(cfg, &batchv1.Job{}, &appsv1.Deployment{}).WithInterceptorFuncs(ssaCreateOrUpdate()).Build()
 	r.Client = c
 	r.APIReader = c
 	r.Recorder = record.NewFakeRecorder(100)
@@ -599,6 +606,7 @@ func lifecyclePlatform(t *testing.T) (*CostManagementServiceConfigReconciler, *c
 	r.APIReader = c
 	for _, secret := range []*corev1.Secret{
 		{ObjectMeta: metav1.ObjectMeta{Name: resources.NameUIOAuthClientSecret(cfg), Namespace: cfg.Namespace}, Data: map[string][]byte{"client-id": []byte("id"), "client-secret": []byte("secret")}},
+		{ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: cfg.Namespace}, Data: costOnlyDBSecretData()},
 		{ObjectMeta: metav1.ObjectMeta{Name: "test-s3", Namespace: cfg.Namespace}, Data: map[string][]byte{"access-key": []byte("key"), "secret-key": []byte("secret")}},
 	} {
 		if err := c.Create(context.Background(), secret); err != nil {

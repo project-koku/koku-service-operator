@@ -129,7 +129,8 @@ type GlobalConfig struct {
 // +kubebuilder:validation:XValidation:rule="size(self.host) > 0 && size(self.secretName) > 0",message="host and secretName are required for the external database"
 type DatabaseConfig struct {
 	// Host for the externally managed PostgreSQL instance.
-	Host string `json:"host,omitempty"`
+	// +kubebuilder:validation:Required
+	Host string `json:"host"`
 	// +kubebuilder:default:=5432
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
@@ -140,7 +141,8 @@ type DatabaseConfig struct {
 
 	// Name of an existing Secret containing credentials for the external database.
 	// Required keys are koku-user and koku-password.
-	SecretName string `json:"secretName,omitempty"`
+	// +kubebuilder:validation:Required
+	SecretName string `json:"secretName"`
 }
 
 // -----------------------------------------------------------------------------
@@ -150,7 +152,8 @@ type DatabaseConfig struct {
 // +kubebuilder:validation:XValidation:rule="size(self.host) > 0 && (!has(self.auth) || !has(self.auth.enabled) || !self.auth.enabled || (has(self.auth.secretName) && size(self.auth.secretName) > 0))",message="host is required; auth.secretName is required when cache authentication is enabled"
 type CacheConfig struct {
 	// Host for the externally managed Redis/Valkey instance.
-	Host string `json:"host,omitempty"`
+	// +kubebuilder:validation:Required
+	Host string `json:"host"`
 	// +kubebuilder:default:=6379
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
@@ -571,10 +574,12 @@ type CostManagementServiceConfigSpec struct {
 	// Profile selects a validated workload sizing tier (small, medium, large, xlarge).
 	// Explicit per-component fields in the spec always override profile values.
 	// +kubebuilder:default:=small
-	Profile        Profile              `json:"profile,omitempty"`
-	Global         GlobalConfig         `json:"global,omitempty"`
-	Database       DatabaseConfig       `json:"database,omitempty"`
-	Cache          CacheConfig          `json:"cache,omitempty"`
+	Profile Profile      `json:"profile,omitempty"`
+	Global  GlobalConfig `json:"global,omitempty"`
+	// +kubebuilder:validation:Required
+	Database DatabaseConfig `json:"database"`
+	// +kubebuilder:validation:Required
+	Cache          CacheConfig          `json:"cache"`
 	Kafka          KafkaConfig          `json:"kafka,omitempty"`
 	ObjectStorage  ObjectStorageConfig  `json:"objectStorage,omitempty"`
 	Auth           AuthConfig           `json:"auth,omitempty"`

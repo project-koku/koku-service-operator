@@ -265,6 +265,8 @@ spec:
                       enabled:
                         type: boolean
                     type: object
+                required:
+                - host
                 type: object
                 x-kubernetes-validations:
                 - message: host is required; auth.secretName is required when cache
@@ -1330,6 +1332,9 @@ spec:
                     - verify-ca
                     - verify-full
                     type: string
+                required:
+                - host
+                - secretName
                 type: object
                 x-kubernetes-validations:
                 - message: host and secretName are required for the external database
@@ -2061,6 +2066,9 @@ spec:
                     minimum: 60
                     type: integer
                 type: object
+            required:
+            - cache
+            - database
             type: object
             x-kubernetes-validations:
             - message: spec.auth.keycloak.url is required (JWKS fetch URL); operator

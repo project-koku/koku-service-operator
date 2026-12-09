@@ -262,6 +262,78 @@ func newValidationReconciler(t *testing.T, objs ...client.Object) *CostManagemen
 	}
 }
 
+func TestReconcileValidation_RequiresExternalDatabaseAndCacheConfig(t *testing.T) {
+	databaseSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: testNamespace},
+		Data:       costOnlyDBSecretData(),
+	}
+	tests := []struct {
+		name      string
+		condition string
+		reason    string
+		mutate    func(*costv1alpha1.CostManagementServiceConfig)
+	}{
+		{
+			name:      "database host missing",
+			condition: costv1alpha1.ConditionDatabaseReady,
+			reason:    "DatabaseHostMissing",
+			mutate: func(cfg *costv1alpha1.CostManagementServiceConfig) {
+				cfg.Spec.Database.Host = ""
+			},
+		},
+		{
+			name:      "database Secret name missing",
+			condition: costv1alpha1.ConditionDatabaseReady,
+			reason:    "DatabaseSecretNameMissing",
+			mutate: func(cfg *costv1alpha1.CostManagementServiceConfig) {
+				cfg.Spec.Database.SecretName = ""
+			},
+		},
+		{
+			name:      "cache host missing",
+			condition: costv1alpha1.ConditionCacheReady,
+			reason:    "CacheHostMissing",
+			mutate: func(cfg *costv1alpha1.CostManagementServiceConfig) {
+				cfg.Spec.Cache.Host = ""
+			},
+		},
+		{
+			name:      "cache authentication Secret name missing",
+			condition: costv1alpha1.ConditionCacheReady,
+			reason:    "CacheSecretNameMissing",
+			mutate: func(cfg *costv1alpha1.CostManagementServiceConfig) {
+				cfg.Spec.Cache.Auth.Enabled = true
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &costv1alpha1.CostManagementServiceConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
+				Spec: costv1alpha1.CostManagementServiceConfigSpec{
+					Database: costv1alpha1.DatabaseConfig{Host: localHost, SecretName: testDBSecret},
+					Cache:    costv1alpha1.CacheConfig{Host: localHost},
+				},
+			}
+			tt.mutate(cfg)
+
+			r := newValidationReconciler(t, databaseSecret)
+			result, err := r.reconcileValidation(context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if result.RequeueAfter == 0 {
+				t.Fatal("expected invalid external dependency configuration to block reconciliation")
+			}
+			condition := findCondition(cfg.Status.Conditions, tt.condition)
+			if condition == nil || condition.Status != metav1.ConditionFalse || condition.Reason != tt.reason {
+				t.Fatalf("%s = %+v, want False with reason %q", tt.condition, condition, tt.reason)
+			}
+		})
+	}
+}
+
 func listenLocalTCP(t *testing.T) *net.TCPListener {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -285,12 +357,20 @@ func TestReconcileValidation_ExternalInfraWithoutKafka(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !result.IsZero() {
-		t.Errorf("expected zero result (no external deps to probe), got %+v", result)
+		t.Errorf("expected zero result (external DB/cache ready; Kafka is non-blocking), got %+v", result)
+	}
+	dbCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDatabaseReady)
+	if dbCond == nil || dbCond.Status != metav1.ConditionTrue {
+		t.Errorf("expected external DatabaseReady=True, got %+v", dbCond)
+	}
+	cacheCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionCacheReady)
+	if cacheCond == nil || cacheCond.Status != metav1.ConditionTrue {
+		t.Errorf("expected unauthenticated external CacheReady=True, got %+v", cacheCond)
 	}
 	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
 	if kCond == nil || kCond.Status != metav1.ConditionFalse || kCond.Reason != "KafkaBootstrapMissing" {
@@ -315,7 +395,7 @@ func TestReconcileValidation_ExternalDBReachable(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -342,7 +422,7 @@ func TestReconcileValidation_ExternalDBUnreachable(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -386,7 +466,7 @@ func TestReconcileValidation_ExternalDatabaseReachability(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -419,7 +499,7 @@ func TestReconcileValidation_ExternalCacheUnreachable_SetsAvailableDegraded(t *t
 	cfg.Status.Phase = costv1alpha1.PhaseReady
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -467,7 +547,7 @@ func TestReconcileValidation_KafkaReachable(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -491,7 +571,7 @@ func TestReconcileValidation_KafkaUnreachableNonBlocking(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -512,7 +592,7 @@ func TestReconcileValidation_MissingKeycloakURLSetsAuthConditionFalse(t *testing
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -548,7 +628,7 @@ func TestReconcileValidation_KafkaTopicMissingNonBlocking(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -584,7 +664,7 @@ func TestReconcileValidation_KafkaUnknownTopicIsTopicMissing(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -614,7 +694,7 @@ func TestReconcileValidation_KafkaSASLSecretInvalid(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -655,7 +735,7 @@ func TestReconcileValidation_KafkaSASLPlainWithoutTLSRejected(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t, saslSecret)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -695,7 +775,7 @@ func TestReconcileValidation_KafkaTLSCACertInvalid(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t, badCASecret)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -733,7 +813,7 @@ func TestReconcileValidation_OIDCJWKS(t *testing.T) {
 			cfg.Spec.Auth.Keycloak.URL = srv.URL
 
 			r := newValidationReconciler(t)
-			result, err := r.reconcileValidation(context.Background(), cfg)
+			result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -758,7 +838,7 @@ func TestReconcileValidation_OIDCEmptyURLSetsConfigMissing(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -798,7 +878,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		}
 
 		r := newValidationReconciler(t, caSecret)
-		if _, err := r.reconcileValidation(context.Background(), cfg); err != nil {
+		if _, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAuthReady)
@@ -816,7 +896,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "missing-ca"
 
 		r := newValidationReconciler(t)
-		if _, err := r.reconcileValidation(context.Background(), cfg); err != nil {
+		if _, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAuthReady)
@@ -838,7 +918,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		}
 
 		r := newValidationReconciler(t, caSecret)
-		if _, err := r.reconcileValidation(context.Background(), cfg); err != nil {
+		if _, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAuthReady)
@@ -862,7 +942,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = true
 
 		r := newValidationReconciler(t)
-		if _, err := r.reconcileValidation(context.Background(), cfg); err != nil {
+		if _, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAuthReady)
@@ -931,7 +1011,7 @@ func TestReconcileValidation_DBSecretMissingKeys(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t, secret)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -987,7 +1067,7 @@ func TestReconcileValidation_DBSecretRequiresApplicationKeys(t *testing.T) {
 	}
 
 	r := newValidationReconciler(t, secret)
-	result, err := r.reconcileValidation(context.Background(), cfg)
+	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1033,7 +1113,7 @@ func TestReconcileValidationChecksS3Secret(t *testing.T) {
 
 	r := newValidationReconciler(t, incomplete)
 
-	_, _ = r.reconcileValidation(context.Background(), cfg)
+	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
 	// After the fix, StorageReady=False with StorageSecretInvalid reason must be set.
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionStorageReady)

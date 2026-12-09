@@ -5,6 +5,7 @@ import (
 	"net"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/record"
@@ -30,7 +31,7 @@ func byoiCfg(dbPort, cachePort int32) *costv1alpha1.CostManagementServiceConfig 
 	return &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Host: localHost, Port: dbPort},
+			Database: costv1alpha1.DatabaseConfig{Host: localHost, Port: dbPort, SecretName: testDBSecret},
 			Cache:    costv1alpha1.CacheConfig{Host: localHost, Port: cachePort},
 		},
 	}
@@ -39,8 +40,13 @@ func byoiCfg(dbPort, cachePort int32) *costv1alpha1.CostManagementServiceConfig 
 func newInfraEventsReconciler(t *testing.T) *CostManagementServiceConfigReconciler {
 	t.Helper()
 	scheme := testScheme(t)
+	databaseSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testDBSecret, Namespace: testNamespace},
+		Data:       costOnlyDBSecretData(),
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(databaseSecret).Build()
 	return &CostManagementServiceConfigReconciler{
-		Client:   fake.NewClientBuilder().WithScheme(scheme).Build(),
+		Client:   c,
 		Scheme:   scheme,
 		Recorder: record.NewFakeRecorder(100),
 	}
