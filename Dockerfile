@@ -35,10 +35,10 @@ RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -tags=no_openssl,na
 RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -tags=no_openssl,nativefips -o /tmp/wait-for ./cmd/wait-for/
 RUN go version -m /tmp/manager /tmp/wait-for
 
-# Build rbac-mini at a pinned commit for spec.rbac.backend: go (COST-8610).
-# Same FIPS contract as manager/wait-for (RH go-toolset 1.26 + GOTOOLCHAIN=local).
-# Mini go.mod must be <= builder Go (1.26.x) and include native FIPS
-# (cmd/rbac-go/fips.go). How to bump: docs/development/rbac-backend-go.md.
+# Build rbac-mini at a pinned commit for the operator-managed RBAC service.
+# Same FIPS contract as manager/wait-for (RH go-toolset 1.27 + GOTOOLCHAIN=local).
+# Mini go.mod must be <= builder Go (1.27.x) and include native FIPS
+# (cmd/rbac-go/fips.go). How to bump: docs/development/rbac-mini.md.
 #
 # Optional local override: `make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini`
 # stages sources into rbac-mini-src/ and skips git clone.
@@ -52,11 +52,11 @@ ENV CGO_ENABLED=0 \
 ARG TARGETOS
 ARG TARGETARCH
 ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
-# Pin: rbac-mini main after COST-8184 seed roles (PR #9). The previous pin
-# 2f4ba4f (PR #2 / COST-8610) became unreachable when rbac-mini's history was
-# rewritten, so fresh clones cannot check it out — keep this at a commit
-# reachable from a branch.
-ARG RBAC_MINI_REF=002253b401b788b5f0635df263b6ca8ff5ccbc96
+# Pin includes COST-8231's Sources administrator bootstrap (PR #10) and the
+# org-admin write authorization fix (PR #17). rbac-mini PR #19 merged as
+# 2083d1c; this pin predates it. Updating the pin and testing role permissions
+# remains a separate operator follow-up.
+ARG RBAC_MINI_REF=981142bcbade2e2860f89016c4a2bd9eaf1e67e6
 
 # Makefile always creates rbac-mini-src/ (local tree or .gitkeep placeholder).
 # Local tree has go.mod → build that. Otherwise clone the pin into a fresh dir

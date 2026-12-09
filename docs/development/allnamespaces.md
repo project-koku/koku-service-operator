@@ -11,7 +11,7 @@ CatalogSource, Subscription, or ClusterExtension.
 | Informer cache | **Every** namespace unless `WATCH_NAMESPACE` is set |
 | CMSC / operands | `metadata.namespace` of each `CostManagementServiceConfig` (`cfg.Namespace`) |
 | BYOI infra (Postgres, Kafka, MinIO, …) | May live in **other** namespaces; connect via CR fields — do **not** own them |
-| Cluster-scoped exceptions | StorageClass / OpenShift Ingress discovery, ConsoleLink, Kruize ClusterRole/Binding, and a narrow `get` on Secret `noobaa-admin` (`spec.objectStorage.noobaaNamespace`: `openshift-storage` or `noobaa` only) |
+| Cluster-scoped exceptions | OpenShift Ingress discovery, ConsoleLink, and a narrow `get` on Secret `noobaa-admin` (`spec.objectStorage.noobaaNamespace`: `openshift-storage` or `noobaa` only) |
 
 Install vs watch are independent. Putting the operator pod in `cost-onprem`
 does not pin watch. A CMSC in another namespace still reconciles.
@@ -28,7 +28,7 @@ both use AllNamespaces. Do not add OperatorConditions. Do not set
   is needed over a namespaced RoleBinding) is exercised by the cross-namespace
   envtest in `internal/controller/cross_namespace_test.go`.
 - **`manager-cluster-role` + ClusterRoleBinding** — the cluster exceptions
-  above (including `storageclasses` `get;list;watch`, and `secrets` get with
+  above (including `secrets` get with
   `resourceNames: [noobaa-admin]`). Not a blanket extra Secrets grant beyond
   `manager-role`.
 - Leader election stays a namespaced RoleBinding in the operator install NS.
@@ -99,8 +99,8 @@ in `internal/controller/rbac_manifest_test.go` so the grant cannot silently wide
 
 ## Local / CRC (out-of-cluster)
 
-Works when the CR uses addresses reachable from your laptop (bundled DB/cache
-on CRC, or port-forwards). A laptop run **must** pin the cache with `NAMESPACE`
+Works when the CR uses external dependency addresses reachable from your laptop
+(for example, forwarded ports or externally reachable endpoints). A laptop run **must** pin the cache with `NAMESPACE`
 (or `WATCH_NAMESPACE`) so it does not list the whole cluster through your
 kubeconfig. The manager **fails closed** here: out-of-cluster with neither set,
 it refuses to start rather than defaulting to AllNamespaces — so the bare

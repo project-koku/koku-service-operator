@@ -2,7 +2,7 @@
 Kubernetes resource patching, PostgreSQL stats, and statistics helpers
 for performance tests.
 
-Shared by test_valkey_eviction.py, test_db_resource_sweep.py,
+Shared by test_valkey_eviction.py, test_database_load.py,
 test_celery_scaling.py, and test_api_latency.py.
 """
 

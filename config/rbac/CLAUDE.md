@@ -21,7 +21,7 @@ and must not be required for CatalogSource.
 2. Verify `role.yaml` has **no cluster-scoped resources**:
 
 ```bash
-grep -E 'consolelinks|clusterroles|clusterrolebindings|ingresses|storageclasses|noobaa-admin' config/rbac/role.yaml
+grep -E 'consolelinks|clusterroles|clusterrolebindings|ingresses|noobaa-admin' config/rbac/role.yaml
 ```
 
 This must return nothing. If it does, the marker belongs in

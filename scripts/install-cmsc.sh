@@ -1125,11 +1125,10 @@ deploy_helm_chart() {
     local project_root
     project_root="$(cd "${SCRIPT_DIR}/.." && pwd)"
     local crd_name="costmanagementserviceconfigs.service.costmanagement.openshift.io"
-    # This flow is turnkey: it grants anyuid for bundled DB/cache pods and only
-    # patches issuerURL. Use the community (turnkey) sample, not the BYOI default
-    # template — the default is admission-rejected unedited (empty
-    # auth.keycloak.url) and expects external DB/cache/S3, which this flow never
-    # configures. Community is admission-valid and bundles DB/cache + ODF discovery.
+    # This operator flow uses the public-image community sample with external
+    # PostgreSQL/Valkey endpoints. Provision those services and their Secrets
+    # before applying the sample; the operator does not own database/cache
+    # workloads.
     local sample="${project_root}/config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml"
 
     # Operator install NS matches config/default kustomize (`make deploy`),
@@ -1173,10 +1172,6 @@ deploy_helm_chart() {
         echo_error "CMSC sample not found: $sample"
         return 1
     fi
-
-    # TODO: remove anyuid SCC grant after operator sets compatible securityContext for bundled DB/cache (fsGroup 26 / PodSecurity)
-    echo_info "Granting anyuid SCC for bundled DB/cache pods"
-    oc adm policy add-scc-to-user anyuid -z default -n "${NAMESPACE:-cost-onprem}" 2>/dev/null || true
 
     # Normalize name/namespace to this install's target so the issuerURL patch
     # below matches the applied object (the sample carries its own metadata).

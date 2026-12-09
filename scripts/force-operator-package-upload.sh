@@ -115,7 +115,7 @@ EOF
         echo ""
         return 1
     else
-        echo "   User Workload Monitoring is required for ROS metrics collection."
+        echo "   User Workload Monitoring is required for custom metrics collection."
         echo "   Without it, ServiceMonitors are created but no metrics are scraped."
         echo ""
         echo "   To enable, either:"
@@ -193,8 +193,6 @@ if [[ "$UPLOAD_STATUS" == *"202"* ]]; then
   echo ""
   echo "Next steps:"
   echo "  1. Check ingress logs: kubectl logs -n cost-onprem -l app.kubernetes.io/component=ingress -c ingress --tail=50"
-  echo "  2. Check processor logs: kubectl logs -n cost-onprem -l app.kubernetes.io/component=ros-processor --tail=50"
-  echo "  3. Check Kruize logs: kubectl logs -n cost-onprem -l app.kubernetes.io/component=ros-optimization --tail=50"
 else
   echo "⚠️  Upload may have failed or is still in progress."
   echo ""

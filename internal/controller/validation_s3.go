@@ -117,8 +117,8 @@ func requiredStorageBuckets(cfg *costv1alpha1.CostManagementServiceConfig) ([]st
 		return nil, fmt.Errorf("spec.objectStorage.buckets.koku is required unless discovery resolves the primary Koku bucket")
 	}
 
-	buckets := make([]string, 0, 3)
-	seen := make(map[string]struct{}, 3)
+	buckets := make([]string, 0, 2)
+	seen := make(map[string]struct{}, 2)
 	add := func(bucket string) {
 		bucket = strings.TrimSpace(bucket)
 		if bucket == "" {
@@ -135,13 +135,6 @@ func requiredStorageBuckets(cfg *costv1alpha1.CostManagementServiceConfig) ([]st
 	// Ingress inherits the Koku bucket unless explicitly overridden, so this is
 	// non-empty whenever koku resolves; add() dedups the shared-bucket case.
 	add(resources.S3IngressBucket(cfg))
-	if costv1alpha1.ROSEnabled(cfg) {
-		rosBucket := strings.TrimSpace(resources.S3ROSBucket(cfg))
-		if rosBucket == "" {
-			return nil, fmt.Errorf("spec.objectStorage.buckets.ros is required when ros.enabled is true")
-		}
-		add(rosBucket)
-	}
 	return buckets, nil
 }
 

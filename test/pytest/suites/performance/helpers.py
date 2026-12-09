@@ -86,12 +86,6 @@ class PerfTestConfig:
     timeout_summary_tables: int = field(
         default_factory=lambda: int(os.environ.get("PERF_TIMEOUT_SUMMARY", "600"))
     )
-    timeout_kruize_experiments: int = field(
-        default_factory=lambda: int(os.environ.get("PERF_TIMEOUT_KRUIZE", "300"))
-    )
-    timeout_kruize_recommendations: int = field(
-        default_factory=lambda: int(os.environ.get("PERF_TIMEOUT_RECOMMENDATIONS", "600"))
-    )
     memory_growth_daily_percent_max: float = field(
         default_factory=lambda: float(os.environ.get("PERF_MEMORY_GROWTH_MAX", "5.0"))
     )
@@ -126,32 +120,6 @@ def get_profile_timeout_multiplier(profile_name: str) -> float:
 def get_timeout_for_profile(base_timeout: int, profile_name: str) -> int:
     """Calculate timeout adjusted for profile size."""
     return int(base_timeout * get_profile_timeout_multiplier(profile_name))
-
-
-# ---------------------------------------------------------------------------
-# Kruize Credentials
-# ---------------------------------------------------------------------------
-
-@dataclass
-class KruizeCredentials:
-    """Kruize database credentials for ROS tests."""
-
-    user: str
-    password: str
-    database: str = "costonprem_kruize"
-
-    @classmethod
-    def from_secret(cls, namespace: str, secret_name: str) -> Optional["KruizeCredentials"]:
-        """Load credentials from Kubernetes secret."""
-        from utils import get_secret_value
-
-        user = get_secret_value(namespace, secret_name, "kruize-user")
-        password = get_secret_value(namespace, secret_name, "kruize-password")
-
-        if not user or not password:
-            return None
-
-        return cls(user=user, password=password)
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +508,7 @@ def generate_and_upload_data(
                 ["nise", "report", "ocp",
                  "--static-report-file", yaml_path,
                  "--ocp-cluster-id", cluster_id,
-                 "-w", "--ros-ocp-info"],
+                 "-w"],
                 capture_output=True, text=True, timeout=600, cwd=nise_output,
             )
 
@@ -549,7 +517,6 @@ def generate_and_upload_data(
 
             csv_files = list(Path(nise_output).rglob("*.csv"))
             pod_usage_files = [str(f) for f in csv_files if "pod_usage" in f.name.lower()]
-            ros_usage_files = [str(f) for f in csv_files if "ros_usage" in f.name.lower() or "resource_" in f.name.lower()]
             node_label_files = [str(f) for f in csv_files if "node_label" in f.name.lower()]
             namespace_label_files = [str(f) for f in csv_files if "namespace_label" in f.name.lower()]
         else:
@@ -557,17 +524,15 @@ def generate_and_upload_data(
                 cluster_id, start_date, end_date, temp_dir, config
             )
             pod_usage_files = files.get("pod_usage_files", [])
-            ros_usage_files = files.get("ros_usage_files", [])
             node_label_files = files.get("node_label_files", [])
             namespace_label_files = files.get("namespace_label_files", [])
 
         gen_duration = time.time() - gen_start
-        total_files = len(pod_usage_files) + len(ros_usage_files)
+        total_files = len(pod_usage_files)
 
         package_start = time.time()
         package_path = create_upload_package_from_files(
             pod_usage_files=pod_usage_files,
-            ros_usage_files=ros_usage_files,
             cluster_id=cluster_id,
             start_date=start_date,
             end_date=end_date,

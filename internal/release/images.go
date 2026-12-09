@@ -19,11 +19,6 @@ import (
 //go:embed images.json
 var shipped []byte
 
-const (
-	kruizeImage = "kruize"
-	rosImage    = "ros"
-)
-
 type Bundle map[string]string
 
 // EnvPrefix follows the OLM convention for operand images: release key
@@ -88,7 +83,7 @@ func parseBundle(data []byte) (Bundle, error) {
 }
 
 func (b Bundle) validate(source string) error {
-	for _, key := range []string{"gateway", "ingress", "koku", kruizeImage, "oauthProxy", "rbac", rosImage, "ui"} {
+	for _, key := range []string{"gateway", "ingress", "koku", "oauthProxy", "ui"} {
 		ref, ok := b[key]
 		if !ok {
 			return fmt.Errorf("%s is missing required image %q", source, key)
@@ -123,9 +118,6 @@ func (b Bundle) Resolve(cfg *costv1alpha1.CostManagementServiceConfig) error {
 			}
 			continue
 		}
-		if (key == rosImage || key == kruizeImage) && !costv1alpha1.ROSEnabled(cfg) {
-			continue
-		}
 		resolved, err := ParseImage(b[key])
 		if err != nil {
 			return fmt.Errorf("release bundle %s: %w", key, err)
@@ -157,8 +149,7 @@ func ParseImage(ref string) (costv1alpha1.ImageSpec, error) {
 // External infrastructure and development-only database/cache images are separate.
 func ImageFields(cfg *costv1alpha1.CostManagementServiceConfig) map[string]*costv1alpha1.ImageSpec {
 	return map[string]*costv1alpha1.ImageSpec{
-		"koku": &cfg.Spec.CostManagement.API.Image, "rbac": &cfg.Spec.RBAC.Image,
-		rosImage: &cfg.Spec.ROS.Image, kruizeImage: &cfg.Spec.Kruize.Image,
+		"koku":    &cfg.Spec.CostManagement.API.Image,
 		"ingress": &cfg.Spec.Ingress.Image, "gateway": &cfg.Spec.Auth.Envoy.Image,
 		"ui": &cfg.Spec.UI.App.Image, "oauthProxy": &cfg.Spec.UI.OAuthProxy.Image,
 	}
@@ -171,9 +162,6 @@ var compatibleSources []byte
 // pins. A release ID alone must not certify arbitrary explicit overrides.
 func (b Bundle) Matches(cfg *costv1alpha1.CostManagementServiceConfig) bool {
 	for key, image := range ImageFields(cfg) {
-		if (key == rosImage || key == kruizeImage) && !costv1alpha1.ROSEnabled(cfg) {
-			continue
-		}
 		ref, ok := resources.ImageRef(*image)
 		if !ok || ref != b[key] {
 			return false

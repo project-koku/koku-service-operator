@@ -96,7 +96,6 @@ func TestDefaultSampleResolvesFromRelease(t *testing.T) {
 	if cfg.Spec.Upgrade.ImagePolicy != cost.ImagePolicyFollowOperator {
 		t.Fatalf("default sample imagePolicy = %q, want FollowOperator", cfg.Spec.Upgrade.ImagePolicy)
 	}
-	// rbac, ros and kruize pins leave with those components (PR #259).
 	for path, image := range map[string]cost.ImageSpec{
 		"spec.costManagement.api.image":  cfg.Spec.CostManagement.API.Image,
 		"spec.costManagement.masu.image": cfg.Spec.CostManagement.Masu.Image,
@@ -195,10 +194,6 @@ func TestResolveImageOwnership(t *testing.T) {
 	if cfg.Spec.CostManagement.Masu.Image.Repository != "" {
 		t.Fatal("omitted Masu must inherit the effective API image")
 	}
-	cfg.Spec.RBAC.Image = cost.ImageSpec{Repository: "partial"}
-	if err := mustCurrentBundle(t).Resolve(cfg); err == nil {
-		t.Fatal("partial override accepted")
-	}
 	cfg.Spec.Upgrade.ImagePolicy = "invalid"
 	if err := mustCurrentBundle(t).Resolve(cfg); err == nil {
 		t.Fatal("invalid policy accepted")
@@ -242,7 +237,7 @@ func TestParseBundleReturnsContextualErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `missing required image "gateway"`) {
 		t.Fatalf("incomplete embedded image map error = %v", err)
 	}
-	data := []byte(`{"gateway":"invalid","ingress":"x","koku":"x","kruize":"x","oauthProxy":"x","rbac":"x","ros":"x","ui":"x"}`)
+	data := []byte(`{"gateway":"invalid","ingress":"x","koku":"x","oauthProxy":"x","ui":"x"}`)
 	_, err = parseBundle(data)
 	if err == nil || !strings.Contains(err.Error(), `image "gateway"`) {
 		t.Fatalf("invalid embedded image reference error = %v", err)
@@ -259,9 +254,6 @@ func TestAutomaticReleaseEdges(t *testing.T) {
 	}
 	source := &cost.ApplicationRevision{ReleaseID: old.ID(), ReleaseManaged: old.Matches(effective), Images: map[string]string{}}
 	for key, image := range ImageFields(effective) {
-		if key == "ros" || key == "kruize" {
-			continue
-		}
 		source.Images[key], _ = resources.ImageRef(*image)
 	}
 	source.Images["masu"] = source.Images["koku"]
@@ -294,27 +286,5 @@ func TestAutomaticReleaseEdges(t *testing.T) {
 	target["ui"] = "custom/ui:v1"
 	if err := next.ValidateTransition(original, source, target); err == nil {
 		t.Fatal("mixed target accepted as a shipped combination")
-	}
-}
-
-func TestDisablingROSDoesNotSelectNewImages(t *testing.T) {
-	requested := &cost.CostManagementServiceConfig{}
-	requested.Spec.Upgrade.ImagePolicy = cost.ImagePolicyFollowOperator
-	effective := requested.DeepCopy()
-	if err := mustCurrentBundle(t).Resolve(effective); err != nil {
-		t.Fatal(err)
-	}
-	target := map[string]string{}
-	for key, image := range ImageFields(effective) {
-		if key != "ros" && key != "kruize" {
-			target[key], _ = resources.ImageRef(*image)
-		}
-	}
-	target["masu"] = target["koku"]
-	source := &cost.ApplicationRevision{ReleaseID: "custom-release", Images: map[string]string{}}
-	maps.Copy(source.Images, target)
-	source.Images["ros"], source.Images["kruize"] = "custom/ros:v1", "custom/kruize:v1"
-	if err := mustCurrentBundle(t).ValidateTransition(requested, source, target); err != nil {
-		t.Fatalf("removing ROS does not automatically select any new application version: %v", err)
 	}
 }

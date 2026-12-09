@@ -28,7 +28,7 @@ existing external infrastructure (PostgreSQL, Kafka, S3, OIDC).
 
 ## Quick start
 
-Customer install (BYOI, `ros.enabled: false`): [docs/install/quickstart.md](docs/install/quickstart.md).
+Customer BYOI install: [docs/install/quickstart.md](docs/install/quickstart.md).
 Prerequisites and Secret keys: [docs/install/prerequisites.md](docs/install/prerequisites.md).
 
 Contributor local loop:
@@ -50,8 +50,8 @@ OwnNamespace is not supported.
 
 ## Project status
 
-Core reconciler, all application services (Koku, RBAC, ROS, Kruize, Ingress,
-Envoy, UI), Keycloak sync, BYOI fixtures, and multiple install paths (CRC,
+Core reconciler, application services (Koku, RBAC, Ingress, Envoy, UI),
+Keycloak sync, BYOI fixtures, and multiple install paths (CRC,
 Cluster Bot, pre-prod) are implemented and tested. See
 [docs/tasks.md](docs/tasks.md) for per-ticket status and
 [docs/code-review-fixmes.md](docs/code-review-fixmes.md) for open issues.

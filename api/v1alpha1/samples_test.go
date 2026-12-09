@@ -62,28 +62,6 @@ func TestSampleCRs_ProductionOauthAndEnvoyImages(t *testing.T) {
 	}
 }
 
-func TestSampleCRs_ProductionDoesNotBundleDBCache(t *testing.T) {
-	t.Parallel()
-	cfg := loadSampleCR(t, sampleProduction)
-	if BoolVal(cfg.Spec.Database.Deploy, true) {
-		t.Error("production database.deploy: want false (BYOI)")
-	}
-	if BoolVal(cfg.Spec.Cache.Deploy, true) {
-		t.Error("production cache.deploy: want false (BYOI)")
-	}
-}
-
-func TestSampleCRs_DefaultDoesNotBundleDBCache(t *testing.T) {
-	t.Parallel()
-	cfg := loadSampleCR(t, sampleDefault)
-	if BoolVal(cfg.Spec.Database.Deploy, true) {
-		t.Error("default sample database.deploy: want false (BYOI)")
-	}
-	if BoolVal(cfg.Spec.Cache.Deploy, true) {
-		t.Error("default sample cache.deploy: want false (BYOI)")
-	}
-}
-
 func TestSampleCRs_DefaultLeavesExternalDBCacheValuesBlank(t *testing.T) {
 	t.Parallel()
 	cfg := loadSampleCR(t, sampleDefault)
@@ -135,7 +113,7 @@ func TestSampleCRs_DefaultShowsObjectStorageBucketsShape(t *testing.T) {
 	}
 	// Decode into a generic mapping so key *presence* is distinguishable from an
 	// empty value: the default template must show koku as an explicit blank
-	// field while omitting the optional ingress/ros buckets. A typed decode
+	// field while omitting the optional ingress bucket. A typed decode
 	// collapses "" and omitted into the same zero value, so this inspects the
 	// parsed mapping keys rather than the raw text.
 	var doc map[string]any
@@ -151,16 +129,12 @@ func TestSampleCRs_DefaultShowsObjectStorageBucketsShape(t *testing.T) {
 	if koku != "" {
 		t.Fatalf("%s objectStorage.buckets.koku = %v, want an explicit blank field", sampleDefault, koku)
 	}
-	// ingress and ros buckets are optional (ingress inherits koku; ros only when
-	// ros.enabled). The default template omits them to avoid suggesting fields
+	// ingress is optional (it inherits koku). The default template omits it to
+	// avoid suggesting fields
 	// users would blindly fill in.
 	if _, ok := buckets["ingress"]; ok {
 		t.Fatalf("%s must omit objectStorage.buckets.ingress (optional, inherits koku)", sampleDefault)
 	}
-	if _, ok := buckets["ros"]; ok {
-		t.Fatalf("%s must omit objectStorage.buckets.ros (optional, only when ros.enabled)", sampleDefault)
-	}
-
 	// Legacy bucket fields are removed in favor of objectStorage.buckets.
 	if ingress := optionalMap(doc, "spec", "ingress"); ingress != nil {
 		if _, ok := ingress["stagingBucket"]; ok {
@@ -225,57 +199,6 @@ func TestSampleCRs_DefaultLeavesKafkaBootstrapBlank(t *testing.T) {
 	cfg := loadSampleCR(t, sampleDefault)
 	if cfg.Spec.Kafka.BootstrapServers != "" {
 		t.Fatalf("default sample kafka.bootstrapServers = %q, want empty string", cfg.Spec.Kafka.BootstrapServers)
-	}
-}
-
-func TestSampleCRs_CommunityPublicImages(t *testing.T) {
-	t.Parallel()
-	cfg := loadSampleCR(t, sampleCommunity)
-
-	oauth := cfg.Spec.UI.OAuthProxy.Image
-	if strings.Contains(oauth.Repository, redhatRegistry) {
-		t.Errorf("community oauth2-proxy repository = %q, must not use %s", oauth.Repository, redhatRegistry)
-	}
-	if oauth.Repository != "quay.io/oauth2-proxy/oauth2-proxy" || oauth.Tag != "v7.6.0" {
-		t.Errorf("community oauth2-proxy = %s:%s, want quay.io/oauth2-proxy/oauth2-proxy:v7.6.0", oauth.Repository, oauth.Tag)
-	}
-
-	envoy := cfg.Spec.Auth.Envoy.Image
-	if strings.Contains(envoy.Repository, redhatRegistry) {
-		t.Errorf("community envoy repository = %q, must not use %s", envoy.Repository, redhatRegistry)
-	}
-	if envoy.Repository != "docker.io/envoyproxy/envoy" || envoy.Tag != "v1.32.13" {
-		t.Errorf("community envoy = %s:%s, want docker.io/envoyproxy/envoy:v1.32.13", envoy.Repository, envoy.Tag)
-	}
-
-	db := cfg.Spec.Database.Image
-	if strings.Contains(db.Repository, redhatRegistry) {
-		t.Errorf("community database repository = %q, must not use %s", db.Repository, redhatRegistry)
-	}
-	if strings.Contains(db.Repository, "docker.io/library/postgres") {
-		t.Errorf("community database repository = %q is not SCL-compatible with DatabaseStatefulSet", db.Repository)
-	}
-	// c9s is the multi-arch (amd64+arm64) SCL build; c10s is amd64-only.
-	if db.Repository != "quay.io/sclorg/postgresql-16-c9s" || db.Tag != "c9s" {
-		t.Errorf("community database = %s:%s, want quay.io/sclorg/postgresql-16-c9s:c9s", db.Repository, db.Tag)
-	}
-
-	cache := cfg.Spec.Cache.Image
-	if strings.Contains(cache.Repository, redhatRegistry) {
-		t.Errorf("community cache repository = %q, must not use %s", cache.Repository, redhatRegistry)
-	}
-	if strings.Contains(cache.Repository, "docker.io/valkey/valkey") {
-		t.Errorf("community cache repository = %q does not match operator fsGroup 1000", cache.Repository)
-	}
-	if cache.Repository != "quay.io/sclorg/valkey-8-c10s" || cache.Tag != "c10s" {
-		t.Errorf("community cache = %s:%s, want quay.io/sclorg/valkey-8-c10s:c10s", cache.Repository, cache.Tag)
-	}
-
-	if !BoolVal(cfg.Spec.Database.Deploy, true) {
-		t.Error("community sample database.deploy: want true (bundled/dev path)")
-	}
-	if !BoolVal(cfg.Spec.Cache.Deploy, true) {
-		t.Error("community sample cache.deploy: want true (bundled/dev path)")
 	}
 }
 

@@ -9,10 +9,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	cost "github.com/project-koku/koku-service-operator/api/v1alpha1"
+	"github.com/project-koku/koku-service-operator/internal/resources"
 )
 
 var _ = Describe("Upgrade journal storage", func() {
 	It("preserves frozen revisions and schema risk across API reads and spec edits", func() {
+		oldOperatorImage := resources.OperatorImage
+		resources.OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+		DeferCleanup(func() { resources.OperatorImage = oldOperatorImage })
+
 		cfg := &cost.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "upgrade-journal", Namespace: "default"},
 			Spec: cost.CostManagementServiceConfigSpec{

@@ -1,6 +1,11 @@
 
 # Cost Management On-Premise Operator Architecture
 
+> **Historical design snapshot:** This document describes the original Helm
+> architecture and an early operator proposal. It predates the BYOI-only
+> operator and removal of ROS, Kruize, and the Django insights-rbac backend.
+> For current behavior, use `docs/install/` and `docs/design/status-model.md`.
+
 ---
 
 ## 1. Executive Summary

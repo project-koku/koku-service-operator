@@ -52,7 +52,7 @@ The operator cannot set `readOnlyRootFilesystem: true` on:
 - Koku migration Job container
 
 This means koku pods cannot reach full `restricted-v2` SCC compliance, which
-requires `readOnlyRootFilesystem: true`. All other pods (ROS, Kruize, Ingress,
+requires `readOnlyRootFilesystem: true`. Other pods (Ingress,
 init containers, UI) already use read-only root FS.
 
 ## Operator workaround

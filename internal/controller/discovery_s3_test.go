@@ -602,10 +602,7 @@ func TestResolveS3_None(t *testing.T) {
 func TestReconcileDiscovery_UserProvidedS3_SetsStorageReady(t *testing.T) {
 	c := fake.NewClientBuilder().
 		WithScheme(testScheme(t)).
-		WithObjects(
-			openShiftIngress(testClusterDomain),
-			defaultStorageClass("gp3-csi"),
-		).
+		WithObjects(openShiftIngress(testClusterDomain)).
 		Build()
 
 	r := &CostManagementServiceConfigReconciler{Client: c, Recorder: record.NewFakeRecorder(10)}
@@ -614,7 +611,6 @@ func TestReconcileDiscovery_UserProvidedS3_SetsStorageReady(t *testing.T) {
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Global: costv1alpha1.GlobalConfig{
 				ClusterDomain: testClusterDomain,
-				StorageClass:  "gp3-csi",
 			},
 			ObjectStorage: costv1alpha1.ObjectStorageConfig{
 				Endpoint:   "minio.example.svc",
@@ -642,10 +638,7 @@ func TestReconcileDiscovery_UserProvidedS3_SetsStorageReady(t *testing.T) {
 func TestReconcileDiscovery_NoS3_SetsStorageReadyFalse_Continues(t *testing.T) {
 	c := fake.NewClientBuilder().
 		WithScheme(testScheme(t)).
-		WithObjects(
-			openShiftIngress(testClusterDomain),
-			defaultStorageClass("gp3-csi"),
-		).
+		WithObjects(openShiftIngress(testClusterDomain)).
 		Build()
 
 	r := &CostManagementServiceConfigReconciler{Client: c, Recorder: record.NewFakeRecorder(10)}
@@ -654,7 +647,6 @@ func TestReconcileDiscovery_NoS3_SetsStorageReadyFalse_Continues(t *testing.T) {
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Global: costv1alpha1.GlobalConfig{
 				ClusterDomain: testClusterDomain,
-				StorageClass:  "gp3-csi",
 			},
 		},
 	}

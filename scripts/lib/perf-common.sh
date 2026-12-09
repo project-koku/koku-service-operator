@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/perf-common.sh — Shared naming and CMSC helpers for perf scripts
 #
-# Unifies Helm chart and operator paths: both use {release-prefix}-koku-listener,
-# {prefix}-kruize, etc.  Prefix resolves CMSC_NAME → HELM_RELEASE_NAME → cost-onprem.
+# Unifies Helm chart and operator paths: both use {release-prefix}-koku-listener.
+# Prefix resolves CMSC_NAME → HELM_RELEASE_NAME → cost-onprem.
 
 [[ -n "${_PERF_COMMON_SOURCED:-}" ]] && return 0
 _PERF_COMMON_SOURCED=1
@@ -65,7 +65,7 @@ perf_wait_listener_rollout() {
         -n "${NAMESPACE:-cost-onprem}" --timeout="${timeout}s" 2>/dev/null
 }
 
-# CMSC / Helm release prefix used for deployment names ({prefix}-kruize, …).
+# CMSC / Helm release prefix used for deployment names.
 perf_release_prefix() {
     echo "${CMSC_NAME:-${HELM_RELEASE_NAME:-cost-onprem}}"
 }
@@ -82,38 +82,10 @@ perf_sync_release_env() {
     export HELM_RELEASE_NAME="${prefix}"
 }
 
-perf_suite_needs_ros() {
-    local suite="${PERF_SUITE:-all}"
-    [[ "$suite" == "all" ]] && return 0
-    [[ "$suite" == *"ros"* ]] && return 0
-    return 1
-}
-
 perf_deployment_exists() {
     local name="$1"
     local namespace="${NAMESPACE:-cost-onprem}"
     perf_kubectl get deployment "${name}" -n "${namespace}" >/dev/null 2>&1
-}
-
-perf_ros_enabled_on_cmsc() {
-    local namespace="${NAMESPACE:-cost-onprem}"
-    local cr_name
-    cr_name="$(perf_release_prefix)"
-    local enabled
-    enabled="$(perf_kubectl get cmsc "${cr_name}" -n "${namespace}" \
-        -o jsonpath='{.spec.ros.enabled}' 2>/dev/null || true)"
-    [[ "${enabled}" == "true" ]]
-}
-
-# True when ros-processor / kruize must exist (suite or CMSC spec).
-perf_ros_workloads_required() {
-    if perf_suite_needs_ros; then
-        return 0
-    fi
-    if perf_ros_enabled_on_cmsc; then
-        return 0
-    fi
-    return 1
 }
 
 # Version slug for TEST_RUN_ID: helm chart version, else operator image tag.

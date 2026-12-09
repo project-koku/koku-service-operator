@@ -39,8 +39,7 @@ uses **three top-level conditions** as the primary machine-readable API:
 
 Below these, **component-specific conditions** carry the detail:
 `DatabaseReady`, `CacheReady`, `KafkaReady`, `StorageReady`,
-`AuthenticationReady`, `SchemaUpToDate`, `DiscoveryComplete`, `RBACReady`,
-`RBACWorkerReady`.
+`AuthenticationReady`, `SchemaUpToDate`, `DiscoveryComplete`, `RBACReady`.
 
 We keep a `Phase` field — **Pending / Progressing / Ready / Degraded** —
 as a human-readable convenience for `kubectl get cmsc`, not as the primary
@@ -65,35 +64,28 @@ API. It is derived from conditions, not the other way around.
 
 ### Practical reconciliation
 
-The reconciler has nine internal stages (Discovery, SharedConfig, Infrastructure,
-Validation, Migration, CoreServices, Workers, Edge, Monitoring). They are
+The reconciler has nine internal stages (Discovery, SharedConfig,
+DependencyValidation, Migration, CoreServices, Workers, Edge, Monitoring, and
+ApplicationRollout). They are
 surfaced via the `Progressing` condition's `reason` and `message` fields, and
 via Kubernetes Events emitted at key transitions.
 
 ---
 
-## 2. Bundled Infrastructure (Dev/Test Convenience Only)
+## 2. External Infrastructure
 
 ### What the JIRAs specify (COST-7678, COST-7686)
 
-All infrastructure is external-only. The CR accepts connection details and a
-`credentialsSecretRef` for each dependency (PostgreSQL, Redis/Valkey, Kafka,
-S3, OIDC). The operator does not provision any infrastructure. **The JIRAs
-are correct for the production target.**
+Infrastructure is external-only. The CR accepts connection details and
+Secret references for each dependency (PostgreSQL, Redis/Valkey, Kafka, S3,
+OIDC). The operator does not provision infrastructure. **The JIRAs are
+correct.**
 
 ### What we implement
 
-The CRD has a `deploy: true` option for database and cache only:
-
-```yaml
-database:
-  deploy: true   # TESTING ONLY — provisions a bare PostgreSQL StatefulSet
-  deploy: false  # PRODUCTION — connects to an external instance
-```
-
-This is a **developer and CI convenience** only — no HA, no backup, no
-day-2 operations. Kafka cannot be bundled at all (AMQ Streams is always
-external). See `CLAUDE.md` for the full rationale.
+The operator validates external database and cache endpoints and connects
+using the configured Secret references. PostgreSQL, Valkey, Kafka, object
+storage, and OIDC are provisioned and operated independently.
 
 ---
 
@@ -167,9 +159,9 @@ are sorted for stable SSA apply and duplicates replaced rather than appended.
 |-------|-----------|--------------------|--------|
 | Status primary API | Phase enum (linear) | Conditions (composable) + Phase as convenience | ✅ Intentional — Kubernetes best practices |
 | Phase names | Discovering/Validating/Migrating/Deploying/Ready | Pending/Progressing/Ready/Degraded | ✅ Fixed |
-| Bundled infra | External-only (correct for production) | `deploy: true` for dev/CI only | ✅ Intentional — testing convenience |
+| Infrastructure | External-only | External connection fields and Secret references | ✅ Matches the JIRA contract |
 | CRD file split | 6 files + webhooks | Single file, webhooks pending | 🔄 Deferred |
-| Migration scope | Koku + ROS + RBAC sequential | All three Jobs implemented | ✅ Done (COST-7685) |
+| Migration scope | Koku + ROS + RBAC sequential | Koku and rbac-mini migration/seed Jobs; ROS migration removed by the simplification | ✅ Done (COST-7685) |
 | Migration `backoffLimit` | 3 | 3 | ✅ Done |
 | Migration `activeDeadlineSeconds` | 600 | 600 | ✅ Done |
 | Django key charset | `a-z0-9!@#$%^&*(-_=+)` | Correct charset | ✅ Done (PR #16) |

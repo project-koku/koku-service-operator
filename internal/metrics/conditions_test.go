@@ -71,7 +71,7 @@ func TestClearConditionAndMigrationMetrics(t *testing.T) {
 	SetCondition("ns", "cm", "Degraded", metav1.ConditionTrue)
 	SetCondition("ns", "cm", "Available", metav1.ConditionFalse)
 	SetMigrationJobFailed("ns", "cm", "cm-koku-migrate", true)
-	SetMigrationJobFailed("ns", "cm", "cm-ros-migrate", true)
+	SetMigrationJobFailed("ns", "cm", "cm-rbac-migrate", true)
 
 	if n := ClearConditionMetrics("ns", "cm"); n < 2 {
 		t.Fatalf("ClearConditionMetrics deleted %d, want ≥2", n)

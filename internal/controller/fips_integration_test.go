@@ -83,7 +83,6 @@ func TestGeneratedSecretsPreservedAcrossReconcilerRestart(t *testing.T) {
 		name  string
 		build func(*costv1alpha1.CostManagementServiceConfig) *corev1.Secret
 	}{
-		{"database", resources.DBCredentialsSecret},
 		{"Django", resources.DjangoSecret},
 		{"UI cookie", resources.UICookieSecret},
 	} {
@@ -167,7 +166,7 @@ func TestS3TLSRejectionAndRecovery(t *testing.T) {
 	}
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: bundledNoKafkaSpec(),
+		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalNoKafkaSpec(),
 	}
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, srv, s3TestSecret)
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
@@ -188,7 +187,7 @@ func TestS3TLSRejectionAndRecovery(t *testing.T) {
 			cfg.Spec.ObjectStorage.Endpoint = step.host
 			cfg.Spec.ObjectStorage.CACertSecretName = step.caName
 			deny.Store(step.deny)
-			result, err := r.reconcileValidation(context.Background(), cfg)
+			result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 			if err != nil || !result.IsZero() {
 				t.Fatalf("nonblocking S3 validation: result=%+v err=%v", result, err)
 			}
@@ -215,7 +214,7 @@ func TestOIDCTLSRejectionAndRecovery(t *testing.T) {
 		t.Fatalf("expected hostname verification error, got %v", err)
 	}
 	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: bundledNoKafkaSpec(),
+		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalNoKafkaSpec(),
 	}
 	r := newValidationReconciler(t, ca)
 	for _, step := range []struct {
@@ -230,7 +229,7 @@ func TestOIDCTLSRejectionAndRecovery(t *testing.T) {
 		t.Run(step.name, func(t *testing.T) {
 			cfg.Spec.Auth.Keycloak.URL = step.endpoint
 			cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = step.caName
-			result, err := r.reconcileValidation(context.Background(), cfg)
+			result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 			if err != nil || !result.IsZero() {
 				t.Fatalf("nonblocking OIDC validation: result=%+v err=%v", result, err)
 			}

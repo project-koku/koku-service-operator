@@ -8,6 +8,7 @@
 #
 # Environment Variables:
 #   LOG_LEVEL - Control output verbosity (ERROR|WARN|INFO|DEBUG, default: WARN)
+#   CMMO_UPLOAD_CYCLE - Upload interval in minutes (default: 360; minimum: 60)
 
 set -euo pipefail
 
@@ -39,6 +40,7 @@ SKIP_VALIDATION=false
 # CMMO source creation - set to "false" for UI testing to avoid auto-created sources
 # that interfere with empty-state tests
 CMMO_CREATE_SOURCE="${CMMO_CREATE_SOURCE:-true}"
+CMMO_UPLOAD_CYCLE="${CMMO_UPLOAD_CYCLE:-360}"
 
 # Logging functions with level-based filtering
 log_debug() {
@@ -595,6 +597,17 @@ install_operator() {
     print_status "Installing Cost Management Metrics Operator via OLM"
 
     if [[ "$DRY_RUN" != "true" ]]; then
+        # Resolve the current stable CSV from the cluster catalog rather than
+        # pinning an old version that may no longer be present in the channel.
+        current_csv="$(oc get packagemanifest costmanagement-metrics-operator \
+            -n openshift-marketplace \
+            -o jsonpath='{.status.channels[?(@.name=="stable")].currentCSV}' 2>/dev/null || true)"
+        if [[ -z "$current_csv" ]]; then
+            print_error "Could not read the current stable CMMO CSV from PackageManifest"
+            exit 1
+        fi
+        print_status "Using current stable CMMO CSV: $current_csv"
+
         # Create operator group if it doesn't exist
         if ! oc get operatorgroup -n "$NAMESPACE" | grep -q costmanagement-metrics-operator; then
             cat << EOF | oc apply -f -
@@ -622,7 +635,7 @@ spec:
   name: costmanagement-metrics-operator
   source: redhat-operators
   sourceNamespace: openshift-marketplace
-  startingCSV: costmanagement-metrics-operator.4.2.0
+  startingCSV: $current_csv
 EOF
 
         # Wait for install plan to be created and approve it
@@ -789,6 +802,11 @@ extract_keycloak_credentials() {
 create_metrics_config() {
     print_header "Creating CostManagementMetricsConfig"
 
+    if [[ ! "$CMMO_UPLOAD_CYCLE" =~ ^[0-9]+$ ]]; then
+        print_error "CMMO_UPLOAD_CYCLE must be an integer number of minutes"
+        exit 1
+    fi
+
     # Use auto-detected URLs or fail with clear error
     INGRESS_URL="${DEFAULT_INGRESS_URL}"
     KEYCLOAK_URL="${DEFAULT_KEYCLOAK_URL}"
@@ -833,7 +851,7 @@ spec:
   # Upload configuration - works with JWT authentication
   upload:
     upload_toggle: true
-    upload_cycle: 360  # 6 hours between uploads
+    upload_cycle: $CMMO_UPLOAD_CYCLE
     validate_cert: false  # Disable cert validation for self-signed Keycloak certificates (dev/test)
     ingress_path: "/api/ingress/v1/upload"
 
@@ -844,7 +862,8 @@ spec:
     collect_previous_data: true
     context_timeout: 120
     disable_metrics_collection_cost_management: false
-    disable_metrics_collection_resource_optimization: false
+    # This operator release does not deploy Resource Optimization APIs.
+    disable_metrics_collection_resource_optimization: true
 
   # Source configuration
   # create_source: Set via CMMO_CREATE_SOURCE env var (default: true)

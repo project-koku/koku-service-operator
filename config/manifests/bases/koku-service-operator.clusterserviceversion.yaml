@@ -37,29 +37,20 @@ metadata:
               "enabled": true,
               "secretName": ""
             },
-            "deploy": false,
             "host": "",
             "port": 6379
           },
           "database": {
-            "deploy": false,
             "host": "",
             "port": 5432,
             "secretName": "",
             "sslMode": "require"
           },
           "global": {
-            "clusterDomain": "apps.cluster.local",
-            "storageClass": ""
+            "clusterDomain": "apps.cluster.local"
           },
           "kafka": {
             "bootstrapServers": ""
-          },
-          "kruize": {
-            "image": {
-              "repository": "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune",
-              "tag": "d1f0140"
-            }
           },
           "monitoring": {
             "enabled": true
@@ -74,19 +65,6 @@ metadata:
             "useSSL": true
           },
           "profile": "small",
-          "rbac": {
-            "image": {
-              "repository": "quay.io/project-koku/insights-rbac",
-              "tag": "73870d8"
-            }
-          },
-          "ros": {
-            "enabled": false,
-            "image": {
-              "repository": "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend",
-              "tag": "ae8c990"
-            }
-          },
           "upgrade": {
             "imagePolicy": "FollowOperator"
           }

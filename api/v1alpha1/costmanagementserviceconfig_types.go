@@ -2,7 +2,6 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -30,13 +29,8 @@ const (
 	ConditionUpgradeFailed = "UpgradeFailed"
 	// ConditionRBACReady reports RBAC API Deployment readiness (not the worker).
 	ConditionRBACReady = "RBACReady"
-	// ConditionRBACWorkerReady reports the RBAC Celery worker Deployment. It
-	// does not gate core services (Koku/Envoy call the API, not the worker);
-	// the worker Deployment still gates Available through the final
-	// application rollout wait.
-	ConditionRBACWorkerReady = "RBACWorkerReady"
 	// ConditionCoreServicesReady reports that the RBAC API, Koku API, Masu,
-	// Listener (and Kruize when ROS is enabled) Deployments are ready. It does
+	// and Listener Deployments are ready. It does
 	// not mean the product is serving: workers and Edge may still be rolling
 	// out. Use Available for that.
 	ConditionCoreServicesReady = "CoreServicesReady"
@@ -46,8 +40,6 @@ const (
 	ConditionGatewayReady = "GatewayReady"
 	// ConditionIngressReady reports insights-ingress-go Deployment readiness.
 	ConditionIngressReady = "IngressReady"
-	// ConditionROSEnabled reports whether ROS/Kruize are active per spec.ros.enabled.
-	ConditionROSEnabled = "ROSEnabled"
 	// ConditionPaused is True when reconciliation is halted via the pause annotation.
 	ConditionPaused = "Paused"
 )
@@ -122,31 +114,23 @@ type GlobalConfig struct {
 	// +kubebuilder:default:=IfNotPresent
 	PullPolicy corev1.PullPolicy `json:"pullPolicy,omitempty"`
 	// ImagePullSecrets are applied to every Pod the operator creates (Deployments,
-	// StatefulSets, Jobs, CronJobs) so workloads can pull from private registries.
+	// Jobs, CronJobs) so workloads can pull from private registries.
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 	// Cluster base domain used for Route hostname generation.
 	// Auto-detected by the Discovery phase when empty.
 	// +kubebuilder:default:="apps.cluster.local"
 	ClusterDomain string `json:"clusterDomain,omitempty"`
-	// StorageClass for all PVCs. Auto-detected by the Discovery phase when empty.
-	StorageClass string `json:"storageClass,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
 // DatabaseConfig
 // -----------------------------------------------------------------------------
 
-// +kubebuilder:validation:XValidation:rule="self.deploy != false || (size(self.host) > 0 && size(self.secretName) > 0)",message="host and secretName are required when database.deploy is false"
+// +kubebuilder:validation:XValidation:rule="size(self.host) > 0 && size(self.secretName) > 0",message="host and secretName are required for the external database"
 type DatabaseConfig struct {
-	// Deploy the bundled PostgreSQL StatefulSet (dev/CI only — not for production).
-	// Set false to connect to an external database.
-	// +kubebuilder:default:=false
-	Deploy  *bool               `json:"deploy,omitempty"`
-	Image   ImageSpec           `json:"image,omitempty"`
-	Storage DatabaseStorageSpec `json:"storage,omitempty"`
-
-	// Host for an external PostgreSQL instance (only used when Deploy is false).
-	Host string `json:"host,omitempty"`
+	// Host for the externally managed PostgreSQL instance.
+	// +kubebuilder:validation:Required
+	Host string `json:"host"`
 	// +kubebuilder:default:=5432
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
@@ -155,47 +139,28 @@ type DatabaseConfig struct {
 	// +kubebuilder:validation:Enum=disable;require;verify-ca;verify-full
 	SSLMode string `json:"sslMode,omitempty"`
 
-	// Name of an existing Secret containing DB credentials.
-	// Always required: koku-user, koku-password, rbac-user, rbac-password.
-	// When spec.ros.enabled is true, also require ros-user, ros-password,
-	// kruize-user, and kruize-password.
-	// postgres-user and postgres-password are used only by bundled Postgres
-	// init and Kruize partition init; they are not required on this Secret
-	// for BYOI.
-	// When empty the operator generates credentials into <cr-name>-db-credentials.
-	SecretName string `json:"secretName,omitempty"`
-
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-}
-
-type DatabaseStorageSpec struct {
-	// +kubebuilder:default:="30Gi"
-	Size resource.Quantity `json:"size,omitempty"`
+	// Name of an existing Secret containing credentials for the external database.
+	// Required keys are koku-user and koku-password.
+	// +kubebuilder:validation:Required
+	SecretName string `json:"secretName"`
 }
 
 // -----------------------------------------------------------------------------
 // CacheConfig (Valkey / Redis)
 // -----------------------------------------------------------------------------
 
-// +kubebuilder:validation:XValidation:rule="self.deploy != false || (size(self.host) > 0 && has(self.auth.secretName) && size(self.auth.secretName) > 0)",message="host and auth.secretName are required when cache.deploy is false"
+// +kubebuilder:validation:XValidation:rule="size(self.host) > 0 && (!has(self.auth) || !has(self.auth.enabled) || !self.auth.enabled || (has(self.auth.secretName) && size(self.auth.secretName) > 0))",message="host is required; auth.secretName is required when cache authentication is enabled"
 type CacheConfig struct {
-	// Deploy the bundled Valkey instance (dev/CI only — not for production).
-	// Set false to connect to an external Redis/Valkey endpoint.
-	// +kubebuilder:default:=false
-	Deploy *bool     `json:"deploy,omitempty"`
-	Image  ImageSpec `json:"image,omitempty"`
-
-	// Host for an external cache (only used when Deploy is false).
-	Host string `json:"host,omitempty"`
+	// Host for the externally managed Redis/Valkey instance.
+	// +kubebuilder:validation:Required
+	Host string `json:"host"`
 	// +kubebuilder:default:=6379
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	Port int32 `json:"port,omitempty"`
 
-	Auth        CacheAuthSpec               `json:"auth,omitempty"`
-	TLS         CacheTLSSpec                `json:"tls,omitempty"`
-	Persistence CachePersistenceSpec        `json:"persistence,omitempty"`
-	Resources   corev1.ResourceRequirements `json:"resources,omitempty"`
+	Auth CacheAuthSpec `json:"auth,omitempty"`
+	TLS  CacheTLSSpec  `json:"tls,omitempty"`
 }
 
 type CacheAuthSpec struct {
@@ -208,11 +173,6 @@ type CacheTLSSpec struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// Name of a Secret with key ca.crt for certificate verification.
 	CACertSecretName string `json:"caCertSecretName,omitempty"`
-}
-
-type CachePersistenceSpec struct {
-	// +kubebuilder:default:="5Gi"
-	Size resource.Quantity `json:"size,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
@@ -292,8 +252,6 @@ type ObjectStorageBucketsSpec struct {
 	// buckets.koku (or the discovered bucket). Set only to route uploads to a
 	// distinct bucket.
 	Ingress string `json:"ingress,omitempty"`
-	// ROS object-storage bucket. Required when ros.enabled is true.
-	ROS string `json:"ros,omitempty"`
 }
 
 type S3Options struct {
@@ -387,18 +345,12 @@ type KeycloakTLSSpec struct {
 }
 
 // -----------------------------------------------------------------------------
-// RBACConfig (insights-rbac)
+// RBACConfig (rbac-mini)
 // -----------------------------------------------------------------------------
 
 type RBACConfig struct {
-	Image        ImageSpec         `json:"image,omitempty"`
 	API          RBACComponentSpec `json:"api,omitempty"`
-	Worker       RBACComponentSpec `json:"worker,omitempty"`
 	KeycloakSync KeycloakSyncSpec  `json:"keycloakSync,omitempty"`
-	// Backend selects the RBAC implementation: empty (or "django") runs
-	// insights-rbac; "go" runs the rbac-mini binary embedded in the operator
-	// image (beta — experimental). When backend is go, spec.rbac.image is ignored.
-	Backend string `json:"backend,omitempty"`
 }
 
 type RBACComponentSpec struct {
@@ -440,91 +392,6 @@ type IngressConfig struct {
 	// +kubebuilder:default:="hccm"
 	ValidTypes string                      `json:"validTypes,omitempty"`
 	Resources  corev1.ResourceRequirements `json:"resources,omitempty"`
-}
-
-// -----------------------------------------------------------------------------
-// KruizeConfig (resource optimization engine, used by ROS)
-// -----------------------------------------------------------------------------
-
-type KruizeConfig struct {
-	// +kubebuilder:validation:Minimum=0
-	// +kubebuilder:validation:Maximum=1
-	Replicas   *int32                      `json:"replicas,omitempty"`
-	Image      ImageSpec                   `json:"image,omitempty"`
-	Resources  corev1.ResourceRequirements `json:"resources,omitempty"`
-	Partitions KruizePartitionsSpec        `json:"partitions,omitempty"`
-}
-
-type KruizePartitionsSpec struct {
-	// +kubebuilder:default:=true
-	CreateEnabled *bool `json:"createEnabled,omitempty"`
-	// +kubebuilder:default:=true
-	DeleteEnabled *bool `json:"deleteEnabled,omitempty"`
-	// +kubebuilder:default:="0 0 * * *"
-	DeleteSchedule string `json:"deleteSchedule,omitempty"`
-	// +kubebuilder:default:="16"
-	DeletePartitionsThreshold string                      `json:"deletePartitionsThreshold,omitempty"`
-	Resources                 corev1.ResourceRequirements `json:"resources,omitempty"`
-}
-
-// -----------------------------------------------------------------------------
-// ROSConfig (Resource Optimization Service)
-// -----------------------------------------------------------------------------
-
-type ROSConfig struct {
-	// When false (the default), the operator skips ROS and Kruize (ROS-only
-	// dependency): migrations, Deployments/Services, CronJobs, NetworkPolicies,
-	// Envoy routes, and cluster-scoped Kruize RBAC.
-	// Beta ships Cost Management without ROS/Kruize — set enabled: true only when
-	// you intentionally opt in (and provide ROS/Kruize images).
-	// +kubebuilder:default:=false
-	Enabled *bool `json:"enabled,omitempty"`
-
-	Image                ImageSpec          `json:"image,omitempty"`
-	ServiceAccount       ServiceAccountSpec `json:"serviceAccount,omitempty"`
-	API                  ROSAPISpec         `json:"api,omitempty"`
-	Processor            ROSProcessorSpec   `json:"processor,omitempty"`
-	RecommendationPoller ROSPollerSpec      `json:"recommendationPoller,omitempty"`
-	Housekeeper          ROSHousekeeperSpec `json:"housekeeper,omitempty"`
-}
-
-// ROSEnabled reports whether ROS (and Kruize) should be deployed for this CR.
-// Omitted / nil defaults to false (beta: Cost-only).
-func ROSEnabled(cfg *CostManagementServiceConfig) bool {
-	return BoolVal(cfg.Spec.ROS.Enabled, false)
-}
-
-type ROSAPISpec struct {
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// +kubebuilder:default:=INFO
-	LogLevel string `json:"logLevel,omitempty"`
-}
-
-type ROSProcessorSpec struct {
-	// +kubebuilder:validation:Minimum=0
-	Replicas  *int32                      `json:"replicas,omitempty"`
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// +kubebuilder:default:=INFO
-	LogLevel string `json:"logLevel,omitempty"`
-}
-
-type ROSPollerSpec struct {
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// +kubebuilder:default:=INFO
-	LogLevel string `json:"logLevel,omitempty"`
-}
-
-type ROSHousekeeperSpec struct {
-	Resources        corev1.ResourceRequirements `json:"resources,omitempty"`
-	PartitionCleaner ROSPartitionCleanerSpec     `json:"partitionCleaner,omitempty"`
-}
-
-type ROSPartitionCleanerSpec struct {
-	// +kubebuilder:default:=true
-	Enabled *bool `json:"enabled,omitempty"`
-	// +kubebuilder:default:="0 0 */15 * *"
-	Schedule  string                      `json:"schedule,omitempty"`
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
@@ -707,17 +574,17 @@ type CostManagementServiceConfigSpec struct {
 	// Profile selects a validated workload sizing tier (small, medium, large, xlarge).
 	// Explicit per-component fields in the spec always override profile values.
 	// +kubebuilder:default:=small
-	Profile        Profile              `json:"profile,omitempty"`
-	Global         GlobalConfig         `json:"global,omitempty"`
-	Database       DatabaseConfig       `json:"database,omitempty"`
-	Cache          CacheConfig          `json:"cache,omitempty"`
+	Profile Profile      `json:"profile,omitempty"`
+	Global  GlobalConfig `json:"global,omitempty"`
+	// +kubebuilder:validation:Required
+	Database DatabaseConfig `json:"database"`
+	// +kubebuilder:validation:Required
+	Cache          CacheConfig          `json:"cache"`
 	Kafka          KafkaConfig          `json:"kafka,omitempty"`
 	ObjectStorage  ObjectStorageConfig  `json:"objectStorage,omitempty"`
 	Auth           AuthConfig           `json:"auth,omitempty"`
 	RBAC           RBACConfig           `json:"rbac,omitempty"`
 	CostManagement CostManagementConfig `json:"costManagement,omitempty"`
-	ROS            ROSConfig            `json:"ros,omitempty"`
-	Kruize         KruizeConfig         `json:"kruize,omitempty"`
 	Ingress        IngressConfig        `json:"ingress,omitempty"`
 	UI             UIConfig             `json:"ui,omitempty"`
 	GatewayRoute   GatewayRouteConfig   `json:"gatewayRoute,omitempty"`
@@ -753,8 +620,6 @@ const (
 type DiscoveredConfig struct {
 	// ClusterDomain detected from the OpenShift cluster configuration.
 	ClusterDomain string `json:"clusterDomain,omitempty"`
-	// StorageClass detected as the cluster default.
-	StorageClass string `json:"storageClass,omitempty"`
 	// S3 holds resolved object storage connection details.
 	S3 *DiscoveredS3 `json:"s3,omitempty"`
 }
@@ -808,20 +673,16 @@ type CostManagementServiceConfigStatus struct {
 
 // Maximum CR name lengths. Generated resource names append suffixes to the CR
 // name; the tightest Kubernetes limit is a CronJob name (52 characters, Jobs
-// get a timestamp suffix): "-rbac-keycloak-sync" (19) leaves 33, and the
-// ROS-only "-kruize-delete-partitions" (25) leaves 27. Keep in sync with the
-// CEL rule on CostManagementServiceConfig and with TestMaxCRNameFits*.
-const (
-	MaxNameLength        = 33
-	MaxNameLengthWithROS = 27
-)
+// get a timestamp suffix): "-rbac-keycloak-sync" (19) leaves 33. Keep in sync
+// with the CEL rule on CostManagementServiceConfig and TestMaxCRNameFits*.
+const MaxNameLength = 33
 
 // CostManagementServiceConfig is the schema for the on-premise Cost Management deployment.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=cmsc
-// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= ((has(self.spec) && has(self.spec.ros) && has(self.spec.ros.enabled) && self.spec.ros.enabled) ? 27 : 33)",message="metadata.name must be at most 33 characters (27 when spec.ros.enabled is true) so generated resource names stay within Kubernetes limits"
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 33",message="metadata.name must be at most 33 characters so generated resource names stay within Kubernetes limits"
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Profile",type=string,JSONPath=`.status.profile`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

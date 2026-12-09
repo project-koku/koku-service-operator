@@ -28,9 +28,6 @@ def save_screenshot(page: Page, name: str) -> str:
     page.screenshot(path=path, full_page=True)
     print(f"\n📸 Screenshot: {path}")
     return path
-
-
-@pytest.mark.ui
 @pytest.mark.data_validation
 @pytest.mark.timeout(900)  # NISE upload + summary-table wait (same as cost_management)
 class TestCostDataVisualization:
@@ -228,47 +225,3 @@ class TestCostDataVisualization:
                     f"Cost Explorer should have data in table or chart view. "
                     f"Cluster ID: {cost_validation_data['cluster_id']}"
                 )
-
-
-@pytest.mark.ui
-@pytest.mark.ros
-@pytest.mark.data_validation
-@pytest.mark.timeout(900)  # NISE upload + summary-table wait (same as cost_management)
-class TestOptimizationsPipeline:
-    """Validate the full optimizations pipeline: upload → processing → UI display.
-
-    Uses cost_validation_data fixture to upload test data, then verifies that
-    the optimizations page renders a table with recommendation entries.
-
-    API-level recommendation validation (filters, pagination, response
-    structure, CPU/memory fields) is covered by suites/ros/test_recommendations.py.
-    Basic page-load and empty-state UI tests are in test_optimizations.py.
-    """
-
-    def test_optimizations_table_populated_after_upload(
-        self, authenticated_page: Page, ui_url: str, cost_validation_data
-    ):
-        """Verify optimizations table displays data after test upload completes.
-
-        This is the pipeline integration check: data was uploaded and processed
-        (via cost_validation_data fixture), so the optimizations page should
-        show a non-empty table.
-        """
-        authenticated_page.goto(f"{ui_url}/openshift/cost-management/optimizations")
-        authenticated_page.wait_for_load_state("networkidle")
-        time.sleep(3)
-
-        empty_state = authenticated_page.locator(".pf-v6-c-empty-state, .pf-c-empty-state")
-        if empty_state.count() > 0 and empty_state.first.is_visible():
-            pytest.skip("No optimization data available yet — Kruize may still be processing")
-
-        table = authenticated_page.locator("table, [role='grid'], .pf-v6-c-table")
-        assert table.count() > 0, "Optimizations table should be present"
-
-        rows = authenticated_page.locator("table tbody tr")
-        assert rows.count() > 0, "Optimizations table should have at least one row"
-
-        headers = authenticated_page.locator("table thead th, table th")
-        assert headers.count() > 0, "Table should have column headers"
-
-        save_screenshot(authenticated_page, "05_optimizations_table")

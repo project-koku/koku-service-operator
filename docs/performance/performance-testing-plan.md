@@ -1,8 +1,12 @@
 # Cost On-Prem Performance Testing Plan
 
 **Date**: 2026-04-15 (updated 2026-08-11)  
-**Status**: Execution — Small through XLarge profiles validated; soak tests hardened and validated  
+**Status**: Historical chart plan — the results below record chart-era tests; the operator test inventory has since changed.
 **Epic**: [FLPATH-4036](https://redhat.atlassian.net/browse/FLPATH-4036) / [COST-7567](https://redhat.atlassian.net/browse/COST-7567) - CoP - Performance Tuning & Hardware Sizing Guidelines
+
+> **Historical chart plan:** ROS/Kruize and Django insights-rbac measurements
+> describe the legacy Helm stack. The Koku service operator no longer deploys
+> those workloads; the old RBAC performance module has been removed.
 
 ---
 
@@ -451,7 +455,7 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{job="koku-api
 - [x] Self-contained HTML run reports and JSON summaries
 - [x] S3 result archival to shared S3-compatible storage
 - [x] Stress ramp-to-failure + backlog recovery (`test_stress.py`, COST-7627 + COST-7600)
-- [x] RBAC authorization performance (`test_rbac_perf.py`, COST-7643) — 6 tests validated at medium + large
+- [x] Legacy insights-rbac authorization performance (COST-7643) — six historical tests validated at medium + large; the Django-specific module was removed with the backend.
 
 ### Stress Test Environment Variables
 
@@ -680,7 +684,7 @@ aws s3 ls "s3://${S3_BUCKET}/cost-onprem-performance/<run-id>/" \
 | `test_ros.py` | 4 | ROS/Kruize performance (ROS-001 through ROS-004) |
 | `test_soak.py` | 4 | Soak stability (SOAK-001 through SOAK-004, opt-in; condensed mode available) |
 | `test_stress.py` | 2 | Stress ramp-to-failure + backlog recovery (STR-001, STR-002) |
-| `test_rbac_perf.py` | 6 | RBAC authorization performance (RBAC-001 through RBAC-006) |
+| COST-7643 | 6 historical | Former insights-rbac authorization performance results; not an rbac-mini sizing result |
 | `profiles.py` | — | Profile definitions + NISE YAML generation |
 | `tracker.py` | — | Resource cleanup tracker with configurable timeout |
 | `conftest.py` | — | Fixtures, cleanup, data generation |
@@ -711,9 +715,6 @@ SOAK_TESTS=true SOAK_CONDENSED=true \
   ./scripts/deploy-test-cost-onprem.sh --perf-only --perf-suite soak --listener-cpu none
 SOAK_TESTS=true SOAK_DURATION_HOURS=1 \
   ./scripts/deploy-test-cost-onprem.sh --perf-only --perf-suite soak --listener-cpu none
-
-# RBAC authorization tests
-./scripts/deploy-test-cost-onprem.sh --perf-only --perf-profile medium --perf-suite rbac
 
 # Via Jenkins
 # Job: flightpath-insights-onprem (RUN_PERF_TESTS=true, PERF_PROFILE=xlarge, PERF_SUITE=all)

@@ -12,10 +12,10 @@ import (
 
 // TestNameLengthRuleInCRDs locks the root metadata.name CEL rule (D22) in both
 // the config CRD and the OLM bundle CRD, and keeps its limits in sync with
-// MaxNameLength / MaxNameLengthWithROS.
+// MaxNameLength.
 func TestNameLengthRuleInCRDs(t *testing.T) {
 	t.Parallel()
-	wantRule := fmt.Sprintf("? %d : %d)", MaxNameLengthWithROS, MaxNameLength)
+	wantRule := fmt.Sprintf("<= %d", MaxNameLength)
 
 	for _, install := range crdInstallPaths {
 		t.Run(install.name, func(t *testing.T) {

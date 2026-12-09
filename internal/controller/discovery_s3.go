@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	// Preserve the historical OBC name for BYOI installations created before ROS removal.
 	defaultOBCName            = "ros-data-ceph"
 	defaultS3Region           = resources.DefaultS3Region
 	objectBucketAPIGroup      = "objectbucket.io"
