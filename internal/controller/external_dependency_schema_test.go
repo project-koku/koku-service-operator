@@ -22,18 +22,18 @@ var _ = Describe("external database and cache schema", func() {
 					"namespace": "default",
 				},
 				"spec": map[string]any{
-					"database": map[string]interface{}{
+					"database": map[string]any{
 						"host":       "postgresql.example.test",
 						"secretName": "database-credentials",
 					},
-					"cache": map[string]interface{}{
+					"cache": map[string]any{
 						"host": "valkey.example.test",
 					},
-					"kafka": map[string]interface{}{
+					"kafka": map[string]any{
 						"bootstrapServers": "kafka.example.test:9092",
 					},
-					"auth": map[string]interface{}{
-						"keycloak": map[string]interface{}{
+					"auth": map[string]any{
+						"keycloak": map[string]any{
 							"url": "https://keycloak.example.test",
 						},
 					},
