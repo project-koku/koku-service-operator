@@ -14,14 +14,14 @@ import (
 var _ = Describe("external database and cache schema", func() {
 	It("rejects missing BYOI dependencies and required credentials", func() {
 		newCMSC := func(name string) *unstructured.Unstructured {
-			return &unstructured.Unstructured{Object: map[string]interface{}{
+			return &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": costv1alpha1.GroupVersion.String(),
 				"kind":       "CostManagementServiceConfig",
-				"metadata": map[string]interface{}{
+				"metadata": map[string]any{
 					"name":      name,
 					"namespace": "default",
 				},
-				"spec": map[string]interface{}{
+				"spec": map[string]any{
 					"database": map[string]interface{}{
 						"host":       "postgresql.example.test",
 						"secretName": "database-credentials",
