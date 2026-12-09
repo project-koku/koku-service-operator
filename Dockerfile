@@ -36,8 +36,8 @@ RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -tags=no_openssl,na
 RUN go version -m /tmp/manager /tmp/wait-for
 
 # Build rbac-mini at a pinned commit for the operator-managed RBAC service.
-# Same FIPS contract as manager/wait-for (RH go-toolset 1.26 + GOTOOLCHAIN=local).
-# Mini go.mod must be <= builder Go (1.26.x) and include native FIPS
+# Same FIPS contract as manager/wait-for (RH go-toolset 1.27 + GOTOOLCHAIN=local).
+# Mini go.mod must be <= builder Go (1.27.x) and include native FIPS
 # (cmd/rbac-go/fips.go). How to bump: docs/development/rbac-mini.md.
 #
 # Optional local override: `make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini`
@@ -53,8 +53,9 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
 # Pin includes COST-8231's Sources administrator bootstrap (PR #10) and the
-# org-admin write authorization fix (PR #17). PR #19 adds delegated RBAC
-# permissions and needs an operator follow-up after it merges.
+# org-admin write authorization fix (PR #17). rbac-mini PR #19 merged as
+# 2083d1c; this pin predates it. Updating the pin and testing role permissions
+# remains a separate operator follow-up.
 ARG RBAC_MINI_REF=981142bcbade2e2860f89016c4a2bd9eaf1e67e6
 
 # Makefile always creates rbac-mini-src/ (local tree or .gitkeep placeholder).

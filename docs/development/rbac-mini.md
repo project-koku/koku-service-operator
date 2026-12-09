@@ -35,10 +35,11 @@ org-admin write authorization from
 [PR #17](https://github.com/project-koku/rbac-mini/pull/17). The IQE harness
 uses `rbac-mini bootstrap` for its service-account principals; this bootstrap
 grants Sources administrator only. Confirm whether the IQE cost-model cases
-need an additional least-privilege Cost Management role. After
-[rbac-mini PR #19](https://github.com/project-koku/rbac-mini/pull/19) merges,
-update the pin and add operator coverage for its permission-based RBAC reads
-and writes.
+need an additional least-privilege Cost Management role.
+[rbac-mini PR #19](https://github.com/project-koku/rbac-mini/pull/19) merged as
+`2083d1c`. The operator still pins `981142b`, which predates that change;
+updating the pin and adding operator coverage for permission-based RBAC reads
+and writes remains an open follow-up.
 
 ## Existing Django RBAC data
 
