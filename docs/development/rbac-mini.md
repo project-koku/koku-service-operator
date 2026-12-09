@@ -44,9 +44,10 @@ and writes.
 
 rbac-mini uses its own tables in the existing `costonprem_rbac` database.
 Running its migrations and seed does not import Django groups, policies, or
-custom roles; the two table sets coexist. Before upgrading an installation
-that used Django RBAC, define and verify a data migration or an explicit
-rebootstrap plan. The operator does not drop the legacy tables.
+custom roles; the two table sets coexist. This beta release requires a fresh
+installation, so there is no in-place Django RBAC upgrade or automatic data
+migration. Recreate required groups, policies, bindings, and custom roles after
+reinstallation. The operator does not drop the legacy tables.
 
 ## Resources
 

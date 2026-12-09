@@ -46,7 +46,7 @@ PostgreSQL's maintenance database `postgres`.
 | Database | User Secret keys | Used when |
 |----------|------------------|-----------|
 | `costonprem_koku` | `koku-user`, `koku-password` | API, Masu, Listener, Celery, Koku migration |
-| `costonprem_rbac` | `rbac-user`, `rbac-password` | RBAC API, worker, RBAC migration |
+| `costonprem_rbac` | `rbac-user`, `rbac-password` | RBAC API and RBAC migration |
 
 Do not create `postgres` as a Cost Management application database.
 
