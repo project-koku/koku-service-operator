@@ -29,7 +29,7 @@ historical records.
 ./scripts/run-pytest.sh --perf-api
 ./scripts/run-pytest.sh --perf-scale
 ./scripts/run-pytest.sh --perf-valkey
-./scripts/run-pytest.sh --perf-db
+./scripts/run-pytest.sh --perf-db  # observe the external database during ingestion
 ./scripts/run-pytest.sh --perf-kafka
 ./scripts/run-pytest.sh --perf-celery
 
@@ -41,6 +41,12 @@ historical records.
 SOAK_TESTS=true ./scripts/soak-loop.sh --days 7 \
   --s3-bucket "$S3_BUCKET" --s3-endpoint "$S3_ENDPOINT"
 ```
+
+The old PostgreSQL CPU and memory sweep tests patched the operator-managed
+`<release>-database` StatefulSet. They were removed with managed database
+support. Historical chart measurements remain in `CHART-FINDINGS.md`; they do
+not describe BYOI database sizing. `--perf-db` now runs only the observation
+test for an external database during ingestion.
 
 ## Tracking Findings
 

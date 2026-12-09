@@ -652,17 +652,29 @@ def database_config(cluster_config: ClusterConfig) -> DatabaseConfig:
             f"(namespace: {db_namespace})"
         )
 
-    # Step 4: Get credentials from chart secret (always in chart namespace)
-    secret_name = f"{cluster_config.helm_release_name}-db-credentials"
+    # Step 4: Resolve the credential Secret from the running Koku deployment.
+    # The operator uses spec.database.secretName; chart installs expose the
+    # same Secret reference through DATABASE_USER.
+    deployment_name = f"{cluster_config.helm_release_name}-koku-api"
+    secret_result = run_oc_command([
+        "get", "deployment", deployment_name,
+        "-n", cluster_config.namespace,
+        "-o", "jsonpath={.spec.template.spec.containers[*].env[?(@.name=='DATABASE_USER')].valueFrom.secretKeyRef.name}",
+    ], check=False)
+    secret_name = secret_result.stdout.strip() if secret_result.returncode == 0 else ""
+    if not secret_name:
+        pytest.skip(
+            f"Cannot determine database credential Secret from deployment {deployment_name}"
+        )
     db_user = get_secret_value(cluster_config.namespace, secret_name, "koku-user")
     db_password = get_secret_value(cluster_config.namespace, secret_name, "koku-password")
 
     if not db_user:
-        db_user = "koku_user"  # Chart default from values.yaml
+        pytest.skip(f"Secret {secret_name} has no koku-user credential")
 
     # Detect actual database name from Koku deployment (unified koku-api)
     db_name_result = run_oc_command([
-        "get", "deployment", f"{cluster_config.helm_release_name}-koku-api",
+        "get", "deployment", deployment_name,
         "-n", cluster_config.namespace,
         "-o", "jsonpath={.spec.template.spec.containers[0].env[?(@.name=='DATABASE_NAME')].value}"
     ], check=False)

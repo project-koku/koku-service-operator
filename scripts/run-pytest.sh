@@ -25,7 +25,7 @@
 #   --perf-scale        Run scale tests only
 #   --perf-soak         Run soak/stability tests only
 #   --perf-valkey       Run Valkey eviction correlation tests only
-#   --perf-db           Run PostgreSQL resource sweep tests only
+#   --perf-db           Observe external PostgreSQL during ingestion
 #   --perf-kafka        Run Kafka throughput/scaling tests only
 #   --perf-stress          Run stress ramp + recovery tests only
 #   --perf-stress-ramp     Run stress ramp-to-failure only (PERF-STR-001)
@@ -137,7 +137,7 @@ show_help() {
     echo "  --perf-scale      Run scale tests (PERF-SCALE-*)"
     echo "  --perf-soak       Run soak/stability tests (PERF-SOAK-*)"
     echo "  --perf-valkey     Run Valkey eviction correlation tests (PERF-VK-*)"
-    echo "  --perf-db         Run PostgreSQL resource sweep tests (PERF-DB-*)"
+    echo "  --perf-db         Observe external PostgreSQL during ingestion (PERF-DB-003)"
     echo "  --perf-kafka      Run Kafka throughput/scaling tests (PERF-KAF-*)"
     echo "  --perf-celery     Run Celery worker scaling tests (PERF-CEL-*)"
     echo "  --perf-stress          Run stress ramp + recovery tests (PERF-STR-*)"
@@ -391,8 +391,8 @@ main() {
                 shift
                 ;;
             --perf-db)
-                # Run PostgreSQL resource sweep tests (COST-7605 DB-1, DB-2)
-                pytest_markers+=("performance and db_sweep")
+                # Observe BYOI database behavior during ingestion; no resource patching.
+                pytest_markers+=("performance and database_load")
                 include_ui=false
                 shift
                 ;;
