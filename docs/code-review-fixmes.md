@@ -7,7 +7,7 @@ gap-analysis notes (for example D11, D18, D20, F3, F4).
 
 ### P1 — Status / lifecycle
 
-#### 1. Ready ignores most workload health [D1] — **partially fixed**
+#### 1. Ready ignores most workload health [D1] — **closed**
 
 Fixed: core and worker waits use `notReadyWait` (rbac-mini API, Koku API,
 Masu, Listener — COST-7689 G2, COST-7686 G3); the UI is gated on its Deployment
@@ -16,11 +16,13 @@ and on its OAuth client Secret and Route, all of which clear `Available`
 every current application Deployment, including Celery beat/workers, for target
 images, replicas and terminated old Pods.
 
-Open: Ingress (`IngressReady`) and Envoy (`GatewayReady`) wait outside
-`notReadyWait` and stop the pass before the final rollout wait, without
-touching `Available`. After Ready, a crash-looping Ingress or Envoy leaves
-`Available=True` / `AllComponentsReady` and never escalates to
-`Degraded=DeploymentNotReady` (review follow-up #12).
+Closed: [COST-8570](https://redhat.atlassian.net/browse/COST-8570) routes
+the Ingress wait (`WaitingForIngress`) and the Envoy gateway wait
+(`WaitingForGateway`) through `notReadyWait` — `Available=False` with the
+component reason and the 5-minute `DeploymentNotReady` escalation. The
+gateway configuration gates (cluster domain missing, API Route not admitted)
+set `Available=False` with the `GatewayReady` reason via `gatewayBlocked`,
+mirroring the UI configuration gates (review follow-up #12).
 
 #### 2. Progressing status causes a continuous reconcile loop [D2] — **closed**
 
