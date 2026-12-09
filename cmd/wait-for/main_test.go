@@ -25,7 +25,7 @@ func TestParseTarget_TCP(t *testing.T) {
 }
 
 func TestParseTarget_HTTP(t *testing.T) {
-	url := "http://kruize:8080/health"
+	url := "http://service:8080/health"
 	tgt, err := parseTarget([]string{url})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

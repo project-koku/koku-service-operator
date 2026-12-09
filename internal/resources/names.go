@@ -10,36 +10,18 @@ import (
 const (
 	UBIMinimalImage = "registry.access.redhat.com/ubi9/ubi-minimal:9.7"
 
-	KokuDBName   = "costonprem_koku"
-	RosDBName    = "costonprem_ros"
-	RbacDBName   = "costonprem_rbac"
-	KruizeDBName = "costonprem_kruize"
+	KokuDBName = "costonprem_koku"
+	RbacDBName = "costonprem_rbac"
 )
 
 // Names derives resource names from the CR name so they are deterministic
 // and consistent across reconcile loops.
-
-func NameDatabase(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-database"
-}
-
-func NameValkey(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-valkey"
-}
-
-func NameValkeyPVC(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-valkey-data"
-}
 
 func NameDBCredentials(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	if cfg.Spec.Database.SecretName != "" {
 		return cfg.Spec.Database.SecretName
 	}
 	return cfg.Name + "-db-credentials"
-}
-
-func NameDBInitConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-db-init"
 }
 
 func NameDjangoSecret(cfg *costv1alpha1.CostManagementServiceConfig) string {
@@ -116,25 +98,11 @@ func DNS1123Label(s string) string {
 
 // DatabaseHost returns the hostname of the database that all services should connect to.
 func DatabaseHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if costv1alpha1.BoolVal(cfg.Spec.Database.Deploy, false) {
-		return NameDatabase(cfg)
-	}
 	return cfg.Spec.Database.Host
-}
-
-// cachePortStr returns the cache port as a string, defaulting to "6379".
-func cachePortStr(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if cfg.Spec.Cache.Port != 0 {
-		return int32String(cfg.Spec.Cache.Port)
-	}
-	return "6379"
 }
 
 // CacheHost returns the hostname of the Valkey/Redis instance.
 func CacheHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if costv1alpha1.BoolVal(cfg.Spec.Cache.Deploy, false) {
-		return NameValkey(cfg)
-	}
 	return cfg.Spec.Cache.Host
 }
 
@@ -245,11 +213,6 @@ func S3IngressBucket(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return S3Bucket(cfg)
 }
 
-// S3ROSBucket returns the object-store bucket used by ROS.
-func S3ROSBucket(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Spec.ObjectStorage.Buckets.ROS
-}
-
 func int32String(n int32) string {
 	return strconv.Itoa(int(n))
 }
@@ -258,44 +221,8 @@ func NameRBACAPI(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-rbac-api"
 }
 
-func NameRBACWorker(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-worker"
-}
-
 func NameRBACKeycloakSync(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-rbac-keycloak-sync"
-}
-
-func NameRBACKeycloakSyncConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-keycloak-sync-script"
-}
-
-func NameRBACSeedPermissionsConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-seed-permissions"
-}
-
-func NameRBACSeedDefinitionsConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-rbac-seed-definitions"
-}
-
-func NameROSAPI(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ros-api"
-}
-
-func NameROSProcessor(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ros-processor"
-}
-
-func NameROSPoller(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ros-recommendation-poller"
-}
-
-func NameROSHousekeeper(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ros-housekeeper"
-}
-
-func NameKruize(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-kruize"
 }
 
 func NameEnvoy(cfg *costv1alpha1.CostManagementServiceConfig) string {

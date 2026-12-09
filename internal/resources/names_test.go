@@ -154,24 +154,3 @@ func TestCeleryWorkerDeploymentKeepsCeleryQueue(t *testing.T) {
 		t.Errorf("WORKER_QUEUES = %q, want cost_model (Celery queue must keep underscore)", queues)
 	}
 }
-
-// TestROSAPINetworkPolicyExists verifies that ROSAPINetworkPolicy is defined
-// and has ingress rules. Gateway traffic on 8000 is JWT-authenticated; metrics
-// scrape on 9000 is allowed from OpenShift monitoring namespaces.
-func TestROSAPINetworkPolicyExists(t *testing.T) {
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: "cost-management", Namespace: "test"},
-	}
-	np := ROSAPINetworkPolicy(cfg)
-	if np == nil {
-		t.Fatal("ROSAPINetworkPolicy returned nil")
-		return
-	}
-	if np.Name == "" {
-		t.Error("ROSAPINetworkPolicy has no name")
-	}
-	// Must have at least one ingress rule (gateway → ROS API).
-	if len(np.Spec.Ingress) == 0 {
-		t.Error("ROSAPINetworkPolicy has no ingress rules — all traffic is blocked or allowed")
-	}
-}

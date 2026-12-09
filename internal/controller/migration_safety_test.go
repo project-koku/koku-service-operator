@@ -235,18 +235,6 @@ func TestMigrationUpgrade_PreviousLaterFailureBlocksNewFirstStep(t *testing.T) {
 	}
 }
 
-func TestMigrationUpgrade_GuardsDisabledROSJob(t *testing.T) {
-	r, cfg, c := newMigrationTestReconciler(t)
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: resources.NameROSMigration(cfg), Namespace: cfg.Namespace}}
-	if err := c.Create(context.Background(), job); err != nil {
-		t.Fatal(err)
-	}
-	result, err := r.reconcileMigration(context.Background(), cfg)
-	if err != nil || result.RequeueAfter == 0 || jobExists(c, cfg.Namespace, resources.NameKokuMigration(cfg)) {
-		t.Fatalf("disabled ROS must not hide a previous active migration: %+v, %v", result, err)
-	}
-}
-
 func TestMigrationUpgrade_SurvivingPodBlocksReplacement(t *testing.T) {
 	for _, phase := range []corev1.PodPhase{corev1.PodPending, corev1.PodRunning, corev1.PodUnknown, corev1.PodSucceeded, corev1.PodFailed} {
 		t.Run(string(phase), func(t *testing.T) {
@@ -482,7 +470,7 @@ func TestMigrationStep_UncachedReaderAdoptsCompletedExecution(t *testing.T) {
 
 func TestMigrationUpgrade_ExplicitRecoveryClearsFailure(t *testing.T) {
 	r, cfg, c := newMigrationTestReconciler(t)
-	name := resources.NameROSMigration(cfg)
+	name := resources.NameRBACMigration(cfg)
 	failed := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cfg.Namespace},
 		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}}
 	if err := c.Create(context.Background(), failed); err != nil {
@@ -492,7 +480,7 @@ func TestMigrationUpgrade_ExplicitRecoveryClearsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionUpgradeFailed) {
-		t.Fatal("failed previous ROS execution must be reported even after ROS is disabled")
+		t.Fatal("failed previous RBAC execution must be reported")
 	}
 	// Simulate explicit recovery after inspecting database state. Production
 	// recovery must also stop old writers; this fake has no surviving Pods.

@@ -94,26 +94,6 @@ KPI_THRESHOLDS: dict[str, list[dict]] = {
     "ing_006": [
         {"label": "Within 6h window", "metric": "within_window", "op": "==", "green": 1, "yellow": 1, "unit": "bool"},
     ],
-    # --- ROS ---
-    "ros_001": [
-        {"label": "Experiments",      "metric": "experiment_count",        "op": ">=", "green": 1, "yellow": 1, "unit": ""},
-        {"label": "E2E time",         "metric": "total_e2e_time_sec",     "op": "<", "green": 120, "yellow": 300, "unit": "s"},
-    ],
-    "ros_002": [
-        {"label": "Experiments (90%)", "metric": "experiment_count",       "op": ">", "green": 45, "yellow": 25, "unit": "",
-         "profile_thresholds": {"baseline": {"green": 2, "yellow": 1}, "small": {"green": 45, "yellow": 25}, "medium": {"green": 180, "yellow": 100}, "large": {"green": 900, "yellow": 500}}},
-        {"label": "Throughput", "metric": "experiment_creation_rate_per_min", "op": ">", "green": 15, "yellow": 10, "unit": "exp/min"},
-    ],
-    "ros_003": [
-        {"label": "Refresh done",     "metric": "refresh_complete",        "op": "==", "green": 1, "yellow": 1, "unit": "bool"},
-        {"label": "Speedup ratio",    "metric": "speedup_ratio",          "op": ">=", "green": 1.0, "yellow": 0.5, "unit": "x",
-         "profile_thresholds": {"baseline": {"green": 0.8, "yellow": 0.5}, "small": {"green": 0.9, "yellow": 0.5}}},
-    ],
-    "ros_004": [
-        {"label": "Experiments (80%)", "metric": "experiment_count",       "op": ">", "green": 80, "yellow": 50, "unit": "",
-         "profile_thresholds": {"baseline": {"green": 2, "yellow": 1}, "small": {"green": 40, "yellow": 25}, "medium": {"green": 160, "yellow": 100}, "large": {"green": 800, "yellow": 500}}},
-        {"label": "Throughput", "metric": "experiment_creation_rate_per_min", "op": ">", "green": 15, "yellow": 10, "unit": "exp/min"},
-    ],
     # --- Scale ---
     "scale_001": [
         {"label": "Sources created",  "metric": "sources_created",        "op": ">=", "green": 5, "yellow": 3, "unit": ""},
@@ -356,7 +336,6 @@ def _build_resource_summary_html(rs: dict) -> str:
 
 
 def _build_throughput_summary_html(
-    ros_throughput: list[dict],
     ing_throughput: list[dict],
     proc_throughput: list[dict],
     api_latency: dict,
@@ -364,30 +343,6 @@ def _build_throughput_summary_html(
 ) -> str:
     """Build the Service Throughput summary section with tables and KPI context."""
     sections = []
-
-    # --- Kruize / ROS Throughput ---
-    if ros_throughput:
-        rows = []
-        for r in ros_throughput:
-            status_cls = "pass" if r["passed"] else "fail"
-            rows.append(
-                f'<tr>'
-                f'<td>{r["label"]}</td>'
-                f'<td>{r["workloads"]}</td>'
-                f'<td>{r["experiments"]}</td>'
-                f'<td>{r["time_sec"]}s</td>'
-                f'<td><strong>{r["rate_per_min"]}</strong></td>'
-                f'<td>{r["per_exp_sec"]}s</td>'
-                f'<td><span class="badge {status_cls}">{"PASS" if r["passed"] else "FAIL"}</span></td>'
-                f'</tr>'
-            )
-        sections.append(
-            '<h4 style="margin:16px 0 8px;">Kruize Experiment Creation</h4>'
-            '<table class="results-table">'
-            '<thead><tr><th>Test</th><th>Workloads</th><th>Experiments</th>'
-            '<th>Time</th><th>Rate (exp/min)</th><th>Per Experiment</th><th>Status</th></tr></thead>'
-            '<tbody>' + "\n".join(rows) + '</tbody></table>'
-        )
 
     # --- Ingestion Upload Throughput ---
     if ing_throughput:
@@ -647,31 +602,6 @@ def extract_ingestion_throughput(results: list[dict]) -> list[dict]:
     return rows
 
 
-def extract_ros_throughput(results: list[dict]) -> list[dict]:
-    """Extract Kruize experiment creation throughput from ROS tests."""
-    rows = []
-    for r in results:
-        name = r.get("test_name", "")
-        if "ros" not in name:
-            continue
-        m = r.get("metrics") or {}
-        exp_count = m.get("experiment_count")
-        workload_count = m.get("workload_count")
-        exp_time = m.get("experiment_creation_time_sec") or m.get("processing_time_sec")
-        if exp_count is not None and exp_time and exp_time > 0:
-            rate = exp_count / exp_time * 60
-            rows.append({
-                "label": name.replace("test_perf_", "").replace("_baseline", "")[:30],
-                "experiments": exp_count,
-                "workloads": workload_count or 0,
-                "time_sec": round(exp_time, 1),
-                "rate_per_min": round(rate, 1),
-                "per_exp_sec": round(exp_time / exp_count, 1) if exp_count > 0 else 0,
-                "passed": r.get("passed", True),
-            })
-    return rows
-
-
 def extract_processing_throughput(results: list[dict]) -> list[dict]:
     """Extract end-to-end processing throughput for ingestion tests."""
     rows = []
@@ -924,20 +854,10 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
     else:
         results = session.get("results", [])
 
-    # Compute derived throughput metrics for any service that has raw timing data
-    for r in results:
-        m = r.get("metrics") or {}
-        exp_count = m.get("experiment_count")
-        exp_time = m.get("experiment_creation_time_sec") or m.get("processing_time_sec")
-        if exp_count and exp_time and exp_time > 0:
-            m["experiment_creation_rate_per_min"] = round(exp_count / exp_time * 60, 1)
-            m["seconds_per_experiment"] = round(exp_time / exp_count, 2) if exp_count > 0 else None
-
     # Extract all chart data
     api_latency     = extract_api_latency(results)
     ing_throughput  = extract_ingestion_throughput(results)
     concurrent      = extract_concurrent_scaling(results)
-    ros_throughput  = extract_ros_throughput(results)
     proc_throughput = extract_processing_throughput(results)
     timeline        = extract_test_timeline(results)
     test_windows    = extract_test_windows(results)
@@ -981,12 +901,6 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
         max(len([r for r in ing_throughput if r["throughput"] > 0]), 1), 3
     )
 
-    # Avg Kruize experiment throughput (exp/min)
-    avg_ros_rate = round(
-        sum(r["rate_per_min"] for r in ros_throughput if r["rate_per_min"] > 0) /
-        max(len([r for r in ros_throughput if r["rate_per_min"] > 0]), 1), 1
-    ) if ros_throughput else 0
-
     # KPI evaluation (using profile-aware thresholds)
     all_kpi_evals: list[dict] = []
     per_test_kpis: dict[str, list[dict]] = {}
@@ -1005,7 +919,6 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
     has_api    = len(api_latency) > 0
     has_ing    = len(ing_throughput) > 0
     has_conc   = len(concurrent) > 0
-    has_ros    = len(ros_throughput) > 0
     has_proc   = len(proc_throughput) > 0
 
     # Resource summary from Prometheus snapshots
@@ -1031,11 +944,6 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
         '<div class="chart-card"><h3>Concurrent Upload Scaling</h3>'
         '<canvas id="concChart"></canvas></div>'
     ) if has_conc else ""
-
-    ros_chart_html = (
-        '<div class="chart-card"><h3>Kruize Experiment Throughput</h3>'
-        '<canvas id="rosChart"></canvas></div>'
-    ) if has_ros else ""
 
     proc_chart_html2 = (
         '<div class="chart-card"><h3>Processing Rate (MB/min)</h3>'
@@ -1075,11 +983,6 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
     conc_labels   = js_array([str(r["concurrent"]) for r in concurrent])
     conc_tput     = js_array([r["throughput"] for r in concurrent])
     conc_proc     = js_array([r["processing_s"] for r in concurrent])
-
-    ros_labels    = js_array([r["label"] for r in ros_throughput])
-    ros_rates     = js_array([r["rate_per_min"] for r in ros_throughput])
-    ros_exps      = js_array([r["experiments"] for r in ros_throughput])
-    ros_colors    = js_colors([r["passed"] for r in ros_throughput])
 
     proc_rate_labels = js_array([r["label"] for r in proc_throughput])
     proc_rate_values = js_array([r["processing_rate_mb_min"] for r in proc_throughput])
@@ -1142,20 +1045,6 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
         f" y1: {{ position: 'right', title: {{ display: true, text: 'proc seconds' }},"
         f" grid: {{ drawOnChartArea: false }} }} }} }} }});"
     ) if has_conc else ""
-
-    js_ros_chart = (
-        f"new Chart(document.getElementById('rosChart'), {{ type: 'bar', data: {{ labels: {ros_labels},"
-        f" datasets: ["
-        f" {{ label: 'Rate (exp/min)', data: {ros_rates}, backgroundColor: {ros_colors}, borderRadius: 3, yAxisID: 'y' }},"
-        f" {{ label: 'Experiments', data: {ros_exps}, type: 'line',"
-        f" borderColor: 'rgba(41,128,185,0.9)', backgroundColor: 'rgba(41,128,185,0.1)',"
-        f" tension: 0.3, pointRadius: 4, yAxisID: 'y1' }}"
-        f" ] }},"
-        f" options: {{ responsive: true, plugins: {{ legend: {{ position: 'top' }} }},"
-        f" scales: {{ x: {{ ticks: {{ font: {{ size: 9 }} }} }},"
-        f" y: {{ position: 'left', grid: {{ color: gridColor }}, title: {{ display: true, text: 'exp/min' }} }},"
-        f" y1: {{ position: 'right', grid: {{ drawOnChartArea: false }}, title: {{ display: true, text: 'count' }} }} }} }} }});"
-    ) if has_ros else ""
 
     js_proc_rate_chart = (
         f"new Chart(document.getElementById('procRateChart'), {{ type: 'bar', data: {{ labels: {proc_rate_labels},"
@@ -1381,7 +1270,6 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
       <div class="n">{avg_throughput} MB/s</div>
       <div class="l">Avg upload throughput</div>
     </div>
-    {f'<div class="kpi"><div class="n">{avg_ros_rate} exp/min</div><div class="l">Avg Kruize throughput</div></div>' if has_ros else ""}
     {f'<div class="kpi"><div class="n">{len(snapshots)}</div><div class="l">Metrics snapshots</div></div>' if has_prom else ""}
     <div class="kpi" style="border-color:var(--kpi-{overall_kpi})">
       <div class="n" style="color:var(--kpi-{overall_kpi})">{kpi_green}/{kpi_total}</div>
@@ -1402,7 +1290,7 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
   </details>
 
   <!-- Service Throughput -->
-  {_build_throughput_summary_html(ros_throughput, ing_throughput, proc_throughput, api_latency, concurrent)}
+  {_build_throughput_summary_html(ing_throughput, proc_throughput, api_latency, concurrent)}
 
   <!-- Test Execution Charts -->
   <details open>
@@ -1417,7 +1305,6 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
         {throughput_chart_html}
         {proc_chart_html}
         {conc_chart_html}
-        {ros_chart_html}
         {proc_chart_html2}
       </div>
     </div>
@@ -1487,7 +1374,6 @@ new Chart(document.getElementById('timelineChart'), {{
 
 {js_conc_chart}
 
-{js_ros_chart}
 
 {js_proc_rate_chart}
 
@@ -1579,13 +1465,6 @@ def _result_row_expandable(r: dict, kpis: list[dict] | None = None) -> str:
         bits.append(f'p95={round(m["aggregate_p95"]*1000,1)}ms')
     if "requests_per_second" in m:
         bits.append(f'{m["requests_per_second"]:.1f} req/s')
-    # ROS throughput
-    exp_count = m.get("experiment_count")
-    exp_time = m.get("experiment_creation_time_sec") or m.get("processing_time_sec")
-    if exp_count is not None and exp_time and exp_time > 0:
-        rate = exp_count / exp_time * 60
-        wl = m.get("workload_count", "?")
-        bits.append(f'{exp_count}/{wl} exp · {rate:.1f}/min')
     metrics_str = " · ".join(bits) if bits else "—"
     
     kpi_badges = ""
@@ -1651,10 +1530,6 @@ def _result_row(r: dict, kpis: list[dict] | None = None) -> str:
         bits.append(f'{m["concurrent_sources"]} concurrent')
     if "within_window" in m:
         bits.append(f'6h window: {"✅" if m["within_window"] else "❌"}')
-    # ROS throughput
-    if "experiment_creation_rate_per_min" in m:
-        wl = m.get("workload_count", "?")
-        bits.append(f'{m.get("experiment_count", "?")}/{wl} exp · {m["experiment_creation_rate_per_min"]:.1f}/min')
     metrics_str = " · ".join(bits) if bits else "—"
 
     kpi_badges = ""

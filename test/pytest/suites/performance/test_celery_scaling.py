@@ -2,19 +2,18 @@
 Celery Worker Scaling and OOM Threshold Tests (COST-7598).
 
 Tests per-queue worker replica scaling to find diminishing-returns points,
-worker memory OOM thresholds, and multi-replica Kruize behavior.
+and worker memory OOM thresholds.
 
 Test IDs:
 - PERF-CEL-001: Per-queue replica sweep (OCP / summary / listener)
 - PERF-CEL-002: Worker OOM threshold (memory constraint)
-- PERF-ROS-001: Multi-replica Kruize validation
 """
 
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import pytest
 
@@ -69,32 +68,6 @@ def get_worker_cpu_utilization(
         if len(parts) >= 2:
             pods[parts[0]] = parts[1]
     return pods
-
-
-def _wait_for_pod_metrics(
-    namespace: str, label: str, expected_count: int,
-    timeout: int = 90, poll_interval: int = 10,
-) -> Dict[str, str]:
-    """Poll ``oc adm top pod`` until *expected_count* pods report metrics.
-
-    Metrics-server can lag behind pod readiness by 30-60s, so a simple
-    sleep is unreliable.  Returns whatever was last observed if the
-    timeout expires.
-    """
-    deadline = time.time() + timeout
-    result: Dict[str, str] = {}
-    while time.time() < deadline:
-        result = get_worker_cpu_utilization(namespace, label)
-        if len(result) >= expected_count:
-            return result
-        remaining = int(deadline - time.time())
-        print(f"  [metrics] {len(result)}/{expected_count} pods reporting, "
-              f"retrying ({remaining}s left)")
-        time.sleep(poll_interval)
-    print(f"  [metrics] timeout — got {len(result)}/{expected_count} pods")
-    return result
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -571,159 +544,6 @@ class TestWorkerOOMThreshold:
         print(f"  Verdict:      {'OOMKilled' if had_oom else 'Survived'}")
         print(f"{'='*70}\n")
 
-
-# ---------------------------------------------------------------------------
-# ROS-1: Multi-Replica Kruize Validation
-# ---------------------------------------------------------------------------
-
-@pytest.mark.performance
-@pytest.mark.celery_scaling
-class TestKruizeMultiReplica:
-    """PERF-ROS-001: Multi-replica Kruize validation.
-
-    Scales Kruize to 2 replicas and captures per-pod CPU utilization to
-    verify pod scheduling and readiness, confirming FINDING-004's
-    single-replica recommendation.
-
-    This test produces comparison data only — it does NOT run the full ROS
-    experiment pipeline or drive API traffic.  It validates that the second
-    replica starts and reports metrics (via ``oc adm top pod``).
-    """
-
-    @pytest.fixture(autouse=True)
-    def setup(self, cluster_config: ClusterConfig):
-        self.namespace = cluster_config.namespace
-        self.helm_release = cluster_config.helm_release_name
-
-    @pytest.mark.timeout(600)
-    def test_perf_ros_001_kruize_multi_replica(
-        self,
-        cluster_config: ClusterConfig,
-        perf_timer: PerfTimer,
-        perf_result: PerformanceResult,
-        perf_collector: PerfResultCollector,
-    ):
-        """Compare Kruize pod scheduling and CPU at 1 vs 2 replicas."""
-        deploy_name = f"{self.helm_release}-kruize"
-        original_replicas = get_deployment_replicas(self.namespace, deploy_name)
-
-        results = []
-
-        try:
-            for replicas in [1, 2]:
-                print(f"\n[ROS-001] Kruize at {replicas} replica(s)")
-                scale_deployment(self.namespace, deploy_name, replicas)
-
-                kruize_label = "app.kubernetes.io/component=ros-optimization"
-                kruize_cpu = _wait_for_pod_metrics(
-                    self.namespace, kruize_label, replicas,
-                )
-
-                results.append({
-                    "replicas": replicas,
-                    "kruize_cpu": kruize_cpu,
-                    "pod_count": len(kruize_cpu),
-                })
-        finally:
-            scale_deployment(self.namespace, deploy_name, original_replicas)
-
-        perf_result.test_id = "PERF-ROS-001"
-        perf_result.metrics = {
-            "original_replicas": original_replicas,
-            "results": results,
-        }
-        perf_result.timings = perf_timer.get_timings()
-        perf_result.passed = True
-        perf_collector.add_result(perf_result)
-
-        print(f"\n{'='*70}")
-        print(f"  PERF-ROS-001 | Kruize multi-replica comparison")
-        print(f"{'='*70}")
-        for r in results:
-            print(f"  [{r['replicas']} replica(s)]")
-            print(f"    Pod count: {r['pod_count']}")
-            print(f"    CPU:       {r['kruize_cpu']}")
-        print(f"{'='*70}\n")
-
-
-# ---------------------------------------------------------------------------
-# CEL-3: Cold vs Warm State Characterization
-# ---------------------------------------------------------------------------
-
-def capture_warm_state_indicators(
-    namespace: str,
-    db_pod: str,
-    db_name: str,
-    db_user: str,
-    helm_release: str,
-) -> Dict[str, Any]:
-    """Capture observable indicators of system warmth.
-
-    Returns a snapshot of metrics that should differ between a cold
-    (freshly started) and warm (post-workload) system state:
-    - pg_stat cache hit ratio and cumulative counters
-    - Worker pod ages (seconds since creation)
-    - Active PostgreSQL connection count
-    """
-    indicators: Dict[str, Any] = {}
-
-    # PostgreSQL stats
-    pg = capture_pg_stats(namespace, db_pod, db_name, db_user)
-    indicators["pg_cache_hit_ratio"] = pg.cache_hit_ratio
-    indicators["pg_blks_hit"] = pg.blks_hit
-    indicators["pg_blks_read"] = pg.blks_read
-    indicators["pg_xact_commit"] = pg.xact_commit
-
-    # Active connection count
-    rows = execute_db_query(
-        namespace, db_pod, db_name, db_user,
-        "SELECT count(*) FROM pg_stat_activity WHERE state = 'active'",
-    )
-    if rows and rows[0]:
-        try:
-            indicators["pg_active_connections"] = int(rows[0][0])
-        except (ValueError, IndexError):
-            indicators["pg_active_connections"] = -1
-
-    # Worker pod ages — operator uses per-queue component labels and a shared
-    # metrics-role label.  The old Helm chart used a single component=cost-worker
-    # label, but the operator splits workers by queue (cost-worker-celery,
-    # cost-worker-ocp, etc.).  Use the metrics-role label to select all workers.
-    #   Workers: cost-management.openshift.io/metrics-role=celery-worker
-    #   Listener: app.kubernetes.io/component=listener
-    worker_ages: Dict[str, float] = {}
-    label_selectors = [
-        f"app.kubernetes.io/instance={helm_release},cost-management.openshift.io/metrics-role=celery-worker",
-        f"app.kubernetes.io/instance={helm_release},app.kubernetes.io/component=listener",
-    ]
-    for selector in label_selectors:
-        result = run_oc_command(
-            ["get", "pods", "-n", namespace,
-             "-l", selector,
-             "-o", "jsonpath={range .items[*]}{.metadata.name} "
-                   "{.metadata.creationTimestamp}{'\\n'}{end}"],
-            check=False,
-        )
-        if result.returncode == 0:
-            for line in result.stdout.strip().splitlines():
-                parts = line.split()
-                if len(parts) >= 2:
-                    try:
-                        created = datetime.fromisoformat(
-                            parts[1].replace("Z", "+00:00")
-                        )
-                        age_s = (datetime.now(timezone.utc) - created).total_seconds()
-                        worker_ages[parts[0]] = round(age_s, 0)
-                    except (ValueError, TypeError):
-                        pass
-    indicators["worker_pod_ages"] = worker_ages
-
-    return indicators
-
-
-@pytest.mark.performance
-@pytest.mark.celery_scaling
-@pytest.mark.slow
 class TestColdWarmCharacterization:
     """PERF-CEL-003: Cold vs warm state characterization.
 

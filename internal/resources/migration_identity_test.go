@@ -86,9 +86,10 @@ func TestMigrationExecutionID_DigestPinIgnoresDescriptiveTag(t *testing.T) {
 }
 
 func TestMigrationExecutionID_LegacyRBACSeedReceipt(t *testing.T) {
-	t.Parallel()
+	old := OperatorImage
+	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+	t.Cleanup(func() { OperatorImage = old })
 	cfg := minimalCRForResources("cm", "ns")
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "quay.io/test/rbac", Tag: "v1"}
 	current := RBACMigrationJob(cfg, "v1")
 	legacy := current.DeepCopy()
 	delete(legacy.Annotations, MigrationExecutionAnnotation)
@@ -103,11 +104,11 @@ func TestMigrationExecutionID_LegacyRBACSeedReceipt(t *testing.T) {
 }
 
 func TestMigrationJobs_RecordExecutionIdentity(t *testing.T) {
-	t.Parallel()
+	old := OperatorImage
+	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
+	t.Cleanup(func() { OperatorImage = old })
 	cfg := minimalCRForResources("cm", "ns")
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{Repository: "r", Tag: "v1"}
-	cfg.Spec.ROS.Image = costv1alpha1.ImageSpec{Repository: "ros", Tag: "v1"}
-	for _, job := range []*batchv1.Job{MigrationJob(cfg, "v1"), RBACMigrationJob(cfg, "v1"), ROSMigrationJob(cfg, "v1")} {
+	for _, job := range []*batchv1.Job{MigrationJob(cfg, "v1"), RBACMigrationJob(cfg, "v1")} {
 		if got := job.Annotations[MigrationExecutionAnnotation]; len(got) != 64 || got != MigrationExecutionID(job) {
 			t.Errorf("%s execution annotation = %q; expected computed SHA-256", job.Name, got)
 		}

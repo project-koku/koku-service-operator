@@ -22,14 +22,11 @@ func pinTestImages(cfg *costv1alpha1.CostManagementServiceConfig) {
 	img := func(repo, tag string) costv1alpha1.ImageSpec {
 		return costv1alpha1.ImageSpec{Repository: repo, Tag: tag}
 	}
-	cfg.Spec.Database.Image = img("example.com/postgres", "16")
-	cfg.Spec.Cache.Image = img("example.com/valkey", "8")
 	cfg.Spec.Auth.Envoy.Image = img("example.com/envoy", "v1")
 	cfg.Spec.UI.OAuthProxy.Image = img("example.com/oauth2-proxy", "v1")
 	cfg.Spec.UI.App.Image = img("example.com/ui", "v1")
 	cfg.Spec.CostManagement.API.Image = img("example.com/koku", "v1")
 	cfg.Spec.CostManagement.Masu.Image = img("example.com/koku", "v1")
-	cfg.Spec.RBAC.Image = img("example.com/rbac", "v1")
 	cfg.Spec.Ingress.Image = img("example.com/ingress", "v1")
 }
 
@@ -55,8 +52,8 @@ func TestReconcile_MissingImagesDegrades(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for empty spec.*.image")
 	}
-	if !strings.Contains(err.Error(), "spec.database.image") {
-		t.Errorf("error = %v, want spec.database.image", err)
+	if !strings.Contains(err.Error(), "spec.auth.envoy.image") {
+		t.Errorf("error = %v, want spec.auth.envoy.image", err)
 	}
 
 	updated := &costv1alpha1.CostManagementServiceConfig{}
@@ -73,16 +70,13 @@ func TestReconcile_MissingImagesDegrades(t *testing.T) {
 	if deg.Reason != reasonImageNotSet {
 		t.Errorf("Degraded.Reason = %q, want %s", deg.Reason, reasonImageNotSet)
 	}
-	if !strings.Contains(deg.Message, "spec.database.image") {
-		t.Errorf("Degraded message = %q, want spec.database.image", deg.Message)
+	if !strings.Contains(deg.Message, "spec.auth.envoy.image") {
+		t.Errorf("Degraded message = %q, want spec.auth.envoy.image", deg.Message)
 	}
 }
 
 func TestReconcileWorkloadImages_OKWhenPinned(t *testing.T) {
 	cfg := minimalCR(testCRName, testNamespace)
-	falseVal := false
-	cfg.Spec.Database.Deploy = &falseVal
-	cfg.Spec.Cache.Deploy = &falseVal
 	pinTestImages(cfg)
 
 	r := &CostManagementServiceConfigReconciler{Recorder: &noopRecorder{}}

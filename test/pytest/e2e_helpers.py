@@ -205,7 +205,7 @@ def get_nise_template_path(template_name: str) -> Optional[str]:
     See tests/data/nise_templates/README.md for available templates.
     
     Args:
-        template_name: Name of the template file (e.g., "ocp_report_ros_0.yml")
+        template_name: Name of a NISE template file (e.g., "ocp_report_advanced.yml")
         
     Returns:
         Full path to template if it exists, None otherwise
@@ -242,7 +242,6 @@ def generate_nise_data(
     end_date: datetime,
     output_dir: str,
     config: Optional[NISEConfig] = None,
-    include_ros: bool = True,
     iqe_template: Optional[str] = None,
 ) -> Dict[str, List[str]]:
     """Generate NISE OCP data and return categorized file paths.
@@ -253,15 +252,13 @@ def generate_nise_data(
         end_date: End date for the report period
         output_dir: Directory to write output files
         config: NISE configuration (uses defaults if not provided)
-        include_ros: Whether to include ROS data (--ros-ocp-info flag)
-        iqe_template: Name of IQE template to use (e.g., "ocp_report_ros_0.yml")
+        iqe_template: Name of NISE template to use (e.g., "ocp_report_advanced.yml")
                      If provided, uses the IQE template instead of generating from config.
-                     Recommended templates:
-                     - "ocp_report_ros_0.yml": ROS optimization testing
-                     - "ocp_report_advanced.yml": Complex multi-node setup
+                     Recommended template: "ocp_report_advanced.yml" for a
+                     complex multi-node setup.
     
     Returns:
-        Dict with keys: pod_usage_files, ros_usage_files, node_label_files, namespace_label_files
+        Dict with pod usage, node label, and namespace label file paths
     """
     # Determine which YAML to use
     if iqe_template:
@@ -306,9 +303,6 @@ def generate_nise_data(
         "--ocp-cluster-id", cluster_id,
         "-w",  # Write monthly files
     ]
-    if include_ros:
-        cmd.append("--ros-ocp-info")
-    
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -323,7 +317,6 @@ def generate_nise_data(
     # Categorize generated files
     files = {
         "pod_usage_files": [],
-        "ros_usage_files": [],
         "node_label_files": [],
         "namespace_label_files": [],
         "all_files": [],
@@ -337,16 +330,10 @@ def generate_nise_data(
                 
                 if "pod_usage" in f:
                     files["pod_usage_files"].append(full_path)
-                elif "ros_usage" in f:
-                    files["ros_usage_files"].append(full_path)
                 elif "node_label" in f:
                     files["node_label_files"].append(full_path)
                 elif "namespace_label" in f:
                     files["namespace_label_files"].append(full_path)
-    
-    # Fall back: if no ros_usage files, use pod_usage
-    if not files["ros_usage_files"]:
-        files["ros_usage_files"] = files["pod_usage_files"]
     
     return files
 

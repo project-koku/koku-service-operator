@@ -41,7 +41,11 @@ HELM_RELEASE_NAME="${HELM_RELEASE_NAME:-$CR_NAME}"
 KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 S4_NAMESPACE="${S4_NAMESPACE:-s4-test}"
-CMSC_SAMPLE="${CMSC_SAMPLE:-config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml}"
+CMSC_SAMPLE=$(printenv CMSC_SAMPLE || true)
+if [[ -z "$CMSC_SAMPLE" ]]; then CMSC_SAMPLE=config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml; fi
+BYOI_NAMESPACE=$(printenv BYOI_NAMESPACE || true)
+if [[ -z "$BYOI_NAMESPACE" ]]; then BYOI_NAMESPACE=byoi-infra; fi
+SKIP_BYOI_INFRA=false
 CMSC_READY_TIMEOUT="${CMSC_READY_TIMEOUT:-45m}"
 STORAGE_CLASS="${STORAGE_CLASS:-}"
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
@@ -78,6 +82,7 @@ Options:
   --namespace NAME       App / operator / CMSC namespace (default: cost-onprem)
   --cr-name NAME         CostManagementServiceConfig metadata.name (default: cost-onprem)
   --deploy-s4            Deploy S4 stand-in (clusters without ODF/NooBaa; omit on ODF labs)
+  --skip-byoi-infra      Reuse an existing external PostgreSQL/Valkey deployment
   --s4-namespace NAME    S4 namespace (default: s4-test)
   --skip-rhbk            Skip Keycloak deployment
   --skip-kafka           Skip AMQ Streams / Kafka deployment
@@ -88,7 +93,7 @@ Options:
   --tests-only           Skip all deploy steps; run pytest only
   --perf-only            Skip all deploy steps; run only performance tests
   --perf-profile PROFILE Performance profile: baseline, small, medium, large, xlarge (default: baseline)
-  --perf-suite SUITES    Suite(s): all, api, ros, ingestion, scale, soak, valkey, db, kafka, celery,
+  --perf-suite SUITES    Suite(s): all, api, ingestion, scale, soak, valkey, db, kafka, celery,
                          stress, stress_ramp, stress_recovery, rbac. Comma-separated for multiple.
   --listener-cpu LIMIT   Set listener CPU before tests: 500m, 1000m, max, none (default: from cluster)
   --skip-profile-config  Skip apply_perf_profile_config — test with cluster defaults
@@ -102,7 +107,8 @@ Options:
 Environment:
   IMG                    Operator image (required unless --tests-only or --skip-operator)
   KUBE_CONTEXT           Pin kubectl/oc context (optional; defaults to current-context from oc login)
-  CMSC_SAMPLE            Path to CMSC sample YAML (default: community sample with bundled DB/cache)
+  CMSC_SAMPLE            Path to CMSC sample YAML (default: external community sample)
+  BYOI_NAMESPACE         Namespace for test PostgreSQL/Valkey (default: byoi-infra)
   CMSC_READY_TIMEOUT     Wait for day-one CMSC conditions (default: 45m)
   ODF_S3_CA_SECRET_NAME  Secret for openshift service CA on ODF path (default: odf-s3-ca)
 
@@ -127,6 +133,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --deploy-s4)
       DEPLOY_S4=true
+      shift
+      ;;
+    --skip-byoi-infra)
+      SKIP_BYOI_INFRA=true
       shift
       ;;
     --s4-namespace)
@@ -160,8 +170,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 export NAMESPACE CR_NAME HELM_RELEASE_NAME KAFKA_NAMESPACE KEYCLOAK_NAMESPACE
-export S4_NAMESPACE CMSC_SAMPLE CMSC_READY_TIMEOUT STORAGE_CLASS LOG_LEVEL
-export DEPLOY_S4 DRY_RUN VERBOSE
+export S4_NAMESPACE CMSC_SAMPLE CMSC_READY_TIMEOUT STORAGE_CLASS LOG_LEVEL BYOI_NAMESPACE
+export DEPLOY_S4 DRY_RUN VERBOSE SKIP_BYOI_INFRA
 export PERF_ONLY PERF_PROFILE PERF_SUITE LISTENER_CPU_LIMIT SKIP_PROFILE_CONFIG
 export COLLECT_METRICS UPLOAD_METRICS
 export SOAK_TESTS SOAK_CONDENSED SOAK_DURATION_HOURS
@@ -202,6 +212,10 @@ dto_pin_kube_context
 
 if [[ "$TESTS_ONLY" != "true" ]]; then
   dto_create_app_namespace
+  if [[ "$SKIP_BYOI_INFRA" != "true" ]]; then
+    COST_NAMESPACE=$NAMESPACE KUBE_CONTEXT=$KUBE_CONTEXT BYOI_NAMESPACE=$BYOI_NAMESPACE \
+      dto_execute_script "$ROOT/scripts/deploy-byoi-infra.sh"
+  fi
   dto_deploy_rhbk
   dto_deploy_kafka
   dto_deploy_s4

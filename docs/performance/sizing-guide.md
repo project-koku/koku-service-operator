@@ -1,16 +1,14 @@
 # Cost On-Prem Sizing Guide
 
+> **Legacy Helm chart guide:** ROS/Kruize and database/cache recommendations
+> below describe chart-managed workloads. The current operator uses BYOI for
+> PostgreSQL and Valkey and does not deploy ROS or Kruize. Operator profile
+> behavior is documented in [profile-sizing-maps.md](../design/profile-sizing-maps.md).
+
 Sizing recommendations for Cost On-Prem deployments based on performance testing
 results (FLPATH-4036, COST-7567). Profile definitions are derived from production
 data analysis by Pau Garcia Quiles (April 2026) and validated through automated
 performance runs on a 3-worker OCP 4.20 cluster (54 CPU / 183 Gi).
-
-## Operator
-
-On the operator, `spec.profile` (`small|medium|large|xlarge`, default `small`)
-applies these tiers to the stack. Per-component CR fields override the profile.
-See [profile-sizing-maps.md](../design/profile-sizing-maps.md) and
-[operator-profile-crd-mapping.md](./operator-profile-crd-mapping.md).
 
 ## Changelog
 
@@ -46,9 +44,9 @@ for the full VTC-001a characterization.
 
 Published declarative Helm overlays for each sizing profile under
 `cost-onprem/` in the chart repository. These are the deploy-time
-equivalent of `apply_perf_profile_config()`, plus database sizing. Soft
-recommendation for mapping overlays to a future operator CRD:
-[operator-profile-crd-mapping.md](./operator-profile-crd-mapping.md).
+equivalent of `apply_perf_profile_config()`, plus database sizing. Current
+operator profile behavior is documented in
+[profile-sizing-maps.md](../design/profile-sizing-maps.md).
 
 ---
 
@@ -449,9 +447,8 @@ helm upgrade --install cost-onprem ./cost-onprem \
 chart defaults, no runtime overrides). Medium through xlarge validated via
 profile-config performance runs.
 
-For a soft recommendation on how these overlays map to a future Cost
-Management OpenShift Operator CRD, see
-[operator-profile-crd-mapping.md](./operator-profile-crd-mapping.md).
+For current operator profile behavior and supported workloads, see
+[profile-sizing-maps.md](../design/profile-sizing-maps.md).
 
 ---
 
@@ -468,10 +465,9 @@ Management OpenShift Operator CRD, see
   for all workloads through medium profile when other resources are properly
   provisioned. Raising listener CPU improves bulk ingestion speed at large/xlarge
   but is not required for the pipeline to complete.
-- **RBAC authorization is not a sizing concern** (FINDING-037): insights-rbac
-  at 1 replica with default resources handles ~280 req/s with sub-5ms p50 latency.
-  Performance is profile-invariant (identical at medium and large). No replica
-  scaling or resource tuning needed.
+- **RBAC authorization sizing**: FINDING-037 measured the former insights-rbac
+  service, not rbac-mini. Its 1-replica result is historical and should not be
+  used to size rbac-mini.
 - **Stress profiles (P99, max) not yet validated**: Profiles beyond xlarge
   have not been tested.
 
@@ -484,7 +480,7 @@ Management OpenShift Operator CRD, see
 - [TEST-MATRIX.md](./TEST-MATRIX.md) — test coverage matrix
 - [OBSERVABILITY.md](./OBSERVABILITY.md) — metrics collection infrastructure
 - Profile overlays — `values-{small,medium,large,xlarge}.yaml` in the chart repository
-- [Operator CRD mapping](./operator-profile-crd-mapping.md) — soft recommendation for a future operator
+- [Operator profiles](../design/profile-sizing-maps.md) — current CMSC profile behavior
 
 ---
 

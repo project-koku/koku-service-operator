@@ -13,24 +13,15 @@ import (
 type Workload string
 
 const (
-	WorkloadKokuAPI             Workload = "koku-api"
-	WorkloadMasu                Workload = "masu"
-	WorkloadListener            Workload = "listener"
-	WorkloadCeleryBeat          Workload = "celery-beat"
-	WorkloadRBACAPI             Workload = "rbac-api"
-	WorkloadRBACWorker          Workload = "rbac-worker"
-	WorkloadKeycloakSync        Workload = "keycloak-sync"
-	WorkloadEnvoy               Workload = "envoy"
-	WorkloadUIOAuthProxy        Workload = "ui-oauth-proxy"
-	WorkloadUIApp               Workload = "ui-app"
-	WorkloadIngress             Workload = "ingress"
-	WorkloadROSAPI              Workload = "ros-api"
-	WorkloadROSPoller           Workload = "ros-poller"
-	WorkloadROSHousekeeper      Workload = "ros-housekeeper"
-	WorkloadROSProcessor        Workload = "ros-processor"
-	WorkloadROSPartitionCleaner Workload = "ros-partition-cleaner"
-	WorkloadKruize              Workload = "kruize"
-	WorkloadKruizePartitions    Workload = "kruize-partitions"
+	WorkloadKokuAPI      Workload = "koku-api"
+	WorkloadMasu         Workload = "masu"
+	WorkloadListener     Workload = "listener"
+	WorkloadCeleryBeat   Workload = "celery-beat"
+	WorkloadKeycloakSync Workload = "keycloak-sync"
+	WorkloadEnvoy        Workload = "envoy"
+	WorkloadUIOAuthProxy Workload = "ui-oauth-proxy"
+	WorkloadUIApp        Workload = "ui-app"
+	WorkloadIngress      Workload = "ingress"
 )
 
 // CeleryWorkload returns the Workload for a Celery worker queue
@@ -101,20 +92,11 @@ func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
 		CeleryWorkload("download"):   sz(0, res("200m", "400m", "1Gi", "2Gi")),
 		CeleryWorkload("ocp"):        sz(2, res("250m", "500m", "512Mi", "1Gi")),
 		CeleryWorkload("cost_model"): sz(1, res("100m", "200m", "1Gi", "2Gi")),
-		WorkloadRBACAPI:              sz(1, res("250m", "500m", "512Mi", "1Gi")),
-		WorkloadRBACWorker:           sz(1, res("100m", "500m", "512Mi", "2Gi")),
 		WorkloadKeycloakSync:         szNoReplicas(res("100m", "250m", "256Mi", "512Mi")),
 		WorkloadEnvoy:                sz(2, res("100m", "500m", "128Mi", "256Mi")),
 		WorkloadUIOAuthProxy:         sz(1, res("50m", "100m", "64Mi", "128Mi")),
 		WorkloadUIApp:                szNoReplicas(res("50m", "100m", "64Mi", "128Mi")),
 		WorkloadIngress:              szNoReplicas(res("500m", "1", "1Gi", "1Gi")),
-		WorkloadROSAPI:               szNoReplicas(res("500m", "1", "1Gi", "1Gi")),
-		WorkloadROSPoller:            szNoReplicas(res("500m", "1", "1Gi", "1Gi")),
-		WorkloadROSHousekeeper:       szNoReplicas(res("500m", "1", "1Gi", "1Gi")),
-		WorkloadROSProcessor:         sz(1, res("500m", "1", "1Gi", "1Gi")),
-		WorkloadROSPartitionCleaner:  szNoReplicas(res("100m", "300m", "256Mi", "512Mi")),
-		WorkloadKruize:               sz(1, res("1000m", "2000m", "1Gi", "2Gi")),
-		WorkloadKruizePartitions:     szNoReplicas(res("100m", "300m", "256Mi", "512Mi")),
 	}
 
 	// values-medium.yaml
@@ -122,8 +104,6 @@ func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
 		WorkloadListener:          sz(2, res("150m", "300m", "1Gi", "2Gi")),
 		CeleryWorkload("ocp"):     sz(2, res("250m", "1000m", "512Mi", "2Gi")),
 		CeleryWorkload("summary"): sz(2, res("250m", "1000m", "1Gi", "2Gi")),
-		WorkloadROSProcessor:      sz(2, res("500m", "1", "2Gi", "4Gi")),
-		WorkloadKruize:            sz(1, res("1000m", "2000m", "1Gi", "2Gi")),
 		WorkloadIngress:           szNoReplicas(res("500m", "1", "1Gi", "2Gi")),
 	})
 
@@ -132,8 +112,6 @@ func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
 		WorkloadListener:          sz(3, res("150m", "300m", "2Gi", "4Gi")),
 		CeleryWorkload("ocp"):     sz(3, res("500m", "1000m", "1Gi", "2Gi")),
 		CeleryWorkload("summary"): sz(3, res("500m", "1000m", "1Gi", "2Gi")),
-		WorkloadROSProcessor:      sz(3, res("500m", "1", "2Gi", "4Gi")),
-		WorkloadKruize:            sz(1, res("1000m", "2000m", "2Gi", "4Gi")),
 		WorkloadIngress:           szNoReplicas(res("500m", "1", "2Gi", "4Gi")),
 	})
 

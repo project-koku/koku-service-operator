@@ -1,11 +1,10 @@
 # Compose a single pytest -m expression. Sourced by run-pytest.sh.
 # Never emit two -m flags: pytest stores only the last one.
 #
-# CI (--no-ui / smoke): no Playwright. ROS tests are not dropped from -m;
-# suites/ros skip at runtime when spec.ros.enabled is false.
+# CI (--no-ui / smoke): no Playwright.
 
 compose_pytest_markexpr() {
-  local no_ui=0 ui_only=0 helm=0 ros=0 perf=0
+  local no_ui=0 ui_only=0 helm=0 perf=0
   local extra_m=""
   local positives=()
 
@@ -14,7 +13,6 @@ compose_pytest_markexpr() {
       --no-ui) no_ui=1 ;;
       --ui-only) ui_only=1 ;;
       --helm) helm=1 ;;
-      --ros) ros=1 ;;
       --perf) perf=1 ;;
       --positive)
         positives+=("$2")
@@ -36,7 +34,6 @@ compose_pytest_markexpr() {
   for p in "${positives[@]+"${positives[@]}"}"; do
     case "$p" in
       helm) helm=1 ;;
-      ros) ros=1 ;;
       ui) ui_only=1 ;;
     esac
     if [[ "$p" == *performance* ]]; then
@@ -91,8 +88,6 @@ compose_pytest_markexpr() {
     if [[ "$helm" -eq 0 ]]; then
       parts+=("not helm")
     fi
-    # Do not add "not ros": require_ros_enabled skips when
-    # spec.ros.enabled=false. Same -m still collects ROS tests when enabled.
   else
     parts+=("not performance")
     if [[ "$helm" -eq 0 ]]; then

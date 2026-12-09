@@ -794,7 +794,6 @@ def create_upload_package(
         "cluster_alias": f"e2e-source-{cluster_id[-8:]}",
         "date": now.isoformat(),
         "files": ["openshift_usage_report.csv"],
-        "resource_optimization_files": ["openshift_usage_report.csv"],
         "certified": True,
         "operator_version": "1.0.0",
         "daily_reports": False,
@@ -814,7 +813,6 @@ def create_upload_package(
 
 def create_upload_package_from_files(
     pod_usage_files: list[str],
-    ros_usage_files: list[str],
     cluster_id: str,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
@@ -824,11 +822,10 @@ def create_upload_package_from_files(
     """Create a tar.gz upload package from NISE-generated files.
     
     This function creates a proper upload package with separate file lists
-    for cost management (pod_usage) and resource optimization (ros_usage).
+    for cost management usage and label data.
     
     Args:
         pod_usage_files: List of paths to pod_usage CSV files (for Koku cost management)
-        ros_usage_files: List of paths to ros_usage CSV files (for ROS processor)
         cluster_id: Unique cluster identifier
         start_date: Start date for the report period
         end_date: End date for the report period
@@ -860,7 +857,6 @@ def create_upload_package_from_files(
 
     # Get just the filenames for the manifest
     pod_filenames = [os.path.basename(f) for f in pod_usage_files]
-    ros_filenames = [os.path.basename(f) for f in ros_usage_files]
     node_label_filenames = [os.path.basename(f) for f in (node_label_files or [])]
     namespace_label_filenames = [os.path.basename(f) for f in (namespace_label_files or [])]
     
@@ -868,14 +864,13 @@ def create_upload_package_from_files(
     # Koku processes all files listed here, including label files
     all_data_files = pod_filenames + node_label_filenames + namespace_label_filenames
 
-    # Write manifest with separate file lists
+    # Write a manifest listing all Koku cost and label files.
     manifest = {
         "uuid": str(uuid.uuid4()),
         "cluster_id": cluster_id,
         "cluster_alias": f"e2e-source-{cluster_id[-8:]}",
         "date": now.isoformat(),
         "files": all_data_files,  # All data files for Koku cost management (pod, node labels, namespace labels)
-        "resource_optimization_files": ros_filenames,  # Container-level data for ROS
         "certified": True,
         "operator_version": "1.0.0",
         "daily_reports": False,
@@ -888,9 +883,6 @@ def create_upload_package_from_files(
     with tarfile.open(tar_file, "w:gz") as tar:
         # Add pod usage files
         for filepath in pod_usage_files:
-            tar.add(filepath, arcname=os.path.basename(filepath))
-        # Add ROS usage files
-        for filepath in ros_usage_files:
             tar.add(filepath, arcname=os.path.basename(filepath))
         # Add node label files if provided
         if node_label_files:

@@ -68,7 +68,7 @@ CronJobs (resumed by the target rollout), scale application Deployments to zero,
 and earlier migration writers to stop. Database/cache infrastructure remains up.
 Target shared configuration is applied after quiescence.
 
-Koku, optional ROS and RBAC migrate/seed Jobs run sequentially. The controller
+Koku and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
 Migration identity includes image, command, database/input references and seed
@@ -160,16 +160,14 @@ stop-before-start behavior beyond rollout percentages alone.
 The listener installs a SIGTERM handler that uses its normal Python interrupt
 shutdown path; Python running as PID 1 would otherwise ignore the default signal.
 
-Readiness uses application endpoints where available, a local process check for
-the RBAC `--pool=solo` worker (a Celery ping can be blocked while it runs a task),
-and the Listener's `/livez` endpoint so Kafka outages do not stall an image
-rollout. `/livez` checks the listener consumer thread after startup but returns
+Readiness uses application endpoints where available and the Listener's
+`/livez` endpoint so Kafka outages do not stall an image rollout. `/livez`
+checks the listener consumer thread after startup but returns
 success before the application reports ready, so it is not a full startup
 readiness signal. A dependency-independent listener startup-readiness endpoint
-and a verified RBAC worker readiness contract remain open application-image
-integration work.
+remains open application-image integration work.
 Completion checks every enabled application Deployment, including UI, workers,
-Beat and optional ROS: target images, intended replica count, observed generation,
+Beat: target images, intended replica count, observed generation,
 updated/ready/available replicas and old ReplicaSet Pod termination. Zero-replica
 queues must have no remaining active Pods. Percentage settings alone do not
 promise zero downtime; schema maintenance deliberately interrupts service.

@@ -1,10 +1,8 @@
-# Profile Sizing Maps Implementation Plan (COST-8095)
+> **Archived implementation plan:** Completed under PR #195. Keep this file for
+> history only; do not use its steps or workload lists as current operator
+> guidance. It predates removal of ROS and Kruize from the CMSC API.
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
->
-> **Living document.** Update the [Progress](#progress) table and tick steps as
-> work lands. Append to the [Decision log](#decision-log) whenever a choice is
-> made or changed — never rewrite past entries; supersede them.
+# Profile Sizing Maps Implementation Plan (COST-8095)
 
 **Goal:** `spec.profile: small|medium|large|xlarge` drives validated CPU/memory, replicas, upload limits and gateway timeouts for every managed workload; any explicit CR value overrides it.
 

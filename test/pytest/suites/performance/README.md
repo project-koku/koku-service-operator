@@ -43,6 +43,16 @@ This suite validates:
 | PERF-API-005 | Complex group-by query | Multi-dimension latency |
 | PERF-API-006 | Tag filtering | Filter complexity impact |
 
+### Database activity (PERF-DB-003)
+
+| Test ID | Description | Metrics |
+|---------|-------------|---------|
+| PERF-DB-003 | API latency while ingestion uses the external database | Response latency and PostgreSQL `pg_stat` deltas |
+
+The former CPU and memory sweeps (PERF-DB-001/002) patched a Helm-owned
+PostgreSQL StatefulSet and are retired. The retained test observes BYOI
+PostgreSQL without changing its workload resources.
+
 ## Performance Profiles
 
 Based on production data analysis (Pau Garcia Quiles, April 2026).
@@ -61,19 +71,19 @@ recommendations and [profiles.py](profiles.py) for the canonical code definition
 ## Running Tests
 
 ```bash
-# All performance tests
-pytest -m performance tests/suites/performance/
+# From the repository root
+pytest -m performance test/pytest/suites/performance/
 
 # Specific category
-pytest -m "performance and ingestion" tests/suites/performance/
-pytest -m "performance and scale" tests/suites/performance/
-pytest -m "performance and api_latency" tests/suites/performance/
+pytest -m "performance and ingestion" test/pytest/suites/performance/
+pytest -m "performance and scale" test/pytest/suites/performance/
+pytest -m "performance and api_latency" test/pytest/suites/performance/
 
 # With specific profile
-PERF_PROFILE=medium pytest -m performance tests/suites/performance/
+PERF_PROFILE=medium pytest -m performance test/pytest/suites/performance/
 
 # Quick baseline only
-pytest tests/suites/performance/test_ingestion.py::TestIngestionThroughput::test_perf_ing_001_single_source_baseline
+pytest test/pytest/suites/performance/test_ingestion.py::TestIngestionThroughput::test_perf_ing_001_single_source_baseline
 ```
 
 ## Environment Variables
@@ -90,10 +100,10 @@ pytest tests/suites/performance/test_ingestion.py::TestIngestionThroughput::test
 
 ## Output
 
-Performance results are saved to `tests/reports/performance/`:
+Performance results are saved to `test/pytest/reports/performance/` when run standalone:
 
 ```
-tests/reports/performance/
+test/pytest/reports/performance/
 ├── test_name_profile_timestamp.json    # Individual test results
 └── session_timestamp.json              # Aggregated session report
 ```

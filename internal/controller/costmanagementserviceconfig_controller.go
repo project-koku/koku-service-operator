@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
@@ -38,7 +37,7 @@ const (
 	// Deletion (finalizer cleanup) still runs while paused.
 	pauseAnnotation = "costmanagementserviceconfigs.service.costmanagement.openshift.io/pause"
 	// annotationTrue is the canonical truthy value for Kubernetes-style annotations
-	// (pause, default StorageClass, etc.). Shared to satisfy goconst.
+	// (pause, etc.). Shared to satisfy goconst.
 	annotationTrue   = "true"
 	requeueFast      = 10 * time.Second
 	requeueSlow      = 30 * time.Second
@@ -49,40 +48,31 @@ const (
 	oldPodTerminationTimeout = time.Hour + readinessTimeout
 
 	// Status condition reasons shared with tests so the strings cannot drift.
-	reasonWaitingForRBAC         = "WaitingForRBAC"
-	reasonRBACAvailable          = "RBACAvailable"
-	reasonWaitingForRBACWorker   = "WaitingForRBACWorker"
-	reasonRBACWorkerAvailable    = "RBACWorkerAvailable"
-	reasonWaitingForAPI          = "WaitingForAPI"
-	reasonWaitingForMasu         = "WaitingForMasu"
-	reasonWaitingForListener     = "WaitingForListener"
-	reasonWaitingForKruize       = "WaitingForKruize"
-	reasonWaitingForOldPods      = "WaitingForOldPodsToTerminate"
-	reasonWaitingForROSAPI       = "WaitingForROSAPI"
-	reasonWaitingForROSProcessor = "WaitingForROSProcessor"
-	reasonCoreServicesAvailable  = "CoreServicesAvailable"
-	reasonWaitingForComponents   = "WaitingForComponents"
-	reasonWaitingForUI           = "WaitingForUI"
-	reasonUIAvailable            = "UIAvailable"
-	reasonOAuthSecretMissing     = "OAuthClientSecretMissing"
-	reasonOAuthSecretInvalid     = "OAuthClientSecretInvalid"
-	reasonRouteNotAdmitted       = "RouteNotAdmitted"
-	reasonDeploymentNotReady     = "DeploymentNotReady"
-	reasonDeploymentReady        = "DeploymentReady"
-	reasonReconcileError         = "ReconcileError"
-	reasonImageNotSet            = "ImageNotSet"
-	msgWaitingForRBACAPI         = "waiting for RBAC API"
-	msgWaitingForRBACWorker      = "waiting for RBAC worker"
-	msgWaitingForKokuAPI         = "waiting for Koku API"
-	msgWaitingForMasu            = "waiting for Masu"
-	msgWaitingForListener        = "waiting for Listener"
-	msgWaitingForKruize          = "waiting for Kruize"
-	msgWaitingForROSAPI          = "waiting for ROS API"
-	msgWaitingForROSProcessor    = "waiting for ROS Processor"
-	msgCoreServicesAvailable     = "core services are ready"
-	msgWaitingForComponents      = "core services ready; waiting for workers and edge"
-	msgWaitingForUI              = "waiting for UI Deployment"
-	msgUIAvailable               = "UI Deployment is ready"
+	reasonWaitingForRBAC        = "WaitingForRBAC"
+	reasonRBACAvailable         = "RBACAvailable"
+	reasonWaitingForAPI         = "WaitingForAPI"
+	reasonWaitingForMasu        = "WaitingForMasu"
+	reasonWaitingForListener    = "WaitingForListener"
+	reasonWaitingForOldPods     = "WaitingForOldPodsToTerminate"
+	reasonCoreServicesAvailable = "CoreServicesAvailable"
+	reasonWaitingForComponents  = "WaitingForComponents"
+	reasonWaitingForUI          = "WaitingForUI"
+	reasonUIAvailable           = "UIAvailable"
+	reasonOAuthSecretMissing    = "OAuthClientSecretMissing"
+	reasonOAuthSecretInvalid    = "OAuthClientSecretInvalid"
+	reasonRouteNotAdmitted      = "RouteNotAdmitted"
+	reasonDeploymentNotReady    = "DeploymentNotReady"
+	reasonDeploymentReady       = "DeploymentReady"
+	reasonReconcileError        = "ReconcileError"
+	reasonImageNotSet           = "ImageNotSet"
+	msgWaitingForRBACAPI        = "waiting for RBAC API"
+	msgWaitingForKokuAPI        = "waiting for Koku API"
+	msgWaitingForMasu           = "waiting for Masu"
+	msgWaitingForListener       = "waiting for Listener"
+	msgCoreServicesAvailable    = "core services are ready"
+	msgWaitingForComponents     = "core services ready; waiting for workers and edge"
+	msgWaitingForUI             = "waiting for UI Deployment"
+	msgUIAvailable              = "UI Deployment is ready"
 )
 
 type CostManagementServiceConfigReconciler struct {
@@ -98,6 +88,8 @@ type CostManagementServiceConfigReconciler struct {
 
 	// phasesOverride replaces the production phase pipeline. Tests only.
 	phasesOverride func(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) []PhaseFn
+	// dependencyProbe overrides TCP checks in tests; nil uses the real probe.
+	dependencyProbe func(addr string, timeout time.Duration) error
 }
 
 // CostManagementServiceConfig (the owned CR): watched via For(); Update is used
@@ -106,11 +98,11 @@ type CostManagementServiceConfigReconciler struct {
 // +kubebuilder:rbac:groups=service.costmanagement.openshift.io,resources=costmanagementserviceconfigs,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=service.costmanagement.openshift.io,resources=costmanagementserviceconfigs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=service.costmanagement.openshift.io,resources=costmanagementserviceconfigs/finalizers,verbs=update
-// +kubebuilder:rbac:groups=apps,resources=deployments;statefulsets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // ReplicaSets are inspected through APIReader to exclude old rollout Pods.
 // +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get
 // +kubebuilder:rbac:groups=batch,resources=jobs;cronjobs,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=core,resources=services;configmaps;serviceaccounts;persistentvolumeclaims,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=core,resources=services;configmaps;serviceaccounts,verbs=get;list;watch;create;update;patch;delete
 // Secrets: get-by-name + CRUD only, deliberately NO list;watch. The manager
 // never enumerates or watches Secrets cluster-wide: Owns(&corev1.Secret{}) is
 // not registered and the client cache DisableFor's Secret, so every Secret read
@@ -129,13 +121,13 @@ type CostManagementServiceConfigReconciler struct {
 // No roles/rolebindings grant: the operator constructs no namespaced Role or
 // RoleBinding. Under a cluster-wide ClusterRoleBinding, roles;rolebindings
 // create/update would be an escalation primitive (mint bindings in any
-// namespace) with no code path behind it. Kruize's cluster-scoped RBAC lives in
-// cluster_access_role.yaml. Re-add here only if a namespaced Role is introduced.
+// namespace) with no code path behind it. Re-add here only if a namespaced
+// Role is introduced.
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=events,verbs=create;patch
 // ObjectBucketClaims: namespaced Get/List during reconcile (findBoundOBC), not a watcher.
 // +kubebuilder:rbac:groups=objectbucket.io,resources=objectbucketclaims,verbs=get;list
-// Cluster-scoped resources (ingresses, storageclasses, consolelinks, clusterroles,
+// Cluster-scoped resources (OpenShift ingresses, consolelinks, clusterroles,
 // clusterrolebindings, noobaa-admin secret) live in cluster_access_role.yaml
 // (hand-maintained, bound via ClusterRoleBinding) — not here.
 
@@ -254,11 +246,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileDelete(ctx context.Cont
 
 	// All cluster-scoped resources the operator creates, keyed by type.
 	// Add entries here whenever a new cluster-scoped resource type is introduced.
-	clusterScoped := []client.Object{
-		resources.ConsoleLink(cfg),
-		resources.KruizeClusterRoleBinding(cfg),
-		resources.KruizeClusterRole(cfg),
-	}
+	clusterScoped := []client.Object{resources.ConsoleLink(cfg)}
 
 	for _, obj := range clusterScoped {
 		if err := r.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) {
@@ -304,7 +292,7 @@ func (r *CostManagementServiceConfigReconciler) phasesWithDiscovery(ctx context.
 	pipeline = append(pipeline,
 		func() (Result, error) { return r.reconcileSharedConfig(ctx, cfg) },
 	)
-	pipeline = append(pipeline, r.infrastructurePhases(ctx, cfg)...)
+	pipeline = append(pipeline, r.dependencyValidationPhases(ctx, cfg)...)
 	return append(pipeline,
 		func() (Result, error) {
 			if !migrations {
@@ -320,26 +308,17 @@ func (r *CostManagementServiceConfigReconciler) phasesWithDiscovery(ctx context.
 	)
 }
 
-// infrastructurePhases returns the infrastructure and validation stages.
-// DatabaseReady/CacheReady are final only after validation has probed the
-// external dependencies, so the InfrastructureReady Event compares the state
-// after validation with a snapshot taken before the infrastructure stage and
-// fires once per transition to ready, not on every pass.
-func (r *CostManagementServiceConfigReconciler) infrastructurePhases(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) []PhaseFn {
-	var wasReady bool
-	return []PhaseFn{
-		func() (Result, error) {
-			wasReady = infrastructureReady(cfg)
-			return r.reconcileInfrastructure(ctx, cfg)
-		},
-		func() (Result, error) {
-			result, err := r.reconcileValidation(ctx, cfg)
-			if err == nil && !wasReady && infrastructureReady(cfg) {
-				r.Recorder.Event(cfg, corev1.EventTypeNormal, "InfrastructureReady", "Database and cache are available")
-			}
-			return result, err
-		},
-	}
+// dependencyValidationPhases validates external database and cache dependencies and
+// emits one event when both become available.
+func (r *CostManagementServiceConfigReconciler) dependencyValidationPhases(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) []PhaseFn {
+	return []PhaseFn{func() (Result, error) {
+		wasReady := infrastructureReady(cfg)
+		result, err := r.reconcileValidation(ctx, cfg)
+		if err == nil && !wasReady && infrastructureReady(cfg) {
+			r.Recorder.Event(cfg, corev1.EventTypeNormal, "InfrastructureReady", "Database and cache are available")
+		}
+		return result, err
+	}}
 }
 
 // infrastructureReady reports whether both DatabaseReady and CacheReady are True.
@@ -367,14 +346,15 @@ type stackOptions struct {
 
 // reconcileStack drives the ordered, staged rollout:
 //  0. Workload images (spec.*.image required; no operator catalog default)
-//  1. Discovery (cluster domain, StorageClass, S3)
+//  1. Discovery (cluster domain and S3)
 //  2. Shared configuration (ConfigMaps, Secrets, ServiceAccount)
-//  3. Infrastructure (PostgreSQL, Valkey)
-//  4. Validation (TCP/HTTP probes for external deps, Secret key checks)
-//  5. DB migration gate (Koku → ROS → RBAC)
-//  6. Core services (Koku API, Masu, Listener)
-//  7. Workers (Celery, ROS, Kruize)
-//  8. Edge (Envoy gateway, UI, Route)
+//  3. External dependency validation (DB/cache probes and Secret key checks)
+//  4. DB migration gate (Koku → RBAC)
+//  5. Core services (Koku API, Masu, Listener)
+//  6. Workers (Celery)
+//  7. Edge (Envoy gateway, UI, Route)
+//  8. Monitoring
+//  9. Application rollout
 func (r *CostManagementServiceConfigReconciler) reconcileStack(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig, migrations bool, options ...stackOptions) (ctrl.Result, error) {
 	var opts stackOptions
 	if len(options) > 0 {
@@ -490,18 +470,12 @@ func (r *CostManagementServiceConfigReconciler) completeProgressing(cfg *costv1a
 }
 
 // -----------------------------------------------------------------------------
-// Stage 1 — Shared configuration objects
+// Stage 2 — Shared configuration objects
 // -----------------------------------------------------------------------------
 
 func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
-	// Secrets — create-if-absent only (never overwrite credentials).
-	// Skip DB credentials when the user named their own external Secret:
-	// creating one with random passwords would silently overwrite their creds.
-	if cfg.Spec.Database.SecretName == "" {
-		if err := r.ensureSecret(ctx, cfg, resources.DBCredentialsSecret(cfg)); err != nil {
-			return Result{}, fmt.Errorf("db-credentials secret: %w", err)
-		}
-	}
+	// Application credentials are provided by the user. Other generated
+	// secrets are create-if-absent only and never overwrite existing values.
 	if err := r.ensureSecret(ctx, cfg, resources.DjangoSecret(cfg)); err != nil {
 		return Result{}, fmt.Errorf("django secret: %w", err)
 	}
@@ -521,7 +495,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx contex
 
 	// ConfigMaps
 	for _, cm := range []*corev1.ConfigMap{
-		resources.DBInitConfigMap(cfg),
 		resources.AWSConfigMap(cfg),
 		resources.CACombineConfigMap(cfg),
 		resources.ServiceCAConfigMap(cfg),
@@ -530,24 +503,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx contex
 			return Result{}, fmt.Errorf("configmap %s: %w", cm.Name, err)
 		}
 	}
-	// Django-only seed JSON: rbac-mini compiles its seed set into the binary.
-	if !resources.RBACBackendIsGo(cfg) {
-		permSeedCM, err := resources.RBACSeedPermissionsConfigMap(cfg)
-		if err != nil {
-			return Result{}, fmt.Errorf("rbac seed permissions configmap: %w", err)
-		}
-		if err := r.apply(ctx, cfg, permSeedCM); err != nil {
-			return Result{}, fmt.Errorf("configmap %s: %w", permSeedCM.Name, err)
-		}
-		defSeedCM, err := resources.RBACSeedDefinitionsConfigMap(cfg)
-		if err != nil {
-			return Result{}, fmt.Errorf("rbac seed definitions configmap: %w", err)
-		}
-		if err := r.apply(ctx, cfg, defSeedCM); err != nil {
-			return Result{}, fmt.Errorf("configmap %s: %w", defSeedCM.Name, err)
-		}
-	}
-
 	// ServiceAccount (skipped when costManagement.serviceAccount.create=false).
 	if err := r.ensureServiceAccount(ctx, cfg, cfg.Spec.CostManagement.ServiceAccount, resources.KokuServiceAccount(cfg)); err != nil {
 		return Result{}, fmt.Errorf("koku serviceaccount: %w", err)
@@ -571,66 +526,11 @@ func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx contex
 }
 
 // -----------------------------------------------------------------------------
-// Stage 2 — Infrastructure
-// -----------------------------------------------------------------------------
-
-func (r *CostManagementServiceConfigReconciler) reconcileInfrastructure(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
-	// DatabaseReady/CacheReady for external dependencies are owned by
-	// reconcileValidation, which probes them. Writing them here as well made
-	// the conditions flip True/False on every pass during an outage, and each
-	// flip re-emitted InfrastructureReady and DependencyFailed.
-	if costv1alpha1.BoolVal(cfg.Spec.Database.Deploy, false) {
-		if err := r.apply(ctx, cfg, resources.DatabaseService(cfg)); err != nil {
-			return Result{}, fmt.Errorf("database service: %w", err)
-		}
-		if err := r.applyStatefulSet(ctx, cfg, resources.DatabaseStatefulSet(cfg)); err != nil {
-			if stderrors.Is(err, ErrStorageConfigChanged) {
-				// VCT mismatch: condition already set, stop reconciliation to avoid overwriting it.
-				return Result{RequeueAfter: requeueFast}, nil
-			}
-			return Result{}, fmt.Errorf("database statefulset: %w", err)
-		}
-		// Gate: wait for the DB pod to be ready.
-		ready, err := r.isStatefulSetReady(ctx, cfg.Namespace, resources.NameDatabase(cfg))
-		if err != nil {
-			return Result{}, err
-		}
-		if !ready {
-			r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse, "WaitingForDatabase", "waiting for PostgreSQL pod")
-			return Result{RequeueAfter: requeueFast}, nil
-		}
-		r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionTrue, "DatabaseAvailable", "")
-	}
-
-	if costv1alpha1.BoolVal(cfg.Spec.Cache.Deploy, false) {
-		if err := r.apply(ctx, cfg, resources.CachePVC(cfg)); err != nil {
-			return Result{}, fmt.Errorf("valkey pvc: %w", err)
-		}
-		if err := r.apply(ctx, cfg, resources.CacheDeployment(cfg)); err != nil {
-			return Result{}, fmt.Errorf("valkey deployment: %w", err)
-		}
-		if err := r.apply(ctx, cfg, resources.CacheService(cfg)); err != nil {
-			return Result{}, fmt.Errorf("valkey service: %w", err)
-		}
-		ready, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameValkey(cfg))
-		if err != nil {
-			return Result{}, err
-		}
-		if !ready {
-			r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionFalse, "WaitingForCache", "waiting for Valkey pod")
-			return Result{RequeueAfter: requeueFast}, nil
-		}
-		r.setCondition(cfg, costv1alpha1.ConditionCacheReady, metav1.ConditionTrue, "CacheAvailable", "")
-	}
-	return Result{}, nil
-}
-
-// -----------------------------------------------------------------------------
-// Stage 3 — DB migration gate
+// Stage 4 — DB migration gate
 // -----------------------------------------------------------------------------
 
 // reconcileMigration runs migration Jobs sequentially:
-// Koku → ROS → RBAC migrate+seed.
+// Koku → RBAC migrate+seed.
 // Each Job must complete before the next is created. Previously-succeeded
 // Jobs are re-created only when their migration execution inputs changed.
 func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
@@ -647,7 +547,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.C
 	}
 
 	// Inspect the whole pipeline before replacing an earlier step. A new Koku
-	// target must not overlap an existing ROS/RBAC migration, including one
+	// target must not overlap an existing RBAC migration, including one
 	// whose component was just disabled in the CR.
 	if result, err := r.guardMigrationPipeline(ctx, cfg); err != nil || !result.IsZero() {
 		return result, err
@@ -674,7 +574,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.C
 	}
 	if !schemaWasReady && r.Recorder != nil {
 		r.Recorder.Event(cfg, corev1.EventTypeNormal, "MigrationsComplete",
-			"All schema migrations succeeded (Koku → ROS → RBAC)")
+			"All schema migrations succeeded (Koku → RBAC)")
 	}
 	return Result{}, nil
 }
@@ -687,17 +587,8 @@ func migrationImageError(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	if _, ok := resources.KokuImage(cfg); !ok {
 		return "spec.costManagement.api.image.repository and a valid tag or digest are required (Koku migration must use the same image as the API)"
 	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		if _, ok := resources.ImageRef(cfg.Spec.ROS.Image); !ok {
-			return "spec.ros.image.repository and a valid tag or digest are required when ROS is enabled"
-		}
-	}
-	if resources.RBACBackendIsGo(cfg) {
-		if resources.OperatorImage == "" {
-			return "operator image is required for RBAC go backend (set --operator-image)"
-		}
-	} else if _, ok := resources.ImageRef(cfg.Spec.RBAC.Image); !ok {
-		return "spec.rbac.image.repository and a valid tag or digest are required"
+	if resources.OperatorImage == "" {
+		return "operator image is required for RBAC (set --operator-image)"
 	}
 	return ""
 }
@@ -768,50 +659,18 @@ func (r *CostManagementServiceConfigReconciler) runMigrationStep(
 }
 
 // -----------------------------------------------------------------------------
-// Stage 4 — Core services
+// Stage 5 — Core services
 // -----------------------------------------------------------------------------
 
 func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
-	// Bookkeeping first: when ROS is disabled, tear down leftover Kruize/ROS
-	// objects so a prior enabled install cannot block later stages.
-	if err := r.reconcileROSFeature(ctx, cfg); err != nil {
-		return Result{}, err
-	}
-
-	if costv1alpha1.ROSEnabled(cfg) {
-		// Kruize (needed by ROS Processor and Poller — deploy before ROS).
-		kruizeObjs := []client.Object{
-			resources.KruizeServiceAccount(cfg),
-			resources.KruizeConfigMap(cfg),
-			resources.KruizeDeployment(cfg),
-			resources.KruizeService(cfg),
-		}
-		for _, obj := range kruizeObjs {
-			if err := r.apply(ctx, cfg, obj); err != nil {
-				return Result{}, fmt.Errorf("kruize %s: %w", obj.GetName(), err)
-			}
-		}
-		// Kruize ClusterRole/ClusterRoleBinding are cluster-scoped — no ownerRef.
-		// Cleaned up by the CR finalizer in reconcileDelete().
-		for _, obj := range []client.Object{resources.KruizeClusterRole(cfg), resources.KruizeClusterRoleBinding(cfg)} {
-			if err := r.applyClusterScoped(ctx, obj); err != nil {
-				return Result{}, fmt.Errorf("kruize rbac %s: %w", obj.GetName(), err)
-			}
-		}
-	}
-
-	// RBAC API + worker (must be up before Koku API starts serving requests).
-	rbacObjs, err := r.rbacObjects(ctx, cfg)
-	if err != nil {
-		return Result{}, err
-	}
-	for _, obj := range rbacObjs {
+	// RBAC API (must be up before Koku API starts serving requests).
+	for _, obj := range []client.Object{resources.RBACAPIDeployment(cfg), resources.RBACAPIService(cfg)} {
 		if err := r.apply(ctx, cfg, obj); err != nil {
 			return Result{}, fmt.Errorf("rbac %s: %w", obj.GetName(), err)
 		}
 	}
 
-	// Koku core. ROS SA/config only when ROS is enabled.
+	// Koku core.
 	objs := []client.Object{
 		resources.KokuAPIDeployment(cfg),
 		resources.KokuAPIService(cfg),
@@ -819,23 +678,10 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		resources.MasuService(cfg),
 		resources.ListenerDeployment(cfg),
 	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		// ROS ServiceAccount (skipped when ros.serviceAccount.create=false).
-		if err := r.ensureServiceAccount(ctx, cfg, cfg.Spec.ROS.ServiceAccount, resources.ROSServiceAccount(cfg)); err != nil {
-			return Result{}, fmt.Errorf("ros serviceaccount: %w", err)
-		}
-		objs = append([]client.Object{resources.CdappConfigMap(cfg)}, objs...)
-	}
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
 			return Result{}, fmt.Errorf("core service %s: %w", obj.GetName(), err)
 		}
-	}
-
-	// RBAC worker is independent of Available: surface it as its own
-	// condition so a down worker is not hidden behind RBACReady=True.
-	if err := r.reconcileRBACWorkerCondition(ctx, cfg); err != nil {
-		return Result{}, err
 	}
 
 	// Gate on the RBAC API (not the worker). Koku and Envoy call this
@@ -855,51 +701,11 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 	return r.waitForCoreServiceReadiness(ctx, cfg)
 }
 
-// rbacObjects returns the RBAC objects to apply. The rbac-mini backend is
-// workerless: the Celery worker is deleted (garbage-collected) instead of
-// applied when spec.rbac.backend is "go".
-func (r *CostManagementServiceConfigReconciler) rbacObjects(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) ([]client.Object, error) {
-	objs := []client.Object{
-		resources.RBACAPIDeployment(cfg),
-		resources.RBACAPIService(cfg),
-	}
-	if !resources.RBACBackendIsGo(cfg) {
-		return append(objs, resources.RBACWorkerDeployment(cfg)), nil
-	}
-	if err := r.Delete(ctx, resources.RBACWorkerDeployment(cfg)); err != nil && !errors.IsNotFound(err) {
-		return nil, fmt.Errorf("delete rbac worker deployment: %w", err)
-	}
-	return objs, nil
-}
-
-// reconcileRBACWorkerCondition publishes RBACWorkerReady as its own condition
-// so a down worker is not hidden behind RBACReady=True. The rbac-mini backend has
-// no worker, so it is always reported ready there.
-func (r *CostManagementServiceConfigReconciler) reconcileRBACWorkerCondition(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) error {
-	if resources.RBACBackendIsGo(cfg) {
-		r.setCondition(cfg, costv1alpha1.ConditionRBACWorkerReady, metav1.ConditionTrue, reasonRBACWorkerAvailable, "")
-		return nil
-	}
-	workerReady, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameRBACWorker(cfg))
-	if err != nil {
-		return err
-	}
-	if !workerReady {
-		r.setCondition(cfg, costv1alpha1.ConditionRBACWorkerReady, metav1.ConditionFalse, reasonWaitingForRBACWorker, msgWaitingForRBACWorker)
-		return nil
-	}
-	r.setCondition(cfg, costv1alpha1.ConditionRBACWorkerReady, metav1.ConditionTrue, reasonRBACWorkerAvailable, "")
-	return nil
-}
-
 func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
 	waits := []deploymentWait{
 		{resources.NameKokuAPI(cfg), reasonWaitingForAPI, msgWaitingForKokuAPI, "Koku API"},
 		{resources.NameMasu(cfg), reasonWaitingForMasu, msgWaitingForMasu, "Masu"},
 		{resources.NameListener(cfg), reasonWaitingForListener, msgWaitingForListener, "Listener"},
-	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		waits = append(waits, deploymentWait{resources.NameKruize(cfg), reasonWaitingForKruize, msgWaitingForKruize, "Kruize"})
 	}
 	result, err := r.waitForDeployments(ctx, cfg, waits)
 	if err != nil {
@@ -916,7 +722,7 @@ func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx 
 
 	// Workers and Edge have not run yet in this pass. Only reconcile() publishes
 	// Available=True (with the Ready event) once the whole pipeline succeeds.
-	// Leave Available alone when a later phase (ROS API/Processor) owns the
+	// Leave Available alone when a later phase owns the
 	// readiness-wait clock, or on a drift pass where it is already True.
 	if holdingWorkerReadinessWait(cfg) ||
 		apimeta.IsStatusConditionTrue(cfg.Status.Conditions, costv1alpha1.ConditionAvailable) {
@@ -929,7 +735,7 @@ func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx 
 }
 
 // -----------------------------------------------------------------------------
-// Stage 5 — Workers and supporting services
+// Stage 6 — Workers and supporting services
 // -----------------------------------------------------------------------------
 
 func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
@@ -943,50 +749,14 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 		objs = append(objs, d)
 	}
 
-	if costv1alpha1.ROSEnabled(cfg) {
-		objs = append(objs,
-			resources.ROSAPIDeployment(cfg),
-			resources.ROSAPIService(cfg),
-			resources.ROSProcessorDeployment(cfg),
-			resources.ROSPollerDeployment(cfg),
-			resources.ROSHousekeeperDeployment(cfg),
-		)
-
-		// Kruize delete-partitions CronJob — apply when enabled, delete when disabled.
-		if costv1alpha1.BoolVal(cfg.Spec.Kruize.Partitions.DeleteEnabled, true) {
-			objs = append(objs, resources.KruizeDeletePartitionsCronJob(cfg))
-		} else {
-			cj := resources.KruizeDeletePartitionsCronJob(cfg)
-			if err := r.Delete(ctx, cj); err != nil && !errors.IsNotFound(err) {
-				return Result{}, fmt.Errorf("delete kruize delete-partitions cronjob: %w", err)
-			}
-		}
-
-		// ROS partition-cleaner CronJob — apply when enabled, delete when disabled.
-		if costv1alpha1.BoolVal(cfg.Spec.ROS.Housekeeper.PartitionCleaner.Enabled, true) {
-			objs = append(objs, resources.ROSPartitionCleanerCronJob(cfg))
-		} else {
-			cj := resources.ROSPartitionCleanerCronJob(cfg)
-			if err := r.Delete(ctx, cj); err != nil && !errors.IsNotFound(err) {
-				return Result{}, fmt.Errorf("delete ros partition-cleaner cronjob: %w", err)
-			}
-		}
-	}
-
 	// RBAC Keycloak-to-RBAC principal sync CronJob.
 	if cfg.Spec.RBAC.KeycloakSync.Enabled {
 		if cfg.Spec.RBAC.KeycloakSync.ClientSecretRef.Name == "" {
 			return Result{}, fmt.Errorf("rbac.keycloakSync.clientSecretRef.name is required when keycloakSync is enabled")
 		}
-		objs = append(objs,
-			resources.KeycloakSyncConfigMap(cfg),
-			resources.KeycloakSyncCronJob(cfg),
-		)
+		objs = append(objs, resources.KeycloakSyncCronJob(cfg))
 	} else {
-		for _, obj := range []client.Object{
-			resources.KeycloakSyncCronJob(cfg),
-			resources.KeycloakSyncConfigMap(cfg),
-		} {
+		for _, obj := range []client.Object{resources.KeycloakSyncCronJob(cfg)} {
 			if err := r.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) {
 				return Result{}, fmt.Errorf("delete keycloak-sync %s: %w", obj.GetName(), err)
 			}
@@ -1022,20 +792,11 @@ func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx conte
 	r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionTrue,
 		"IngressReady", "Ingress upload Deployment is ready")
 
-	if costv1alpha1.ROSEnabled(cfg) {
-		rosWaits := []deploymentWait{
-			{resources.NameROSAPI(cfg), reasonWaitingForROSAPI, msgWaitingForROSAPI, "ROS API"},
-			{resources.NameROSProcessor(cfg), reasonWaitingForROSProcessor, msgWaitingForROSProcessor, "ROS Processor"},
-		}
-		if result, err := r.waitForDeployments(ctx, cfg, rosWaits); err != nil || !result.IsZero() {
-			return result, err
-		}
-	}
 	return Result{}, nil
 }
 
 // -----------------------------------------------------------------------------
-// Stage 6 — Edge: gateway, UI, routes
+// Stage 7 — Edge: gateway, UI, routes
 // -----------------------------------------------------------------------------
 
 func (r *CostManagementServiceConfigReconciler) reconcileEdge(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
@@ -1123,18 +884,6 @@ func (r *CostManagementServiceConfigReconciler) applyNetworkPolicies(ctx context
 		resources.ListenerNetworkPolicy(cfg),
 		resources.MasuNetworkPolicy(cfg),
 		resources.CeleryWorkersNetworkPolicy(cfg),
-	}
-	if costv1alpha1.ROSEnabled(cfg) {
-		netpols = append(netpols,
-			resources.KruizeNetworkPolicy(cfg),
-			resources.ROSAPINetworkPolicy(cfg),
-		)
-	}
-	if costv1alpha1.BoolVal(cfg.Spec.Cache.Deploy, false) {
-		netpols = append(netpols, resources.CacheNetworkPolicy(cfg))
-	}
-	if costv1alpha1.BoolVal(cfg.Spec.Database.Deploy, false) {
-		netpols = append(netpols, resources.DatabaseNetworkPolicy(cfg))
 	}
 	for _, np := range netpols {
 		if err := r.apply(ctx, cfg, np); err != nil {
@@ -1241,9 +990,7 @@ func (r *CostManagementServiceConfigReconciler) uiBlocked(cfg *costv1alpha1.Cost
 // default). Operator metrics and operator alerts are singleton bundle
 // resources in the operator namespace; they are not created from a CMSC.
 // This method removes the per-CMSC operator ServiceMonitor left by older
-// versions. Kruize ServiceMonitor is not applied in beta yet (COST-8054) but
-// is still deleted on disable so a future or manually present object does not
-// linger. CRDs absent → skip one resource and continue.
+// versions. CRDs absent → skip one resource and continue.
 func (r *CostManagementServiceConfigReconciler) reconcileMonitoring(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
 	logger := log.FromContext(ctx)
 	objs := []client.Object{
@@ -1261,10 +1008,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileMonitoring(ctx context.
 	}
 
 	if !costv1alpha1.BoolVal(cfg.Spec.Monitoring.Enabled, true) {
-		// Kruize SM is not in the apply set yet (COST-8054); still delete by
-		// name so disable cleans it up once ROS scrape lands (or if present).
-		toDelete := append(objs, resources.KruizeServiceMonitor(cfg))
-		for _, obj := range toDelete {
+		for _, obj := range objs {
 			obj.SetNamespace(cfg.Namespace)
 			if err := r.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) && !apimeta.IsNoMatchError(err) {
 				gvk := obj.GetObjectKind().GroupVersionKind()
@@ -1345,268 +1089,6 @@ func (r *CostManagementServiceConfigReconciler) ensureServiceAccount(
 	return r.apply(ctx, cfg, sa)
 }
 
-// applyStatefulSet applies a StatefulSet using Server-Side Apply (SSA).
-// VolumeClaimTemplates are immutable; if they differ from the existing
-// StatefulSet, we set DatabaseReady/Available=False and Degraded=True with
-// StorageConfigChanged and skip the SSA apply, returning ErrStorageConfigChanged
-// so the caller stops before later phases overwrite those conditions.
-// When VCT matches, the live templates are copied onto desired so SSA never
-// proposes a VCT update (API defaulting / managedFields must not 403).
-func (r *CostManagementServiceConfigReconciler) applyStatefulSet(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig, desired *appsv1.StatefulSet) error {
-	existing := &appsv1.StatefulSet{}
-	err := r.Get(ctx, types.NamespacedName{Namespace: desired.Namespace, Name: desired.Name}, existing)
-	if errors.IsNotFound(err) {
-		return r.apply(ctx, cfg, desired)
-	}
-	if err != nil {
-		return err
-	}
-
-	// Check if VolumeClaimTemplates differ (immutable field).
-	if !volumeClaimTemplatesEqual(existing.Spec.VolumeClaimTemplates, desired.Spec.VolumeClaimTemplates) {
-		diff := volumeClaimTemplateDiff(existing.Spec.VolumeClaimTemplates, desired.Spec.VolumeClaimTemplates)
-		msg := fmt.Sprintf("immutable VolumeClaimTemplates change (%s); revert spec.database.storage.size or spec.global.storageClass to match the live volume, or delete the StatefulSet and PVC to recreate", diff)
-		r.setCondition(cfg, costv1alpha1.ConditionDatabaseReady, metav1.ConditionFalse, "StorageConfigChanged", msg)
-		r.setCondition(cfg, costv1alpha1.ConditionAvailable, metav1.ConditionFalse, "StorageConfigChanged", msg)
-		r.setCondition(cfg, costv1alpha1.ConditionDegraded, metav1.ConditionTrue, "StorageConfigChanged", msg)
-		r.setCondition(cfg, costv1alpha1.ConditionProgressing, metav1.ConditionFalse, "StorageConfigChanged", msg)
-		cfg.Status.Phase = costv1alpha1.PhaseDegraded
-		r.Recorder.Eventf(cfg, corev1.EventTypeWarning, "StorageConfigChanged", "%s", msg)
-		return ErrStorageConfigChanged
-	}
-
-	// Stamp live VCT onto desired so SSA only updates mutable fields.
-	desired.Spec.VolumeClaimTemplates = append([]corev1.PersistentVolumeClaim(nil), existing.Spec.VolumeClaimTemplates...)
-	return r.apply(ctx, cfg, desired)
-}
-
-// ErrStorageConfigChanged signals that VolumeClaimTemplates differ and
-// reconciliation should stop to avoid overwriting the StorageConfigChanged condition.
-var ErrStorageConfigChanged = fmt.Errorf("storage config changed: VolumeClaimTemplates are immutable")
-
-// volumeClaimTemplateDiff summarizes live vs desired VolumeClaimTemplate
-// changes for status messages. Size and storageClass are the CR-driven fields.
-func volumeClaimTemplateDiff(live, desired []corev1.PersistentVolumeClaim) string {
-	if len(live) != len(desired) {
-		return fmt.Sprintf("count %d -> %d", len(live), len(desired))
-	}
-	var parts []string
-	for i := range live {
-		name := live[i].Name
-		if live[i].Name != desired[i].Name {
-			parts = append(parts, fmt.Sprintf("name %q -> %q", live[i].Name, desired[i].Name))
-			name = desired[i].Name
-		}
-		liveSize := live[i].Spec.Resources.Requests[corev1.ResourceStorage]
-		desiredSize := desired[i].Spec.Resources.Requests[corev1.ResourceStorage]
-		if !liveSize.Equal(desiredSize) {
-			parts = append(parts, fmt.Sprintf("%s size %s -> %s", name, liveSize.String(), desiredSize.String()))
-		}
-		if !ptrEqual(live[i].Spec.StorageClassName, desired[i].Spec.StorageClassName) {
-			parts = append(parts, fmt.Sprintf("%s storageClass %s -> %s", name, pvcStorageClass(live[i]), pvcStorageClass(desired[i])))
-		}
-	}
-	if len(parts) == 0 {
-		return "other immutable fields differ"
-	}
-	return strings.Join(parts, "; ")
-}
-
-func pvcStorageClass(pvc corev1.PersistentVolumeClaim) string {
-	if pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName == "" {
-		return "<unset>"
-	}
-	return *pvc.Spec.StorageClassName
-}
-
-// volumeClaimTemplatesEqual compares two VolumeClaimTemplate slices for equality
-// of the immutable fields. It normalizes defaulted values per Kubernetes API
-// conventions before comparison to avoid false mismatches.
-// Compared fields: Name, Labels, Annotations, StorageClassName, Resources
-// (Requests & Limits), AccessModes, VolumeMode, Selector, VolumeName,
-// DataSource, DataSourceRef (including Namespace), VolumeAttributesClassName.
-func volumeClaimTemplatesEqual(a, b []corev1.PersistentVolumeClaim) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name {
-			return false
-		}
-		if !maps.Equal(a[i].Labels, b[i].Labels) {
-			return false
-		}
-		if !maps.Equal(a[i].Annotations, b[i].Annotations) {
-			return false
-		}
-		if !ptrEqual(a[i].Spec.StorageClassName, b[i].Spec.StorageClassName) {
-			return false
-		}
-		if !resourceRequirementsEqual(a[i].Spec.Resources, b[i].Spec.Resources) {
-			return false
-		}
-		if !accessModesEqual(a[i].Spec.AccessModes, b[i].Spec.AccessModes) {
-			return false
-		}
-		if !volumeModeEqual(a[i].Spec.VolumeMode, b[i].Spec.VolumeMode) {
-			return false
-		}
-		if !labelSelectorEqual(a[i].Spec.Selector, b[i].Spec.Selector) {
-			return false
-		}
-		if !volumeNameEqual(a[i].Spec.VolumeName, b[i].Spec.VolumeName) {
-			return false
-		}
-		if !dataSourceEqual(a[i].Spec.DataSource, b[i].Spec.DataSource) {
-			return false
-		}
-		if !dataSourceRefEqual(a[i].Spec.DataSourceRef, b[i].Spec.DataSourceRef) {
-			return false
-		}
-		if !volumeAttributesClassNameEqual(a[i].Spec.VolumeAttributesClassName, b[i].Spec.VolumeAttributesClassName) {
-			return false
-		}
-	}
-	return true
-}
-
-func resourceRequirementsEqual(a, b corev1.VolumeResourceRequirements) bool {
-	// Compare both Requests and Limits, treating nil and empty as equivalent
-	// to handle Kubernetes API defaulting.
-	if !resourceListEqual(a.Requests, b.Requests) {
-		return false
-	}
-	if !resourceListEqual(a.Limits, b.Limits) {
-		return false
-	}
-	return true
-}
-
-func resourceListEqual(a, b corev1.ResourceList) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if v2, ok := b[k]; !ok || !v.Equal(v2) {
-			return false
-		}
-	}
-	return true
-}
-
-func accessModesEqual(a, b []corev1.PersistentVolumeAccessMode) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func volumeModeEqual(a, b *corev1.PersistentVolumeMode) bool {
-	// PersistentVolumeClaimSpec.VolumeMode defaults to Filesystem when unset
-	// (Kubernetes API defaulting). Treat nil and Filesystem as equal so live
-	// vs desired comparisons do not false-mismatch after defaulting.
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil && b != nil && *b == corev1.PersistentVolumeFilesystem {
-		return true
-	}
-	if b == nil && a != nil && *a == corev1.PersistentVolumeFilesystem {
-		return true
-	}
-	if a != nil && b != nil {
-		return *a == *b
-	}
-	return false
-}
-
-func labelSelectorEqual(a, b *metav1.LabelSelector) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	if len(a.MatchLabels) != len(b.MatchLabels) {
-		return false
-	}
-	for k, v := range a.MatchLabels {
-		if v2, ok := b.MatchLabels[k]; !ok || v != v2 {
-			return false
-		}
-	}
-	if len(a.MatchExpressions) != len(b.MatchExpressions) {
-		return false
-	}
-	for i := range a.MatchExpressions {
-		if a.MatchExpressions[i].Key != b.MatchExpressions[i].Key ||
-			a.MatchExpressions[i].Operator != b.MatchExpressions[i].Operator {
-			return false
-		}
-		if len(a.MatchExpressions[i].Values) != len(b.MatchExpressions[i].Values) {
-			return false
-		}
-		for j := range a.MatchExpressions[i].Values {
-			if a.MatchExpressions[i].Values[j] != b.MatchExpressions[i].Values[j] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func volumeNameEqual(a, b string) bool {
-	// Empty string and nil are equivalent (Kubernetes treats unset as empty)
-	return a == b
-}
-
-func dataSourceEqual(a, b *corev1.TypedLocalObjectReference) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return ptrEqual(a.APIGroup, b.APIGroup) && a.Kind == b.Kind && a.Name == b.Name
-}
-
-func dataSourceRefEqual(a, b *corev1.TypedObjectReference) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return ptrEqual(a.APIGroup, b.APIGroup) && a.Kind == b.Kind && a.Name == b.Name && ptrEqual(a.Namespace, b.Namespace)
-}
-
-func volumeAttributesClassNameEqual(a, b *string) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return *a == *b
-}
-
-func ptrEqual(a, b *string) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return *a == *b
-}
-
-// ensureSecret creates the secret only if it does not already exist.
-// Existing secrets are never overwritten to preserve generated credentials.
 func (r *CostManagementServiceConfigReconciler) ensureSecret(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig, secret *corev1.Secret) error {
 	existing := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{Namespace: secret.Namespace, Name: secret.Name}, existing)
@@ -1682,7 +1164,7 @@ type deploymentWait struct {
 	name, reason, message, component string
 }
 
-// holdingWorkerReadinessWait is true when a later phase (ROS workers, UI)
+// holdingWorkerReadinessWait is true when a later phase (UI)
 // already set Available=False for one of its Deployments or for a UI
 // configuration gate. Core must not overwrite that reason or wait clock. Keep
 // this reason list in sync with waitForWorkerReadiness and reconcileUI
@@ -1694,7 +1176,7 @@ func holdingWorkerReadinessWait(cfg *costv1alpha1.CostManagementServiceConfig) b
 		return false
 	}
 	switch existing.Reason {
-	case reasonWaitingForROSAPI, reasonWaitingForROSProcessor, reasonWaitingForApplicationRollout, reasonWaitingForUI,
+	case reasonWaitingForApplicationRollout, reasonWaitingForUI,
 		reasonOAuthSecretMissing, reasonOAuthSecretInvalid, reasonRouteNotAdmitted, reasonWaitingForOldPods:
 		return true
 	default:
@@ -1725,7 +1207,7 @@ func (r *CostManagementServiceConfigReconciler) waitForDeployments(
 			return r.notReadyWait(cfg, w.reason, w.message, w.component), nil
 		}
 	}
-	// A later phase's wait (ROS workers, UI) owns Available and the
+	// A later phase's wait (UI) owns Available and the
 	// DeploymentNotReady it raised. Clearing it here would only have that
 	// phase set it again in the same pass, resetting Degraded's
 	// LastTransitionTime (and patching status) on every reconcile.
@@ -1804,38 +1286,6 @@ func readinessBackoff(since time.Time) time.Duration {
 	default:
 		return 5 * time.Minute
 	}
-}
-
-func (r *CostManagementServiceConfigReconciler) isStatefulSetReady(ctx context.Context, ns, name string) (bool, error) {
-	ss := &appsv1.StatefulSet{}
-	if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, ss); err != nil {
-		if errors.IsNotFound(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	if ss.Spec.Replicas == nil || *ss.Spec.Replicas == 0 {
-		return true, nil
-	}
-	want := *ss.Spec.Replicas
-	// ObservedGeneration lags metadata.generation until the controller has
-	// seen the SSA-applied spec. ReadyReplicas alone can still be the old
-	// revision's pods.
-	if ss.Status.ObservedGeneration < ss.Generation {
-		return false, nil
-	}
-	if ss.Status.ReadyReplicas < want {
-		return false, nil
-	}
-	if ss.Status.UpdateRevision != "" && ss.Status.CurrentRevision != ss.Status.UpdateRevision {
-		return false, nil
-	}
-	// UpdatedReplicas is 0 on first create until an update revision exists;
-	// once the controller reports any updated pods, all replicas must match.
-	if ss.Status.UpdatedReplicas > 0 && ss.Status.UpdatedReplicas < want {
-		return false, nil
-	}
-	return true, nil
 }
 
 func isJobComplete(j *batchv1.Job) bool {
@@ -1940,7 +1390,6 @@ func (r *CostManagementServiceConfigReconciler) SetupWithManager(mgr ctrl.Manage
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&costv1alpha1.CostManagementServiceConfig{}).
 		Owns(&appsv1.Deployment{}).
-		Owns(&appsv1.StatefulSet{}).
 		Owns(&batchv1.Job{}).
 		Owns(&batchv1.CronJob{}).
 		Owns(&corev1.Service{}).
@@ -1951,7 +1400,6 @@ func (r *CostManagementServiceConfigReconciler) SetupWithManager(mgr ctrl.Manage
 		// is immediate recreation of a *deleted* operator Secret — recovered on
 		// the next CMSC reconcile or the manager SyncPeriod (see cmd/main.go).
 		// Secret reads go direct via the API server (cache DisableFor Secret).
-		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&networkingv1.NetworkPolicy{}).
 		Complete(r)

@@ -151,26 +151,17 @@ Create the target namespace if needed:
 oc new-project cost-onprem || true
 ```
 
-### Bundled sample (dev — operator deploys DB/cache)
+### BYOI sample (external PostgreSQL and cache required)
 
-Best first check after OLM install on CRC when external infra is not present:
-
-```bash
-oc apply -n cost-onprem \
-  -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml
-
-oc get cmsc -n cost-onprem
-oc describe cmsc cost-onprem -n cost-onprem
-```
-
-Still requires external Kafka / OIDC / object storage for a full Ready stack.
-See [crc-testing.md](crc-testing.md).
-
-### BYOI sample (external infra)
+Use the BYOI sample to check reconciliation after OLM install. The operator
+requires external PostgreSQL and cache services; it does not deploy either.
 
 ```bash
 oc apply -n cost-onprem \
   -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_byoi.yaml
+
+oc get cmsc -n cost-onprem
+oc describe cmsc cost-onprem -n cost-onprem
 ```
 
 Without PostgreSQL, cache, Kafka, S3 credentials, and Keycloak reachable at the
@@ -190,7 +181,7 @@ the operator and leaves the CR finalizer stuck. Full order and recovery:
 [uninstall.md](../install/uninstall.md).
 
 ```bash
-# --all covers both samples in this file (bundled `cost-onprem`, BYOI `cost-management`)
+# --all covers the sample CMSCs in this file
 oc delete cmsc -n cost-onprem --all --timeout=180s --ignore-not-found
 # Fail closed: if the list itself fails (auth, API down), do NOT fall through
 # to bundle-cleanup on an empty-because-errored result.

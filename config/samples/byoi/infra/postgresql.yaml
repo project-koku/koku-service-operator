@@ -17,12 +17,6 @@ data:
       IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${KOKU_USER}') THEN
         EXECUTE 'CREATE USER ' || quote_ident('${KOKU_USER}') || ' WITH PASSWORD ' || quote_literal('${KOKU_PASSWORD}');
       END IF;
-      IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${ROS_USER}') THEN
-        EXECUTE 'CREATE USER ' || quote_ident('${ROS_USER}') || ' WITH PASSWORD ' || quote_literal('${ROS_PASSWORD}');
-      END IF;
-      IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${KRUIZE_USER}') THEN
-        EXECUTE 'CREATE USER ' || quote_ident('${KRUIZE_USER}') || ' WITH PASSWORD ' || quote_literal('${KRUIZE_PASSWORD}');
-      END IF;
       IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${RBAC_USER}') THEN
         EXECUTE 'CREATE USER ' || quote_ident('${RBAC_USER}') || ' WITH PASSWORD ' || quote_literal('${RBAC_PASSWORD}');
       END IF;
@@ -30,13 +24,9 @@ data:
     \$\$;
 
     SELECT 'CREATE DATABASE costonprem_koku'  WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'costonprem_koku')\gexec
-    SELECT 'CREATE DATABASE costonprem_ros'   WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'costonprem_ros')\gexec
-    SELECT 'CREATE DATABASE costonprem_kruize' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'costonprem_kruize')\gexec
     SELECT 'CREATE DATABASE costonprem_rbac'  WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'costonprem_rbac')\gexec
 
     GRANT ALL PRIVILEGES ON DATABASE costonprem_koku   TO ${KOKU_USER};   ALTER DATABASE costonprem_koku   OWNER TO ${KOKU_USER};
-    GRANT ALL PRIVILEGES ON DATABASE costonprem_ros    TO ${ROS_USER};    ALTER DATABASE costonprem_ros    OWNER TO ${ROS_USER};
-    GRANT ALL PRIVILEGES ON DATABASE costonprem_kruize TO ${KRUIZE_USER}; ALTER DATABASE costonprem_kruize OWNER TO ${KRUIZE_USER};
     GRANT ALL PRIVILEGES ON DATABASE costonprem_rbac   TO ${RBAC_USER};   ALTER DATABASE costonprem_rbac   OWNER TO ${RBAC_USER};
 
     \c costonprem_koku
@@ -127,26 +117,6 @@ spec:
                 secretKeyRef:
                   name: postgresql-credentials
                   key: koku-password
-            - name: ROS_USER
-              valueFrom:
-                secretKeyRef:
-                  name: postgresql-credentials
-                  key: ros-user
-            - name: ROS_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: postgresql-credentials
-                  key: ros-password
-            - name: KRUIZE_USER
-              valueFrom:
-                secretKeyRef:
-                  name: postgresql-credentials
-                  key: kruize-user
-            - name: KRUIZE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: postgresql-credentials
-                  key: kruize-password
             - name: RBAC_USER
               valueFrom:
                 secretKeyRef:

@@ -234,7 +234,6 @@ class TestKafkaTopics:
     
     REQUIRED_TOPICS = [
         "platform.upload.announce",  # Ingress upload notifications
-        "hccm.ros.events",           # ROS events from Koku
     ]
     
     def test_can_list_topics(self):

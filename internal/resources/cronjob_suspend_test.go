@@ -15,9 +15,7 @@ func TestCronJobsAssertNotSuspended(t *testing.T) {
 	cfg.Spec.RBAC.KeycloakSync.Enabled = true
 	cfg.Spec.RBAC.KeycloakSync.ClientSecretRef.Name = "keycloak-sync"
 	for name, job := range map[string]*batchv1.CronJob{
-		"keycloak sync":          KeycloakSyncCronJob(cfg),
-		"ros partition cleaner":  ROSPartitionCleanerCronJob(cfg),
-		"kruize partition purge": KruizeDeletePartitionsCronJob(cfg),
+		"keycloak sync": KeycloakSyncCronJob(cfg),
 	} {
 		if job == nil {
 			continue

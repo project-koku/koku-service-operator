@@ -98,9 +98,9 @@ It does **not** source `koso-sanitize` and has **no** dump trap. Failures are th
 
 **Answers:** Did this PR’s operator deploy a correct, authenticated, healthy Cost stack in OwnNamespace, and does this repo’s pytest suite pass against it?
 
-That includes OLM CatalogSource + Subscription, BYOI + CMSC to `status.phase=Ready`, then pytest covering auth/JWT, infra (DB/S3/Kafka), Sources API, Koku processing, and this repo’s OCP e2e (NISE → ingress → masu). ROS follows the BYOI sample (`spec.ros.enabled: false`): ROS tests are **collected then skipped**, not deselected.
+That includes OLM CatalogSource + Subscription, BYOI + CMSC to `status.phase=Ready`, then pytest covering auth/JWT, infra (external DB/S3/Kafka), Sources API, Koku processing, and this repo’s OCP e2e (NISE → ingress → MASU). The operator no longer manages database, cache, ROS, Kruize, or Django RBAC workloads.
 
-**Does not prove:** Cost Management Metrics Operator (CMMO) uploads, Playwright UI, Helm chart tests, IQE, or ROS/Kruize. CMMO is a [separate product](../install/cmmo.md); [`scripts/ci/e2e.sh`](../../scripts/ci/e2e.sh) never installs it.
+**Does not prove:** Cost Management Metrics Operator (CMMO) uploads, Playwright UI, Helm chart tests, or IQE. CMMO is a [separate product](../install/cmmo.md); [`scripts/ci/e2e.sh`](../../scripts/ci/e2e.sh) never installs it.
 
 Timeout: 2h **lease**. Test container: `koku-service-operator-e2e` (has `oc` via `cli: latest`, Python 3.11, pytest, koku-nise).
 
@@ -167,7 +167,7 @@ What `e2e.sh` does (operator **must already be installed**):
 | Pin kubeconfig | isolated flattened kubeconfig for `$KUBE_CONTEXT` | CI pod cannot drift to another cluster |
 | BYOI | [`scripts/deploy-byoi.sh`](../../scripts/deploy-byoi.sh) → [`scripts/deploy-rhbk.sh`](../../scripts/deploy-rhbk.sh) | Kafka (AMQ Streams), Postgres/Valkey/MinIO in `cost-onprem-infra`, RHBK in `keycloak`, OAuth secret mirror. No sibling `cost-onprem-chart` clone. |
 | Secret aliases | copies `byoi-*` secrets to `{CR_NAME}-*` names | Pytest fixtures expect `{cr.name}-db-credentials` etc. |
-| CMSC | [`config/samples/byoi/app/costmanagementserviceconfig.yaml`](../../config/samples/byoi/app/costmanagementserviceconfig.yaml) | awk rewrites `cost-byoi` / `cost-management` / `cost-byoi-infra` to Prow NS/CR/infra, plus domain and Kafka bootstrap. `ros.enabled` as in the sample (beta: typically false). |
+| CMSC | [`config/samples/byoi/app/costmanagementserviceconfig.yaml`](../../config/samples/byoi/app/costmanagementserviceconfig.yaml) | awk rewrites `cost-byoi` / `cost-management` / `cost-byoi-infra` to Prow NS/CR/infra, plus domain and Kafka bootstrap. |
 | Keycloak issuer | [`scripts/ci/inject_cmsc_issuer.py`](../../scripts/ci/inject_cmsc_issuer.py) + merge-patch | `issuerURL` = `https://<keycloak route>` (tokens); JWKS stays on in-cluster `url`; `tls.insecureSkipVerify: true` because claimed-cluster ingress certs are not in the oauth2-proxy trust store |
 | Ready | `oc wait cmsc/cost-onprem --for=jsonpath='{.status.phase}'=Ready` | Default `CMSC_READY_TIMEOUT=45m` |
 
@@ -216,7 +216,7 @@ Reproduce locally / on Cluster Bot: [clusterbot-operator-pytest.md](../developme
 
 **Answers:** After the same OwnNamespace stack as `e2e-pytest`, does Cost Management *work* for the QE smoke slice? The IQE `cost_management` plugin (`ENV_FOR_DYNACONF=cost_onprem`) creates OCP sources and cost models, generates and ingests data via nise, and validates reports/queries through the koku API.
 
-**Does not prove:** CMMO metrics-operator upload (CMMO is not deployed), ROS/Kruize, Playwright UI, or the rest of the IQE image catalog (~11k tests across all plugins).
+**Does not prove:** CMMO metrics-operator upload (CMMO is not deployed), Playwright UI, or the rest of the IQE image catalog (~11k tests across all plugins).
 
 Same `sanitize` → `install` → `stack` → `smoke` as `e2e-pytest`. The last step is IQE instead of full pytest.
 
@@ -248,7 +248,7 @@ Prow’s `export IQE_TEST_RUN=True` is on the CI pod. The env koku honors for ma
 | Seed exchange rates via `kubectl exec` to masu **localhost:8000** | Operator Masu NetworkPolicy denies off-pod callers on :8000; currency-filtered tests need rates | **Warn** if this fails |
 | Apply additive NetworkPolicy `{release}-masu-iqe` | Lets the IQE pod reach masu:8000 for `/enabled_tags/` (gated by `IQE_TEST_RUN`) without changing the operator policy | **Hard-fail** (`kubectl apply` under `set -e`) |
 | Pre-provision koku tenant schema `org{org_id}` | IQE session fixtures GET first (data-retention); without the schema that view 503s the whole run | **Hard-fail** |
-| Grant RBAC **Cost Administrator** + **Sources administrator**; `bootstrap_tenants --org-id` | IQE authenticates as the operator SA (`is_org_admin=false`); without roles, source-create/ingest fail. V2 bootstrap avoids `/access/` 400s | **Hard-fail** |
+| `rbac-mini bootstrap --org --account --users` | Grants Sources administrator to the IQE gateway principals. Verify whether cost-model IQE cases also need a least-privilege Cost Management role; the old Django setup granted Cost Administrator too. | **Hard-fail** |
 | Create pod `iqe-cost-tests` | `ENV_FOR_DYNACONF=cost_onprem`, `--force-default-user cost_onprem_user`, marker `cost_ocp_on_prem`, `-k` from the smoke profile | Image pull / Ready wait (5m) |
 
 `--profile smoke` ([`scripts/lib/iqe-filters.sh`](../../scripts/lib/iqe-filters.sh)):
@@ -272,7 +272,7 @@ Counts are a **dated snapshot** (around Sep 2026), not a pass/fail gate. They dr
 | Surface | Normal | Notes |
 |---------|--------|--------|
 | `e2e-olm` | 1 synthetic JUnit pass; CSV `Succeeded`; controller Available | No CMSC |
-| Stack | `cmsc/cost-onprem` `phase=Ready`; `Available=True`; ROS off | Conditions, not Phase, are the API |
+| Stack | `cmsc/cost-onprem` `phase=Ready`; `Available=True` | Conditions, not Phase, are the API |
 | Pytest smoke | Marker `smoke` and `not ui and not performance and not helm`; 0 failed | Cheap gate before full pytest / IQE |
 | Pytest full | On the order of **~176 passed, ~77 skipped, 0 failed** | `e2e-pytest` pytest step only |
 | IQE smoke | On the order of **~71 selected**, 0 failed; `ENV_FOR_DYNACONF=cost_onprem` | Selected from the IQE image catalog (~11k tests, all plugins). Filter is `test_api_ocp_source or test_api_cost_model_ocp` plus skip groups |
@@ -281,7 +281,6 @@ Counts are a **dated snapshot** (around Sep 2026), not a pass/fail gate. They dr
 
 - `--no-ui` **deselects** `ui`, `performance`, and `helm` ([`scripts/lib/pytest_markexpr.sh`](../../scripts/lib/pytest_markexpr.sh)). Those tests do **not** appear in the skipped count.
 - The ~77 skipped are **runtime skips**. Expected buckets on this Prow path:
-  - **ROS disabled** — `suites/ros/` autouse + `require_ros_enabled` on e2e/Kruize checks (`ROS is disabled (spec.ros.enabled=false)`).
   - **Cloud source types** — on-prem koku has OpenShift; amazon/azure/google are SaaS-seeded ([`test_sources_api.py`](../../test/pytest/suites/sources/test_sources_api.py) `cloud source types not seeded…`).
   - **No-data / not-yet-ingested** — tagging and similar tests skip when the DB has no tags yet (same pattern as [clusterbot-operator-pytest.md](../development/clusterbot-operator-pytest.md)).
 - Other environment skips (missing pods, timeouts) are suspicious, not “normal 77”.

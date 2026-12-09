@@ -205,22 +205,8 @@ func TestEnvoyLuaFilterExactJWTClaims(t *testing.T) {
 	}
 }
 
-// envoyROSMarkers are Envoy YAML fragments present only when ROS is enabled.
-// Keep the omit-ROS tests in sync with these so Cost-only configs cannot leak
-// partial ROS routes/clusters.
-var envoyROSMarkers = []string{
-	"name: ros-api-backend",
-	"cluster: ros-api-backend",
-	"cluster_name: ros-api-backend",
-	"/api/cost-management/v1/recommendations/openshift",
-	"__ROS_ROUTE__",
-	"__ROS_CLUSTER__",
-}
-
-func TestEnvoyYAMLContainsIssuerAudiencesAndKokuCluster(t *testing.T) {
+func TestEnvoyYAMLContainsIssuerAudiencesAndServiceClusters(t *testing.T) {
 	cfg := testCfg()
-	enabled := true
-	cfg.Spec.ROS.Enabled = &enabled
 	yaml := EnvoyYAML(cfg)
 
 	checks := []string{
@@ -228,8 +214,11 @@ func TestEnvoyYAMLContainsIssuerAudiencesAndKokuCluster(t *testing.T) {
 		"uri: https://keycloak.keycloak.svc.cluster.local:8443/realms/kubernetes/protocol/openid-connect/certs",
 		"- cost-management-operator",
 		"- cost-management-ui",
+		"name: koku-api-backend",
 		"address: cost-management-koku-api.cost-onprem.svc.cluster.local",
 		"port_value: 8000",
+		"name: rbac-api-backend",
+		"port_value: 8080",
 		"X-Rh-Identity",
 		"X-Bearer-Token",
 		"address: keycloak.keycloak.svc.cluster.local",
@@ -241,34 +230,7 @@ func TestEnvoyYAMLContainsIssuerAudiencesAndKokuCluster(t *testing.T) {
 			t.Errorf("EnvoyYAML missing %q", want)
 		}
 	}
-	for _, marker := range envoyROSMarkers {
-		if strings.HasPrefix(marker, "__") {
-			continue // unsubstituted tokens must not appear when ROS is on
-		}
-		if !strings.Contains(yaml, marker) {
-			t.Errorf("EnvoyYAML (ROS enabled) missing ROS marker %q", marker)
-		}
-	}
-	// Backend ports must match ROS Service (8000) and RBAC Service (8080).
-	rosIdx := strings.Index(yaml, "name: ros-api-backend")
-	rbacIdx := strings.Index(yaml, "name: rbac-api-backend")
-	kokuIdx := strings.Index(yaml, "name: koku-api-backend")
-	if rosIdx < 0 || rbacIdx < 0 || kokuIdx < 0 {
-		t.Fatal("missing ros/rbac/koku backend clusters")
-	}
-	rosBlock := yaml[rosIdx:kokuIdx]
-	if !strings.Contains(rosBlock, "port_value: 8000") {
-		t.Error("ros-api-backend should use port 8000")
-	}
-	rbacEnd := strings.Index(yaml[rbacIdx+1:], "\n  - name:")
-	rbacBlock := yaml[rbacIdx:]
-	if rbacEnd >= 0 {
-		rbacBlock = yaml[rbacIdx : rbacIdx+1+rbacEnd]
-	}
-	if !strings.Contains(rbacBlock, "port_value: 8080") {
-		t.Error("rbac-api-backend should use port 8080")
-	}
-	for _, tok := range []string{"__HTTP_PORT__", "__ISSUER__", "__LUA__", "__KOKU_HOST__", "__KC_TLS__", "__ROS_ROUTE__", "__ROS_CLUSTER__"} {
+	for _, tok := range []string{"__HTTP_PORT__", "__ISSUER__", "__LUA__", "__KOKU_HOST__", "__KC_TLS__"} {
 		if strings.Contains(yaml, tok) {
 			t.Errorf("EnvoyYAML left unsubstituted token %q", tok)
 		}
@@ -284,39 +246,6 @@ func TestEnvoyYAMLHTTPKeycloakOmitsTLS(t *testing.T) {
 	}
 	if !strings.Contains(yaml, "port_value: 8080") {
 		t.Error("expected Keycloak port 8080")
-	}
-}
-
-func assertEnvoyYAMLOmitsROS(t *testing.T, yaml string, path string) {
-	t.Helper()
-	for _, marker := range envoyROSMarkers {
-		if strings.Contains(yaml, marker) {
-			t.Errorf("EnvoyYAML should omit ROS marker %q when ros.enabled is %s", marker, path)
-		}
-	}
-	if !strings.Contains(yaml, "name: koku-api-backend") {
-		t.Errorf("koku-api-backend must still be present when ros.enabled is %s", path)
-	}
-}
-
-func TestEnvoyYAMLOmitsROSWhenDisabled(t *testing.T) {
-	cfg := testCfg()
-	// nil / omitted Enabled also means off (beta default); exercise explicit false.
-	disabled := false
-	cfg.Spec.ROS.Enabled = &disabled
-	assertEnvoyYAMLOmitsROS(t, EnvoyYAML(cfg), "explicitly false")
-
-	cfgNil := testCfg()
-	assertEnvoyYAMLOmitsROS(t, EnvoyYAML(cfgNil), "omitted (default false)")
-}
-
-func TestEnvoyYAMLParsesForROSEnabledAndDisabled(t *testing.T) {
-	for _, enabled := range []bool{true, false} {
-		cfg := testCfg()
-		e := enabled
-		cfg.Spec.ROS.Enabled = &e
-		out := EnvoyYAML(cfg)
-		assertValidYAMLWithStringAudiences(t, out)
 	}
 }
 

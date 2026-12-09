@@ -10,7 +10,6 @@
 # (external DB, cache, Kafka, S3, OIDC). Omits optional tuning: no celery worker
 # overrides (CRD defaults apply, including SaaS queues at replicas: 0),
 # monitoring.enabled: false (CRD default is true), no resource overrides,
-# no ROS/Kruize (ros.enabled defaults false).
 #
 # Schema note: spec: {} is OpenAPI-valid today but cannot reconcile — images,
 # connection endpoints, and referenced Secrets are required in practice.
@@ -22,7 +21,6 @@
 #     --from-literal=koku-password=<password> \
 #     --from-literal=rbac-user=rbac_user \
 #     --from-literal=rbac-password=<password>
-#   Add ros-* and kruize-* keys only when ros.enabled is true.
 #
 #   kubectl create secret generic my-cache-credentials \
 #     --from-literal=redis-password=<password>
@@ -43,14 +41,12 @@ spec:
     clusterDomain: "apps.cluster.example.com"
 
   database:
-    deploy: false
     host: "postgresql.databases.svc.cluster.local"
     port: 5432
     sslMode: "require"
     secretName: "my-db-credentials"
 
   cache:
-    deploy: false
     host: "redis.cache.svc.cluster.local"
     port: 6379
     auth:
@@ -86,12 +82,6 @@ spec:
       image:
         repository: quay.io/project-koku/koku
         tag: "422f758"
-
-  rbac:
-    # backend: go  # beta — uses operator image for Mini; ignores image below
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
 
   ingress:
     # Pin a release tag for production — master is mutable (dev-only).

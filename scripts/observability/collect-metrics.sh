@@ -236,9 +236,6 @@ METRIC_NAMES=(
     valkey_commands_per_sec
     valkey_hit_rate
     valkey_evictions
-    # ROS/Kruize metrics
-    kruize_heap_used_bytes
-    kruize_experiments_total
     # Pod resource metrics (aggregated)
     pod_cpu_usage
     pod_memory_usage_bytes
@@ -260,7 +257,6 @@ METRIC_NAMES=(
     kafka_broker_memory_bytes
     kafka_disk_write_bytes_per_sec
     kafka_consumer_lag_listener
-    kafka_consumer_lag_ros
 )
 METRIC_QUERIES=(
     "sum(rate(http_requests_total{namespace=\"${NAMESPACE}\", job=~\".*koku.*\"}[5m]))"
@@ -285,8 +281,6 @@ METRIC_QUERIES=(
     "rate(redis_commands_processed_total{namespace=\"${NAMESPACE}\"}[5m])"
     "redis_keyspace_hits_total{namespace=\"${NAMESPACE}\"} / (redis_keyspace_hits_total{namespace=\"${NAMESPACE}\"} + redis_keyspace_misses_total{namespace=\"${NAMESPACE}\"} + 0.0001) * 100"
     "increase(redis_evicted_keys_total{namespace=\"${NAMESPACE}\"}[5m])"
-    "jvm_memory_used_bytes{namespace=\"${NAMESPACE}\", pod=~\".*kruize.*\", area=\"heap\"}"
-    "kruize_experiments_total{namespace=\"${NAMESPACE}\"}"
     "sum(rate(container_cpu_usage_seconds_total{namespace=\"${NAMESPACE}\", container!=\"\", container!=\"POD\"}[5m])) by (pod)"
     "sum(container_memory_working_set_bytes{namespace=\"${NAMESPACE}\", container!=\"\", container!=\"POD\"}) by (pod)"
     "sum(rate(container_cpu_usage_seconds_total{namespace=\"${NAMESPACE}\", pod=~\".*listener.*|.*ingress.*|.*koku-api.*\", container!=\"\", container!=\"POD\"}[5m]))"
@@ -305,7 +299,6 @@ METRIC_QUERIES=(
     "sum(container_memory_working_set_bytes{namespace=\"${KAFKA_NAMESPACE}\", pod=~\".*kafka.*\", container!=\"\", container!=\"POD\"})"
     "sum(rate(container_fs_writes_bytes_total{namespace=\"${KAFKA_NAMESPACE}\", pod=~\".*kafka.*\"}[5m]))"
     "sum(kafka_consumergroup_lag{namespace=\"${NAMESPACE}\", consumergroup=~\".*listener.*\"})"
-    "sum(kafka_consumergroup_lag{namespace=\"${NAMESPACE}\", consumergroup=~\".*ros.*\"})"
 )
 
 # Collect all metrics and save to JSON
