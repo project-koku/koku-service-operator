@@ -20,11 +20,45 @@ the operator does not deploy ROS APIs.
 Until that confirmation lands, treat the path as the supported **operator-side**
 upload target, not a CMMO product commitment.
 
+## Register a reporting client in User Access
+
+This flow requires compatible Koku, RBAC Mini, the operator, and the on-prem
+UI. It applies to a confidential Keycloak client with service accounts enabled
+and interactive and password grants disabled. The client issues normal OAuth
+client-credentials tokens with the deployment's org ID, account number and
+accepted audience.
+
+1. In **User Access → Users**, select **Register Keycloak client**. Enter the
+   realm's issuer URL, the client ID and the service account's stable token
+   subject (the `sub` claim). The client secret belongs in the reporting cluster's
+   CMMO Secret. A new registration has zero reporting grants.
+2. If CMMO will create its own source, create a group with the **Sources
+   administrator** role. Open its **Service accounts** tab and add the
+   registered client. For an already-registered source, skip this grant.
+3. On the Keycloak reporting client, add a **Hardcoded claim** mapper named
+   `rh_service_account`. Set its type to Boolean, its value to `true`, and include
+   it in access tokens only. The gateway reads the verified token's issuer,
+   subject and authorized party (`azp`). Apply the mapper only to confidential
+   reporting clients with interactive grants disabled. For a freshly imported
+   lab realm, `CMMO_TYPED_IDENTITY=1 ./scripts/deploy-rhbk.sh` adds this mapper to
+   the CMMO client.
+4. Configure CMMO with the usual client ID, client secret, token URL, and
+   upload URL. Confirm that source registration and the next upload succeed.
+
+During an upgrade, deploy the compatible images and register the existing
+client and grant its reporting role before enabling the mapper. Remove any
+old Keycloak org-admin grant from the reporting account. The machine path
+uses the `ServiceAccount` identity and scoped Mini permissions. Removing the
+group assignment or disabling the registration revokes the Sources grant
+after Koku's access-cache TTL. Keycloak client disablement stops issuance of
+new tokens. Existing upload tokens may remain usable until expiry for a
+ready source in the same org.
+
 ## What CMMO talks to
 
-Uploads go through the **Envoy gateway Route**, which only matches path `/api`
-and forwards `/api/ingress/` to insights-ingress-go. Edge TLS on that Route is
-documented under [production.md](production.md#tls).
+Uploads go through the **Envoy gateway Route** at `/api/ingress/v1/upload`.
+Use the same URL with either the legacy Ingress backend or the direct Koku
+backend. See [Gateway TLS](production.md#tls).
 
 | Piece | Value |
 |-------|--------|
@@ -78,9 +112,9 @@ when issuer is derived from it).
 | Ingress upload (`202 Accepted`) | Valid JWT + identity (`org_id`, `account_number`, matching `aud`). No RBAC role. |
 | Source create (`create_source: true`) | RBAC **Sources administrator** (`sources:*:*`) on the principal the gateway sees |
 
-The operator uses `rbac-mini` for authorization. There is no User Access
-“create principal” action: `/api/rbac/v1/principals/` is list-only, and adding
-an unknown username to a group returns 400 until the principal exists.
+Use [typed client registration](#register-a-reporting-client-in-user-access)
+for new clients. The steps below describe how legacy, untyped clients are
+resolved during an upgrade.
 
 1. Create the Keycloak CMMO client and claim mappers as in
    [keycloak.md](keycloak.md#cmmo-client_credentials).
@@ -105,8 +139,8 @@ an unknown username to a group returns 400 until the principal exists.
 
 rbac-mini's group member endpoint rejects unknown usernames, and Keycloak sync
 skips `service-account-*` identities or cannot see a mapped gateway-only
-username. There is not yet a supported customer path to materialize that
-principal; track the gap under [COST-8231](https://redhat.atlassian.net/browse/COST-8231)
+username. These legacy clients use a username lookup. The earlier bootstrap work is
+tracked under [COST-8231](https://redhat.atlassian.net/browse/COST-8231)
 / [COST-8648](https://redhat.atlassian.net/browse/COST-8648).
 
 ## CostManagementMetricsConfig
