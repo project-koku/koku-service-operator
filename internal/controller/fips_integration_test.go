@@ -166,7 +166,7 @@ func TestS3TLSRejectionAndRecovery(t *testing.T) {
 	}
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalNoKafkaSpec(),
+		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalDependencySpec(),
 	}
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, srv, s3TestSecret)
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
@@ -214,7 +214,7 @@ func TestOIDCTLSRejectionAndRecovery(t *testing.T) {
 		t.Fatalf("expected hostname verification error, got %v", err)
 	}
 	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalNoKafkaSpec(),
+		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace}, Spec: externalDependencySpec(),
 	}
 	r := newValidationReconciler(t, ca)
 	for _, step := range []struct {

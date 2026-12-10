@@ -15,7 +15,6 @@ func TestFamilyServiceAccounts(t *testing.T) {
 		component string
 	}{
 		{"gateway", GatewayServiceAccount(cfg), NameGatewayServiceAccount(cfg), "gateway"},
-		{"ingress", IngressServiceAccount(cfg), NameIngressServiceAccount(cfg), "ingress"},
 		{"rbac", RBACServiceAccount(cfg), NameRBACServiceAccount(cfg), "rbac"},
 		{"ui", UIServiceAccount(cfg), NameUIServiceAccount(cfg), "ui"},
 	}
@@ -41,9 +40,6 @@ func TestFamilyServiceAccountNames(t *testing.T) {
 	cfg := testCfg()
 	if got, want := NameGatewayServiceAccount(cfg), "cost-management-gateway"; got != want {
 		t.Errorf("NameGatewayServiceAccount = %q, want %q", got, want)
-	}
-	if got, want := NameIngressServiceAccount(cfg), "cost-management-ingress"; got != want {
-		t.Errorf("NameIngressServiceAccount = %q, want %q", got, want)
 	}
 	if got, want := NameRBACServiceAccount(cfg), "cost-management-rbac"; got != want {
 		t.Errorf("NameRBACServiceAccount = %q, want %q", got, want)

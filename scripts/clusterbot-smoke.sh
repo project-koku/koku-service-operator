@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cluster Bot / lab day-one smoke: BYOI infra + Redpanda + app Secrets + smoke CR.
+# Cluster Bot / lab day-one smoke: BYOI infra + app Secrets + smoke CR.
 # Does NOT build or deploy the operator — prints the next in-cluster step.
 #
 # Requires: oc (deploy-dev.sh uses oc for RBAC / SCC). kubectl alone is not enough.
@@ -37,7 +37,7 @@ need_ns() {
   fi
 }
 
-echo "=== Cluster Bot smoke (Redpanda BYOI) ==="
+echo "=== Cluster Bot smoke (BYOI) ==="
 echo "App NS:    $NAMESPACE"
 echo "Infra NS:  $INFRA_NAMESPACE"
 echo "CR:        $CR_NAME"
@@ -54,9 +54,9 @@ echo "[1/4] CRDs + AllNamespaces RBAC (deploy-dev.sh)..."
 ./scripts/deploy-dev.sh "$NAMESPACE"
 
 # ---------------------------------------------------------------------------
-# Infra + Redpanda
+# Infra
 # ---------------------------------------------------------------------------
-echo "[2/4] Postgres / Valkey / MinIO + Redpanda in ${INFRA_NAMESPACE}..."
+echo "[2/4] Postgres / Valkey / MinIO in ${INFRA_NAMESPACE}..."
 need_ns "$INFRA_NAMESPACE"
 oc adm policy add-scc-to-user anyuid -z byoi-infra -n "$INFRA_NAMESPACE" 2>/dev/null || true
 
@@ -68,17 +68,13 @@ find "$TMP_INFRA" -type f \( -name '*.yaml' -o -name '*.yml' \) \
   -exec sed -i.bak "s/cost-byoi-infra/${INFRA_NAMESPACE}/g" {} +
 find "$TMP_INFRA" -name '*.bak' -delete
 "$KUBECTL" apply -k "$TMP_INFRA"
-# Redpanda is optional in kustomize — apply explicitly (also retarget namespace).
-sed "s/cost-byoi-infra/${INFRA_NAMESPACE}/g" "$ROOT/config/samples/byoi/infra/kafka.yaml" \
-  | "$KUBECTL" apply -f -
 
 "$KUBECTL" -n "$INFRA_NAMESPACE" rollout status deploy/postgresql --timeout=300s
 "$KUBECTL" -n "$INFRA_NAMESPACE" rollout status deploy/valkey --timeout=180s
 "$KUBECTL" -n "$INFRA_NAMESPACE" rollout status deploy/minio --timeout=180s
-"$KUBECTL" -n "$INFRA_NAMESPACE" rollout status deploy/kafka --timeout=180s
 "$KUBECTL" -n "$INFRA_NAMESPACE" wait --for=condition=complete job/minio-init --timeout=180s
 
-echo "  Infra Ready: postgresql, valkey, minio, kafka (Redpanda)"
+echo "  Infra Ready: postgresql, valkey, minio"
 
 # ---------------------------------------------------------------------------
 # Secrets + smoke CR
@@ -122,7 +118,6 @@ awk -v ns="$NAMESPACE" -v cr="$CR_NAME" -v infra="$INFRA_NAMESPACE" -v domain="$
 rm -f "$TMP_CR"
 
 echo "  CR applied: ${NAMESPACE}/${CR_NAME}"
-echo "  Kafka bootstrap: kafka.${INFRA_NAMESPACE}.svc.cluster.local:9092 (Redpanda)"
 if [[ -n "$DOMAIN" ]]; then
   echo "  clusterDomain: ${DOMAIN}"
 fi

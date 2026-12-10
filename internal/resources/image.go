@@ -31,7 +31,7 @@ func ImageRef(img costv1alpha1.ImageSpec) (string, bool) {
 	return repo + ":" + tag, true
 }
 
-// KokuImage is the container image for API, listener, celery, and Koku migrations.
+// KokuImage is the container image for API, Masu, Celery, and Koku migrations.
 // Masu defaults to this image but supports its own explicit override.
 func KokuImage(cfg *costv1alpha1.CostManagementServiceConfig) (string, bool) {
 	return ImageRef(cfg.Spec.CostManagement.API.Image)
@@ -55,6 +55,5 @@ func MissingWorkloadImages(cfg *costv1alpha1.CostManagementServiceConfig) []stri
 	if masu.Repository != "" || masu.Tag != "" || masu.Digest != "" {
 		require(masu, "spec.costManagement.masu.image")
 	}
-	require(cfg.Spec.Ingress.Image, "spec.ingress.image")
 	return missing
 }

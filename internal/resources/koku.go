@@ -18,8 +18,8 @@ func KokuAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 	spec := cfg.Spec.CostManagement.API
 	image, _ := KokuImage(cfg)
 	replicas := ProfileReplicas(cfg, WorkloadKokuAPI, spec.Replicas)
-	if KokuUploadEnabled(cfg) && spec.Replicas == nil {
-		// The API serves uploads instead of the Ingress pod.
+	if spec.Replicas == nil {
+		// The API also serves report uploads.
 		replicas++
 	}
 
@@ -39,9 +39,7 @@ func KokuAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 		EnvVal("PROMETHEUS_MULTIPROC_DIR", "/tmp"),
 		EnvFromFieldRef("POD_CPU_LIMIT", containerName, "limits.cpu"),
 	)
-	if KokuUploadEnabled(cfg) {
-		env = append(env, kokuUploadEnv(cfg)...)
-	}
+	env = append(env, kokuUploadEnv(cfg)...)
 	env = MergeEnv(env, spec.Env)
 
 	d := deploymentWithContainerName(cfg, NameKokuAPI(cfg), "cost-management-api", containerName,
@@ -55,9 +53,7 @@ func KokuAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 		{Name: "metrics", ContainerPort: 9000, Protocol: corev1.ProtocolTCP},
 	}
 	d = ApplicationRollout(d)
-	if KokuUploadEnabled(cfg) {
-		d = withKokuUpload(cfg, d)
-	}
+	d = withKokuUpload(cfg, d)
 	return d
 }
 
@@ -99,7 +95,6 @@ func MasuDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deplo
 	env = append(env,
 		EnvVal("MASU", "true"),
 		EnvVal("API_PATH_PREFIX", "/api/cost-management"),
-		EnvVal("KAFKA_CONNECT", "true"),
 		EnvVal("KOKU_LOG_LEVEL", "DEBUG"),
 		EnvVal("GUNICORN_WORKERS", "2"),
 		EnvVal("PROMETHEUS_MULTIPROC_DIR", "/tmp"),
@@ -142,33 +137,6 @@ func MasuService(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Service 
 			},
 		},
 	}
-}
-
-// -----------------------------------------------------------------------------
-// Kafka Listener
-// -----------------------------------------------------------------------------
-
-// ListenerDeployment builds the Kafka Listener Deployment.
-func ListenerDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deployment {
-	spec := cfg.Spec.CostManagement.Listener
-	image, _ := KokuImage(cfg)
-	replicas := ProfileReplicas(cfg, WorkloadListener, spec.Replicas)
-
-	env := KokuCommonEnv(cfg)
-	env = append(env,
-		EnvVal("LISTENER_TOPIC", "platform.upload.announce"),
-		EnvVal("KAFKA_CONNECT", "true"),
-		EnvVal("KOKU_LOG_LEVEL", "INFO"),
-	)
-	env = MergeEnv(env, spec.Env)
-
-	return deployment(cfg, NameListener(cfg), "listener", image, replicas, ProfileResources(cfg, WorkloadListener, spec.Resources),
-		nil, kokuAPIProbe("/livez"), env,
-		[]string{"/bin/bash", "-c", "cd \"$APP_HOME\" && exec python -c \"" +
-			"import runpy, signal, sys; " +
-			"signal.signal(signal.SIGTERM, signal.default_int_handler); " +
-			"sys.argv=['manage.py','listener']; runpy.run_path('manage.py',run_name='__main__')\""},
-	)
 }
 
 // -----------------------------------------------------------------------------

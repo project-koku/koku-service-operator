@@ -206,7 +206,6 @@ func replicasDefault(t *testing.T, workers *apiextensionsv1.JSONSchemaProps, que
 var noDefaultReplicaPaths = [][]string{
 	{"spec", "costManagement", "api", "replicas"},
 	{"spec", "costManagement", "masu", "replicas"},
-	{"spec", "costManagement", "listener", "replicas"},
 	{"spec", "costManagement", "celery", "workers", "default", "replicas"},
 	{"spec", "costManagement", "celery", "workers", "priority", "replicas"},
 	{"spec", "costManagement", "celery", "workers", "summary", "replicas"},
@@ -304,14 +303,12 @@ func TestCRDEnvoyTimeoutValidation(t *testing.T) {
 			}
 			ing := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.
 				Properties["spec"].Properties["ingress"]
-			for _, f := range []string{"maxUploadSize", "maxMemory"} {
-				p := ing.Properties[f]
-				if p.Minimum == nil || *p.Minimum != 1 {
-					t.Errorf("%s: want minimum 1", f)
-				}
-				if p.Default != nil {
-					t.Errorf("%s: must have no default", f)
-				}
+			p := ing.Properties["maxUploadSize"]
+			if p.Minimum == nil || *p.Minimum != 1 {
+				t.Error("maxUploadSize: want minimum 1")
+			}
+			if p.Default != nil {
+				t.Error("maxUploadSize: must have no default")
 			}
 		})
 	}

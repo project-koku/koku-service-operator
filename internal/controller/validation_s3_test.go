@@ -84,7 +84,7 @@ func fakeS3Buckets(listStatus int, bucketStatuses map[string]int) http.HandlerFu
 	}
 }
 
-func externalNoKafkaSpec() costv1alpha1.CostManagementServiceConfigSpec {
+func externalDependencySpec() costv1alpha1.CostManagementServiceConfigSpec {
 	return costv1alpha1.CostManagementServiceConfigSpec{
 		Database: costv1alpha1.DatabaseConfig{},
 		Cache:    costv1alpha1.CacheConfig{},
@@ -92,8 +92,8 @@ func externalNoKafkaSpec() costv1alpha1.CostManagementServiceConfigSpec {
 }
 
 // reconcileStorageForBuckets runs S3 validation against a fake S3 server with the
-// given ListBuckets status and per-bucket HEAD statuses, using koku-bucket for
-// both koku and ingress, and returns the resulting StorageReady condition.
+// given ListBuckets status and per-bucket HEAD statuses, using koku-bucket as
+// the Koku bucket, and returns the resulting StorageReady condition.
 func reconcileStorageForBuckets(t *testing.T, listStatus int, bucketStatuses map[string]int) *metav1.Condition {
 	t.Helper()
 	srv := httptest.NewServer(fakeS3Buckets(listStatus, bucketStatuses))
@@ -101,11 +101,10 @@ func reconcileStorageForBuckets(t *testing.T, listStatus int, bucketStatuses map
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, srv, s3TestSecret)
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
-	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
 	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
@@ -180,11 +179,10 @@ func TestReconcileValidation_S3ListBucketsReachable(t *testing.T) {
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, srv, s3TestSecret)
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
-	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
 	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
@@ -215,7 +213,9 @@ func TestReconcileValidation_S3DeclaredBucketInaccessible(t *testing.T) {
 	}
 }
 
-func TestReconcileValidation_S3IngressBucketOnlyDoesNotPass(t *testing.T) {
+// Discovery without a bucket and no spec bucket leaves Koku nowhere to store
+// uploads or reports.
+func TestReconcileValidation_S3WithoutKokuBucketFails(t *testing.T) {
 	srv := httptest.NewServer(fakeS3Buckets(http.StatusOK, map[string]int{
 		"/uploads-only": http.StatusOK,
 	}))
@@ -223,7 +223,7 @@ func TestReconcileValidation_S3IngressBucketOnlyDoesNotPass(t *testing.T) {
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 		Status: costv1alpha1.CostManagementServiceConfigStatus{
 			DiscoveredConfig: &costv1alpha1.DiscoveredConfig{
 				S3: &costv1alpha1.DiscoveredS3{
@@ -234,8 +234,6 @@ func TestReconcileValidation_S3IngressBucketOnlyDoesNotPass(t *testing.T) {
 			},
 		},
 	}
-	cfg.Spec.ObjectStorage.Buckets.Ingress = "uploads-only"
-
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
 	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
 
@@ -252,7 +250,7 @@ func TestReconcileValidation_S3ListBucketsUnreachableNonBlocking(t *testing.T) {
 	useSSL := false
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 	cfg.Spec.ObjectStorage = costv1alpha1.ObjectStorageConfig{
 		Endpoint:   localHost,
@@ -262,7 +260,6 @@ func TestReconcileValidation_S3ListBucketsUnreachableNonBlocking(t *testing.T) {
 		S3:         costv1alpha1.S3Options{Region: "us-east-1"},
 	}
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
-	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
 	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
@@ -304,7 +301,7 @@ func TestReconcileValidation_S3ListBucketsDiscovered(t *testing.T) {
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 		Status: costv1alpha1.CostManagementServiceConfigStatus{
 			DiscoveredConfig: &costv1alpha1.DiscoveredConfig{
 				S3: &costv1alpha1.DiscoveredS3{
@@ -316,7 +313,6 @@ func TestReconcileValidation_S3ListBucketsDiscovered(t *testing.T) {
 			},
 		},
 	}
-	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 
 	r := newValidationReconciler(t, s3CredsSecret(s3TestSecret))
 	_, _ = reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
@@ -330,7 +326,7 @@ func TestReconcileValidation_S3ListBucketsDiscovered(t *testing.T) {
 func TestReconcileValidation_S3CACertSecretMissing(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 	useSSL := true
 	cfg.Spec.ObjectStorage = costv1alpha1.ObjectStorageConfig{
@@ -357,7 +353,7 @@ func TestReconcileValidation_S3CACertSecretMissing(t *testing.T) {
 func TestReconcileValidation_S3CACertInvalidPEM(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 	useSSL := true
 	cfg.Spec.ObjectStorage = costv1alpha1.ObjectStorageConfig{
@@ -394,11 +390,10 @@ func TestReconcileValidation_S3InsecureSkipVerifyBypassesCACert(t *testing.T) {
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, srv, s3TestSecret)
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
-	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 	cfg.Spec.ObjectStorage.InsecureSkipVerify = true
 	cfg.Spec.ObjectStorage.CACertSecretName = "stale-ca-that-does-not-exist"
 
@@ -427,11 +422,10 @@ func TestReconcileValidation_S3CACertValid(t *testing.T) {
 
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, srv, s3TestSecret)
 	cfg.Spec.ObjectStorage.Buckets.Koku = "koku-bucket"
-	cfg.Spec.ObjectStorage.Buckets.Ingress = "koku-bucket"
 	cfg.Spec.ObjectStorage.CACertSecretName = "s3-ca"
 
 	caSecret := &corev1.Secret{

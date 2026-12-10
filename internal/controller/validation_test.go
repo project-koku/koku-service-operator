@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	kafka "github.com/segmentio/kafka-go"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,68 +45,10 @@ func TestTCPProbe(t *testing.T) {
 	})
 }
 
-func TestKafkaTCPProbe(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	good := ln.Addr().String()
-
-	tests := []struct {
-		name    string
-		servers string
-		wantErr bool
-	}{
-		{"single reachable", good, false},
-		{"first bad second good", localHost + ":1," + good, false},
-		{"all unreachable", localHost + ":1," + localHost + ":2", true},
-		{"empty string", "", true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := kafkaTCPProbe(tc.servers, 300*time.Millisecond)
-			if (err != nil) != tc.wantErr {
-				t.Errorf("kafkaTCPProbe(%q): got err=%v, wantErr=%v", tc.servers, err, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestRequiredKafkaTopics(t *testing.T) {
-	if got, want := requiredKafkaTopics(), []string{kafkaTopicUpload}; !slices.Equal(got, want) {
-		t.Fatalf("requiredKafkaTopics() = %v, want %v", got, want)
-	}
-}
-
 func TestRequiredDBSecretKeys(t *testing.T) {
 	want := []string{"koku-user", "koku-password", "rbac-user", "rbac-password"}
 	if got := requiredDBSecretKeys(); !slices.Equal(got, want) {
 		t.Fatalf("requiredDBSecretKeys() = %v, want %v", got, want)
-	}
-}
-
-func TestTopicMissingFromPartitions(t *testing.T) {
-	partitions := []kafka.Partition{
-		{Topic: "platform.upload.announce"},
-		{Topic: "platform.upload.announce"},
-	}
-	if topicMissingFromPartitions(partitions, "platform.upload.announce") {
-		t.Fatal("expected topic to be found in partition metadata")
-	}
-	if !topicMissingFromPartitions(partitions, "missing-topic") {
-		t.Fatal("expected missing topic to be reported")
-	}
-}
-
-func TestKafkaAuthErrorWrapsUnderlyingError(t *testing.T) {
-	base := errors.New("auth failed")
-	err := &kafkaAuthError{err: base}
-	if err.Error() != "auth failed" {
-		t.Fatalf("Error() = %q, want %q", err.Error(), "auth failed")
-	}
-	if !errors.Is(err, base) {
-		t.Fatal("expected errors.Is to match wrapped auth error")
 	}
 }
 
@@ -344,15 +285,14 @@ func listenLocalTCP(t *testing.T) *net.TCPListener {
 	return ln.(*net.TCPListener)
 }
 
-func TestReconcileValidation_ExternalInfraWithoutKafka(t *testing.T) {
-	// Reachable external DB/cache dependencies allow validation to continue
-	// even when Kafka has not been configured.
+func TestReconcileValidation_ExternalInfraReady(t *testing.T) {
+	// Reachable external DB/cache dependencies let validation continue; there
+	// is no Kafka dependency to report.
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
 			Database: costv1alpha1.DatabaseConfig{},
 			Cache:    costv1alpha1.CacheConfig{},
-			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
 
@@ -362,7 +302,7 @@ func TestReconcileValidation_ExternalInfraWithoutKafka(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !result.IsZero() {
-		t.Errorf("expected zero result (external DB/cache ready; Kafka is non-blocking), got %+v", result)
+		t.Errorf("expected zero result with external DB/cache ready, got %+v", result)
 	}
 	dbCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDatabaseReady)
 	if dbCond == nil || dbCond.Status != metav1.ConditionTrue {
@@ -372,9 +312,8 @@ func TestReconcileValidation_ExternalInfraWithoutKafka(t *testing.T) {
 	if cacheCond == nil || cacheCond.Status != metav1.ConditionTrue {
 		t.Errorf("expected unauthenticated external CacheReady=True, got %+v", cacheCond)
 	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionFalse || kCond.Reason != "KafkaBootstrapMissing" {
-		t.Errorf("expected KafkaReady=False KafkaBootstrapMissing, got %+v", kCond)
+	if kCond := findCondition(cfg.Status.Conditions, "KafkaReady"); kCond != nil {
+		t.Errorf("validation still reports a Kafka condition: %+v", kCond)
 	}
 }
 
@@ -390,7 +329,6 @@ func TestReconcileValidation_ExternalDBReachable(t *testing.T) {
 				Port: int32(addr.Port),
 			},
 			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
 
@@ -417,7 +355,6 @@ func TestReconcileValidation_ExternalDBUnreachable(t *testing.T) {
 				Port: 1, // reserved; connection must fail
 			},
 			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
 
@@ -461,7 +398,6 @@ func TestReconcileValidation_ExternalDatabaseReachability(t *testing.T) {
 				Port: int32(addr.Port),
 			},
 			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
 
@@ -488,7 +424,6 @@ func TestReconcileValidation_ExternalCacheUnreachable_SetsAvailableDegraded(t *t
 				Host: localHost,
 				Port: 1,
 			},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
 	// Stale Ready-era conditions that must be cleared on blocking failure.
@@ -523,72 +458,10 @@ func TestReconcileValidation_ExternalCacheUnreachable_SetsAvailableDegraded(t *t
 	}
 }
 
-func TestReconcileValidation_KafkaReachable(t *testing.T) {
-	ln := listenLocalTCP(t)
-	origProbe := kafkaMetadataProbe
-	kafkaMetadataProbe = func(_ context.Context, bootstrapServers string, _ *kafka.Dialer, topics []string) error {
-		if bootstrapServers != ln.Addr().String() {
-			t.Fatalf("bootstrapServers = %q, want %q", bootstrapServers, ln.Addr().String())
-		}
-		if want := []string{"platform.upload.announce"}; !slices.Equal(topics, want) {
-			t.Fatalf("probe topics = %v, want %v", topics, want)
-		}
-		return nil
-	}
-	t.Cleanup(func() { kafkaMetadataProbe = origProbe })
-
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{},
-			Cache:    costv1alpha1.CacheConfig{},
-			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ln.Addr().String()},
-		},
-	}
-
-	r := newValidationReconciler(t)
-	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsZero() {
-		t.Errorf("expected zero result, got %+v", result)
-	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionTrue {
-		t.Errorf("expected KafkaReady=True, got %+v", kCond)
-	}
-}
-
-func TestReconcileValidation_KafkaUnreachableNonBlocking(t *testing.T) {
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{},
-			Cache:    costv1alpha1.CacheConfig{},
-			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: localHost + ":1"},
-		},
-	}
-
-	r := newValidationReconciler(t)
-	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// Unreachable Kafka must NOT block the pipeline.
-	if !result.IsZero() {
-		t.Errorf("Kafka unreachable should not block pipeline, got result %+v", result)
-	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionFalse {
-		t.Errorf("expected KafkaReady=False, got %+v", kCond)
-	}
-}
-
 func TestReconcileValidation_MissingKeycloakURLSetsAuthConditionFalse(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 
 	r := newValidationReconciler(t)
@@ -602,189 +475,6 @@ func TestReconcileValidation_MissingKeycloakURLSetsAuthConditionFalse(t *testing
 	found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAuthReady)
 	if found == nil || found.Status != metav1.ConditionFalse || found.Reason != "OIDCConfigMissing" {
 		t.Fatalf("AuthenticationReady=%+v, want False/OIDCConfigMissing", found)
-	}
-}
-
-func TestReconcileValidation_KafkaTopicMissingNonBlocking(t *testing.T) {
-	ln := listenLocalTCP(t)
-
-	origProbe := kafkaMetadataProbe
-	kafkaMetadataProbe = func(_ context.Context, _ string, _ *kafka.Dialer, topics []string) error {
-		want := []string{"platform.upload.announce"}
-		if !slices.Equal(topics, want) {
-			t.Fatalf("probe topics = %v, want %v", topics, want)
-		}
-		return &missingKafkaTopicsError{topics: []string{"platform.upload.announce"}}
-	}
-	t.Cleanup(func() { kafkaMetadataProbe = origProbe })
-
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{},
-			Cache:    costv1alpha1.CacheConfig{},
-			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ln.Addr().String()},
-		},
-	}
-
-	r := newValidationReconciler(t)
-	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsZero() {
-		t.Errorf("Kafka topic mismatch should not block pipeline, got result %+v", result)
-	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionFalse || kCond.Reason != "KafkaTopicMissing" {
-		t.Errorf("expected KafkaReady=False KafkaTopicMissing, got %+v", kCond)
-	}
-}
-
-func TestReconcileValidation_KafkaUnknownTopicIsTopicMissing(t *testing.T) {
-	ln := listenLocalTCP(t)
-
-	origProbe := kafkaMetadataProbe
-	kafkaMetadataProbe = func(_ context.Context, _ string, _ *kafka.Dialer, topics []string) error {
-		want := []string{"platform.upload.announce"}
-		if !slices.Equal(topics, want) {
-			t.Fatalf("probe topics = %v, want %v", topics, want)
-		}
-		return kafka.UnknownTopicOrPartition
-	}
-	t.Cleanup(func() { kafkaMetadataProbe = origProbe })
-
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{},
-			Cache:    costv1alpha1.CacheConfig{},
-			Kafka:    costv1alpha1.KafkaConfig{BootstrapServers: ln.Addr().String()},
-		},
-	}
-
-	r := newValidationReconciler(t)
-	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsZero() {
-		t.Errorf("unknown topic should not block pipeline, got result %+v", result)
-	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionFalse || kCond.Reason != "KafkaTopicMissing" {
-		t.Errorf("expected KafkaReady=False KafkaTopicMissing, got %+v", kCond)
-	}
-}
-
-func TestReconcileValidation_KafkaSASLSecretInvalid(t *testing.T) {
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{},
-			Cache:    costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{
-				BootstrapServers: "kafka.example.com:9092",
-				SASL: costv1alpha1.KafkaSASLSpec{
-					Mechanism:      "SCRAM-SHA-512",
-					ExistingSecret: "missing-kafka-secret",
-				},
-			},
-		},
-	}
-
-	r := newValidationReconciler(t)
-	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsZero() {
-		t.Errorf("invalid SASL secret should not block pipeline, got result %+v", result)
-	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionFalse || kCond.Reason != "KafkaSASLSecretInvalid" {
-		t.Errorf("expected KafkaReady=False KafkaSASLSecretInvalid, got %+v", kCond)
-	}
-}
-
-func TestReconcileValidation_KafkaSASLPlainWithoutTLSRejected(t *testing.T) {
-	// PLAIN sends credentials base64-encoded but unencrypted; over a non-TLS
-	// connection that is cleartext transmission (CWE-319). The dialer build must
-	// refuse it even when the SASL Secret itself is valid.
-	saslSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kafka-sasl", Namespace: testNamespace},
-		Data: map[string][]byte{
-			"username": []byte("svc-account"),
-			"password": []byte("s3cr3t"),
-		},
-	}
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{},
-			Cache:    costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{
-				BootstrapServers: "kafka.example.com:9092",
-				SecurityProtocol: "PLAINTEXT",
-				SASL: costv1alpha1.KafkaSASLSpec{
-					Mechanism:      "PLAIN",
-					ExistingSecret: "kafka-sasl",
-				},
-			},
-		},
-	}
-
-	r := newValidationReconciler(t, saslSecret)
-	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsZero() {
-		t.Errorf("rejected SASL mechanism should not block pipeline, got result %+v", result)
-	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionFalse || kCond.Reason != "KafkaSASLSecretInvalid" {
-		t.Fatalf("expected KafkaReady=False KafkaSASLSecretInvalid, got %+v", kCond)
-	}
-	if !strings.Contains(kCond.Message, "requires TLS") {
-		t.Errorf("expected message to explain TLS requirement, got %q", kCond.Message)
-	}
-}
-
-func TestReconcileValidation_KafkaTLSCACertInvalid(t *testing.T) {
-	badCASecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "bad-kafka-ca", Namespace: testNamespace},
-		Data: map[string][]byte{
-			caCertKey: []byte("not-a-pem"),
-		},
-	}
-	cfg := &costv1alpha1.CostManagementServiceConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{},
-			Cache:    costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{
-				BootstrapServers: "kafka.example.com:9093",
-				SecurityProtocol: "SSL",
-				TLS: costv1alpha1.KafkaTLSSpec{
-					Enabled:      true,
-					CACertSecret: "bad-kafka-ca",
-				},
-			},
-		},
-	}
-
-	r := newValidationReconciler(t, badCASecret)
-	result, err := reconcileValidationWithHealthyExternalDependencies(t, r, cfg)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsZero() {
-		t.Errorf("invalid Kafka CA should not block pipeline, got result %+v", result)
-	}
-	kCond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionKafkaReady)
-	if kCond == nil || kCond.Status != metav1.ConditionFalse || kCond.Reason != "KafkaTLSCACertInvalid" {
-		t.Errorf("expected KafkaReady=False KafkaTLSCACertInvalid, got %+v", kCond)
 	}
 }
 
@@ -808,7 +498,7 @@ func TestReconcileValidation_OIDCJWKS(t *testing.T) {
 
 			cfg := &costv1alpha1.CostManagementServiceConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-				Spec:       externalNoKafkaSpec(),
+				Spec:       externalDependencySpec(),
 			}
 			cfg.Spec.Auth.Keycloak.URL = srv.URL
 
@@ -834,7 +524,7 @@ func TestReconcileValidation_OIDCJWKS(t *testing.T) {
 func TestReconcileValidation_OIDCEmptyURLSetsConfigMissing(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-		Spec:       externalNoKafkaSpec(),
+		Spec:       externalDependencySpec(),
 	}
 
 	r := newValidationReconciler(t)
@@ -867,7 +557,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       externalNoKafkaSpec(),
+			Spec:       externalDependencySpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = srv.URL
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ca"
@@ -890,7 +580,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 	t.Run("missing CA Secret", func(t *testing.T) {
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       externalNoKafkaSpec(),
+			Spec:       externalDependencySpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = "https://keycloak.example.com"
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "missing-ca"
@@ -908,7 +598,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 	t.Run("invalid CA data", func(t *testing.T) {
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       externalNoKafkaSpec(),
+			Spec:       externalDependencySpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = "https://keycloak.example.com"
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "invalid-ca"
@@ -935,7 +625,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 
 		cfg := &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
-			Spec:       externalNoKafkaSpec(),
+			Spec:       externalDependencySpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = srv.URL
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "missing-ca"
@@ -1006,7 +696,6 @@ func TestReconcileValidation_DBSecretMissingKeys(t *testing.T) {
 				SecretName: testDBSecret,
 			},
 			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
 
@@ -1062,7 +751,6 @@ func TestReconcileValidation_DBSecretRequiresApplicationKeys(t *testing.T) {
 				SecretName: testDBSecret,
 			},
 			Cache: costv1alpha1.CacheConfig{},
-			Kafka: costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 	}
 

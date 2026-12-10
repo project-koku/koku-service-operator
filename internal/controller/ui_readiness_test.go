@@ -183,7 +183,7 @@ func TestReconcileUI_DriftPass_ConfigGate_ClearsAvailable(t *testing.T) {
 			}
 			for _, name := range []string{
 				resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
-				resources.NameMasu(cfg), resources.NameListener(cfg),
+				resources.NameMasu(cfg),
 			} {
 				markDeploymentReady(t, c, testNamespace, name)
 			}
@@ -233,7 +233,7 @@ func TestReconcileUI_Timeout_DegradesAcrossCorePass(t *testing.T) {
 	}
 	for _, name := range []string{
 		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
-		resources.NameMasu(cfg), resources.NameListener(cfg),
+		resources.NameMasu(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)
 	}
@@ -278,7 +278,7 @@ func TestReconcileUI_Degraded_StableAcrossCorePass(t *testing.T) {
 	}
 	for _, name := range []string{
 		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
-		resources.NameMasu(cfg), resources.NameListener(cfg),
+		resources.NameMasu(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)
 	}
@@ -332,7 +332,7 @@ func TestReconcileUI_Degraded_StableAcrossMigrationPass(t *testing.T) {
 	}
 	for _, name := range []string{
 		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
-		resources.NameMasu(cfg), resources.NameListener(cfg),
+		resources.NameMasu(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)
 	}

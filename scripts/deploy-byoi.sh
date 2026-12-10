@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy optional BYOI lab dependencies for the Cost Management service operator:
-#   Kafka (AMQ Streams) → Postgres/Valkey/MinIO → Keycloak/RHBK → UI OAuth mirror.
+#   Postgres/Valkey/MinIO → Keycloak/RHBK → UI OAuth mirror.
 #
 # This does NOT install the operator or apply the CostManagementServiceConfig.
 # Operator install (registry / local build / console): docs/development/demo-preprod.sh.md
@@ -11,7 +11,7 @@
 #   NAMESPACE=cost-gold CR_NAME=cost-onprem INFRA_NAMESPACE=cost-gold-infra ./scripts/deploy-byoi.sh
 #
 # Skip steps:
-#   SKIP_KAFKA=1 SKIP_INFRA=1 SKIP_KEYCLOAK=1 SKIP_OAUTH_MIRROR=1 ./scripts/deploy-byoi.sh
+#   SKIP_INFRA=1 SKIP_KEYCLOAK=1 SKIP_OAUTH_MIRROR=1 ./scripts/deploy-byoi.sh
 # Skip Keycloak realm user provisioning (manual user testing):
 #   SKIP_REALM_USERS=1 ./scripts/deploy-byoi.sh
 #
@@ -26,7 +26,6 @@ cd "$ROOT"
 NAMESPACE="${NAMESPACE:-cost-byoi}"
 CR_NAME="${CR_NAME:-cost-management}"
 INFRA_NAMESPACE="${INFRA_NAMESPACE:-cost-byoi-infra}"
-KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 STORAGE_CLASS="${STORAGE_CLASS:-}"
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
@@ -35,7 +34,6 @@ if [[ "$RHBK_SCRIPT" != /* ]]; then
   RHBK_SCRIPT="${ROOT}/${RHBK_SCRIPT}"
 fi
 
-SKIP_KAFKA="${SKIP_KAFKA:-0}"
 SKIP_INFRA="${SKIP_INFRA:-0}"
 SKIP_KEYCLOAK="${SKIP_KEYCLOAK:-0}"
 SKIP_OAUTH_MIRROR="${SKIP_OAUTH_MIRROR:-0}"
@@ -74,7 +72,6 @@ echo "=== BYOI lab dependencies ==="
 echo "App / operator NS:  $NAMESPACE"
 echo "CR name:            $CR_NAME"
 echo "Infra NS:           $INFRA_NAMESPACE"
-echo "Kafka NS:           $KAFKA_NAMESPACE"
 echo "Keycloak NS:        $KEYCLOAK_NAMESPACE"
 echo "RHBK script:        $RHBK_SCRIPT"
 echo "StorageClass:       $STORAGE_CLASS"
@@ -98,19 +95,6 @@ cleanup() {
   [[ -n "$TMP_INFRA" && -d "$TMP_INFRA" ]] && rm -rf "$TMP_INFRA"
 }
 trap cleanup EXIT
-
-# -----------------------------------------------------------------------------
-# A1 — Kafka (AMQ Streams)
-# -----------------------------------------------------------------------------
-if [[ "$SKIP_KAFKA" != "1" ]]; then
-  echo "[A1] Kafka (AMQ Streams) in namespace ${KAFKA_NAMESPACE}..."
-  KUBE_CONTEXT="${KUBE_CONTEXT:-}" KUBECTL="$KUBECTL" \
-    STORAGE_CLASS="$STORAGE_CLASS" LOG_LEVEL="$LOG_LEVEL" \
-    KAFKA_NAMESPACE="$KAFKA_NAMESPACE" \
-    ./config/samples/byoi/deploy-kafka.sh
-else
-  echo "[A1] Skipping Kafka (SKIP_KAFKA=1)"
-fi
 
 # -----------------------------------------------------------------------------
 # A2 — Postgres, Valkey, MinIO
@@ -202,30 +186,11 @@ awk '
 "$KUBECTL" apply -f "$TMP_SECRETS"
 rm -f "$TMP_SECRETS"
 
-BOOTSTRAP="cost-onprem-kafka-kafka-bootstrap.${KAFKA_NAMESPACE}.svc.cluster.local:9092"
-# Prefer an explicit env var from this shell. Only use deploy-kafka's
-# /tmp/kafka-bootstrap-servers.env when it mentions the current KAFKA_NAMESPACE
-# (avoids printing a stale bootstrap from a previous cluster).
-if [[ -n "${KAFKA_BOOTSTRAP_SERVERS:-}" ]]; then
-  BOOTSTRAP="$KAFKA_BOOTSTRAP_SERVERS"
-elif [[ -f /tmp/kafka-bootstrap-servers.env ]]; then
-  # shellcheck disable=SC1091
-  # shellcheck disable=SC1090
-  source /tmp/kafka-bootstrap-servers.env 2>/dev/null || true
-  if [[ -n "${KAFKA_BOOTSTRAP_SERVERS:-}" && "${KAFKA_BOOTSTRAP_SERVERS}" == *"${KAFKA_NAMESPACE}"* ]]; then
-    BOOTSTRAP="$KAFKA_BOOTSTRAP_SERVERS"
-  elif [[ -n "${KAFKA_BOOTSTRAP_SERVERS:-}" ]]; then
-    echo "warning: ignoring stale /tmp/kafka-bootstrap-servers.env (not for ${KAFKA_NAMESPACE}); using ${BOOTSTRAP}" >&2
-    unset KAFKA_BOOTSTRAP_SERVERS
-  fi
-fi
-
 echo ""
 echo "=== BYOI dependencies ready ==="
 echo "Postgres:  postgresql.${INFRA_NAMESPACE}.svc.cluster.local:5432"
 echo "Valkey:    valkey.${INFRA_NAMESPACE}.svc.cluster.local:6379"
 echo "MinIO:     minio.${INFRA_NAMESPACE}.svc.cluster.local:9000"
-echo "Kafka:     ${BOOTSTRAP}"
 echo "Keycloak:  http://keycloak-service.${KEYCLOAK_NAMESPACE}.svc.cluster.local:8080"
 echo "OAuth Secret: ${NAMESPACE}/${CR_NAME}-ui-oauth-client"
 if [[ -n "$DOMAIN" ]]; then

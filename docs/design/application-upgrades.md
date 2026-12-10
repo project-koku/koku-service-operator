@@ -80,7 +80,7 @@ Koku and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
 Migration identity includes image, command, database/input references and seed
-revision. Runtime-only settings (object storage, cache, Kafka, schedules, retention,
+revision. Runtime-only settings (object storage, cache, schedules, retention,
 logging) and helper-image changes do not invalidate successful migrations; they roll
 out without maintenance. Unknown environment inputs still count.
 Mounted migration input changes require a script/seed revision.
@@ -157,7 +157,7 @@ retry the current CMSC image pins.
 All application Deployment builders set explicit strategies:
 
 - Stateless services: `maxSurge: 25%`, `maxUnavailable: 25%`.
-- Workers, listener and Beat: `maxSurge: 0`, `maxUnavailable: 1`.
+- Workers and Beat: `maxSurge: 0`, `maxUnavailable: 1`.
 
 Celery commands use `exec` so SIGTERM reaches the worker. Worker termination
 has a one-hour grace budget for warm shutdown; application task acknowledgement
@@ -165,15 +165,10 @@ and redelivery semantics still determine behavior after a forced node/process
 failure. Beat publishes a startup PID file for readiness. The controller waits
 for old Beat Pods to terminate before applying a changed template, providing
 stop-before-start behavior beyond rollout percentages alone.
-The listener installs a SIGTERM handler that uses its normal Python interrupt
-shutdown path; Python running as PID 1 would otherwise ignore the default signal.
+The Koku API serves report uploads, so its termination grace covers the upload
+timeout plus a margin for in-flight requests.
 
-Readiness uses application endpoints where available and the Listener's
-`/livez` endpoint so Kafka outages do not stall an image rollout. `/livez`
-checks the listener consumer thread after startup but returns
-success before the application reports ready, so it is not a full startup
-readiness signal. A dependency-independent listener startup-readiness endpoint
-remains open application-image integration work.
+Readiness uses application endpoints where available.
 Completion checks every enabled application Deployment, including UI, workers,
 Beat: target images, intended replica count, observed generation,
 updated/ready/available replicas and old ReplicaSet Pod termination. Zero-replica

@@ -69,7 +69,6 @@ func TestMissingWorkloadImages_EmptyCR(t *testing.T) {
 		"spec.ui.oauthProxy.image",
 		"spec.ui.app.image",
 		"spec.costManagement.api.image",
-		"spec.ingress.image",
 	}
 	if !slices.Equal(missing, want) {
 		t.Errorf("missing = %v, want %v", missing, want)
@@ -90,8 +89,7 @@ func TestMissingWorkloadImages_DoesNotRequireRBACImage(t *testing.T) {
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{Image: costv1alpha1.ImageSpec{Repository: "k", Tag: "1"}},
 			},
-			RBAC:    costv1alpha1.RBACConfig{},
-			Ingress: costv1alpha1.IngressConfig{Image: costv1alpha1.ImageSpec{Repository: "i", Tag: "1"}},
+			RBAC: costv1alpha1.RBACConfig{},
 		},
 	}
 	missing := MissingWorkloadImages(cfg)
@@ -127,7 +125,6 @@ func TestMissingWorkloadImages_DoesNotRequireDatabaseOrCacheImages(t *testing.T)
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{Image: costv1alpha1.ImageSpec{Repository: "k", Tag: "1"}},
 			},
-			Ingress: costv1alpha1.IngressConfig{Image: costv1alpha1.ImageSpec{Repository: "i", Tag: "1"}},
 		},
 	}
 	if missing := MissingWorkloadImages(cfg); len(missing) != 0 {

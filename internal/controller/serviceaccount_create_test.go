@@ -30,7 +30,6 @@ func TestReconcileSharedConfig_AppliesFamilyServiceAccounts(t *testing.T) {
 	for _, name := range []string{
 		resources.NameKokuServiceAccount(cfg),
 		resources.NameGatewayServiceAccount(cfg),
-		resources.NameIngressServiceAccount(cfg),
 		resources.NameRBACServiceAccount(cfg),
 		resources.NameUIServiceAccount(cfg),
 	} {

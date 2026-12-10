@@ -60,7 +60,7 @@ const (
 
 // reconcileValidation probes all external dependencies and validates referenced
 // Secrets before the migration gate. DB and Cache failures block the pipeline;
-// Kafka, OIDC, and S3 set conditions without blocking (init containers inside
+// OIDC and S3 set conditions without blocking (init containers inside
 // pods handle late-starting infrastructure).
 //
 //nolint:unparam // Pipeline stages share the PhaseFn (Result, error) signature.
@@ -143,9 +143,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 				"CacheReachable", addr)
 		}
 	}
-
-	// --- Kafka (always external; non-blocking) ---
-	r.validateKafka(ctx, cfg)
 
 	// --- S3 / ObjectStorage (non-blocking) ---
 	// G2: Secret exists with access-key / secret-key.
@@ -260,27 +257,6 @@ func tcpProbe(addr string, timeout time.Duration) error {
 	}
 	_ = conn.Close()
 	return nil
-}
-
-// kafkaTCPProbe probes each broker in a comma-separated bootstrap-servers list
-// and returns nil as soon as one is reachable.
-func kafkaTCPProbe(bootstrapServers string, timeout time.Duration) error {
-	var last error
-	for b := range strings.SplitSeq(bootstrapServers, ",") {
-		b = strings.TrimSpace(b)
-		if b == "" {
-			continue
-		}
-		if err := tcpProbe(b, timeout); err != nil {
-			last = err
-			continue
-		}
-		return nil // first reachable broker
-	}
-	if last != nil {
-		return fmt.Errorf("no reachable Kafka broker in %q: %w", bootstrapServers, last)
-	}
-	return fmt.Errorf("bootstrap-servers %q is empty", bootstrapServers)
 }
 
 // jwksProbe GETs the OIDC JWKS URL and requires HTTP 2xx plus a JSON body

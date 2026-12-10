@@ -52,7 +52,6 @@ const (
 	reasonRBACAvailable         = "RBACAvailable"
 	reasonWaitingForAPI         = "WaitingForAPI"
 	reasonWaitingForMasu        = "WaitingForMasu"
-	reasonWaitingForListener    = "WaitingForListener"
 	reasonWaitingForOldPods     = "WaitingForOldPodsToTerminate"
 	reasonCoreServicesAvailable = "CoreServicesAvailable"
 	reasonWaitingForComponents  = "WaitingForComponents"
@@ -68,7 +67,6 @@ const (
 	msgWaitingForRBACAPI        = "waiting for RBAC API"
 	msgWaitingForKokuAPI        = "waiting for Koku API"
 	msgWaitingForMasu           = "waiting for Masu"
-	msgWaitingForListener       = "waiting for Listener"
 	msgCoreServicesAvailable    = "core services are ready"
 	msgWaitingForComponents     = "core services ready; waiting for workers and edge"
 	msgWaitingForUI             = "waiting for UI Deployment"
@@ -350,7 +348,7 @@ type stackOptions struct {
 //  2. Shared configuration (ConfigMaps, Secrets, ServiceAccount)
 //  3. External dependency validation (DB/cache probes and Secret key checks)
 //  4. DB migration gate (Koku → RBAC)
-//  5. Core services (Koku API, Masu, Listener)
+//  5. Core services (Koku API, Masu)
 //  6. Workers (Celery)
 //  7. Edge (Envoy gateway, UI, Route)
 //  8. Monitoring
@@ -513,7 +511,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx contex
 		sa   *corev1.ServiceAccount
 	}{
 		{"gateway", resources.GatewayServiceAccount(cfg)},
-		{"ingress", resources.IngressServiceAccount(cfg)},
 		{"rbac", resources.RBACServiceAccount(cfg)},
 		{"ui", resources.UIServiceAccount(cfg)},
 	} {
@@ -581,7 +578,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileMigration(ctx context.C
 
 // migrationImageError returns a human-readable error when a required workload
 // image is missing. Koku migrations use spec.costManagement.api.image (the same
-// image as API/Masu/listener). Empty images must fail closed rather than
+// image as API/Masu). Empty images must fail closed rather than
 // creating Jobs with ":" or a hardcoded :latest tag.
 func migrationImageError(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	if _, ok := resources.KokuImage(cfg); !ok {
@@ -670,19 +667,15 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		}
 	}
 
-	// Koku core. The API trusts the gateway's identity header; with the direct
-	// upload backend, apply its gateway-only policy before the pods change.
-	objs := make([]client.Object, 0, 6)
-	if resources.KokuUploadEnabled(cfg) {
-		objs = append(objs, resources.KokuAPINetworkPolicy(cfg))
-	}
-	objs = append(objs,
+	// Koku core. The API trusts the gateway's identity header and serves
+	// uploads, so apply its gateway-only policy before the pods change.
+	objs := []client.Object{
+		resources.KokuAPINetworkPolicy(cfg),
 		resources.KokuAPIDeployment(cfg),
 		resources.KokuAPIService(cfg),
 		resources.MasuDeployment(cfg),
 		resources.MasuService(cfg),
-		resources.ListenerDeployment(cfg),
-	)
+	}
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
 			return Result{}, fmt.Errorf("core service %s: %w", obj.GetName(), err)
@@ -710,7 +703,6 @@ func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx 
 	waits := []deploymentWait{
 		{resources.NameKokuAPI(cfg), reasonWaitingForAPI, msgWaitingForKokuAPI, "Koku API"},
 		{resources.NameMasu(cfg), reasonWaitingForMasu, msgWaitingForMasu, "Masu"},
-		{resources.NameListener(cfg), reasonWaitingForListener, msgWaitingForListener, "Listener"},
 	}
 	result, err := r.waitForDeployments(ctx, cfg, waits)
 	if err != nil {
@@ -768,13 +760,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 		}
 	}
 
-	// Ingress upload handler — must be deployed before reconcileEdge so the
-	// Envoy gateway has a live backend for /api/ingress/ routes.
-	objs = append(objs,
-		resources.IngressDeployment(cfg),
-		resources.IngressService(cfg),
-	)
-
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
 			return Result{}, fmt.Errorf("worker %s: %w", obj.GetName(), err)
@@ -785,24 +770,17 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 }
 
 func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
-	deployment := resources.NameIngress(cfg)
-	backend, reason := "Ingress", "WaitingForIngress"
-	waitMessage := "waiting for Ingress upload Deployment"
-	if resources.KokuUploadEnabled(cfg) {
-		deployment = resources.NameKokuAPI(cfg)
-		backend, reason = "Koku API", "WaitingForKokuUpload"
-		waitMessage = "waiting for the Koku API rollout with direct upload and a compatible Koku image"
-	}
-	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, deployment)
+	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameKokuAPI(cfg))
 	if err != nil {
 		return Result{}, err
 	}
 	if !ready {
-		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse, reason, waitMessage)
+		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse, "WaitingForKokuUpload",
+			"waiting for the Koku API rollout with direct upload and a compatible Koku image")
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
 	r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionTrue,
-		"IngressReady", backend+" upload Deployment is ready")
+		"IngressReady", "Koku API upload Deployment is ready")
 
 	return Result{}, nil
 }
@@ -889,11 +867,9 @@ func (r *CostManagementServiceConfigReconciler) reconcileEdge(ctx context.Contex
 func (r *CostManagementServiceConfigReconciler) applyNetworkPolicies(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) error {
 	netpols := []client.Object{
 		resources.GatewayNetworkPolicy(cfg),
-		resources.IngressNetworkPolicy(cfg),
 		resources.RBACAPINetworkPolicy(cfg),
 		resources.KokuAPINetworkPolicy(cfg),
 		resources.UINetworkPolicy(cfg),
-		resources.ListenerNetworkPolicy(cfg),
 		resources.MasuNetworkPolicy(cfg),
 		resources.CeleryWorkersNetworkPolicy(cfg),
 	}
@@ -1215,15 +1191,6 @@ func (r *CostManagementServiceConfigReconciler) waitForDeployments(
 			return Result{}, err
 		}
 		if !ready {
-			if w.reason == reasonWaitingForListener {
-				draining, err := r.listenerDrainInProgress(ctx, cfg)
-				if err != nil {
-					return Result{}, err
-				}
-				if draining {
-					return r.notReadyWait(cfg, reasonWaitingForOldPods, "waiting for old listener Pods to terminate", w.component), nil
-				}
-			}
 			return r.notReadyWait(cfg, w.reason, w.message, w.component), nil
 		}
 	}

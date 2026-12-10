@@ -21,10 +21,13 @@ const (
 	kokuUploadGraceMargin = int64(20)
 )
 
-// KokuUploadEnabled selects the experimental backend. Omitted values use Ingress.
-// The regular Koku API Deployment serves the upload endpoint.
-func KokuUploadEnabled(cfg *cost.CostManagementServiceConfig) bool {
-	return cfg.Spec.Ingress.Backend == cost.IngressBackendKoku
+// ingressUploadMaxBytes is the compressed upload cap: the CR override, or the
+// sizing profile value.
+func ingressUploadMaxBytes(cfg *cost.CostManagementServiceConfig) int64 {
+	if cfg.Spec.Ingress.MaxUploadSize != nil {
+		return *cfg.Spec.Ingress.MaxUploadSize
+	}
+	return ProfileKnobsFor(cfg).MaxUploadSize
 }
 
 // kokuUploadTimeoutSeconds is the gateway's upload timeout, rounded up.
@@ -35,7 +38,7 @@ func kokuUploadTimeoutSeconds(cfg *cost.CostManagementServiceConfig) int64 {
 }
 
 // kokuUploadEnv enables the endpoint and sets the compressed upload cap from the
-// Ingress profile or CR override. Gunicorn's graceful timeout covers an upload
+// sizing profile or CR override. Gunicorn's graceful timeout covers an upload
 // that is in flight when the pod stops.
 func kokuUploadEnv(cfg *cost.CostManagementServiceConfig) []corev1.EnvVar {
 	return []corev1.EnvVar{

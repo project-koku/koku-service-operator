@@ -54,12 +54,11 @@ func serviceMonitor(cfg *costv1alpha1.CostManagementServiceConfig, name, portNam
 }
 
 // AppServiceMonitor scrapes beta managed workloads that expose Prometheus
-// /metrics on a Service port named "metrics": Koku API, Masu, and Ingress.
-// Listener / Gateway are intentionally excluded (no named metrics port or
-// wrong path).
+// /metrics on a Service port named "metrics": Koku API and Masu. The gateway
+// is intentionally excluded (no named metrics port).
 func AppServiceMonitor(cfg *costv1alpha1.CostManagementServiceConfig) *unstructured.Unstructured {
 	return serviceMonitor(cfg, cfg.Name+"-app-metrics", "metrics", "/metrics", []string{
-		"cost-management-api", "cost-processor", "ingress",
+		"cost-management-api", "cost-processor",
 	})
 }
 
