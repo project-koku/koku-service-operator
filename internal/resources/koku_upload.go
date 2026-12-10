@@ -7,37 +7,47 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 
 	cost "github.com/project-koku/koku-service-operator/api/v1alpha1"
 )
 
 const (
-	kokuUploadComponent   = "koku-upload"
-	kokuUploadPath        = "/api/ingress/v1/upload"
-	kokuUploadPort        = int32(8000)
-	kokuUploadProbePort   = int32(9000)
-	kokuUploadHealthPath  = "/readyz"
-	kokuUploadWorkers     = int64(2)
-	kokuUploadScratch     = "upload-scratch"
-	kokuUploadScratchPath = "/tmp/koku-upload"
-	kokuMultipartOverhead = int64(1 << 20)
+	kokuUploadPath       = "/api/ingress/v1/upload"
+	kokuAPIPort          = int32(8000)
+	kokuAPIHealthPort    = int32(9000)
+	kokuUploadHealthPath = "/readyz"
+	// kokuUploadGraceMargin leaves time for Gunicorn to finish an upload that
+	// started just before shutdown, and for the pod to exit after it.
+	kokuUploadGraceMargin = int64(20)
 )
 
 // KokuUploadEnabled selects the experimental backend. Omitted values use Ingress.
+// The regular Koku API Deployment serves the upload endpoint.
 func KokuUploadEnabled(cfg *cost.CostManagementServiceConfig) bool {
 	return cfg.Spec.Ingress.Backend == cost.IngressBackendKoku
 }
 
-func NameKokuUpload(cfg *cost.CostManagementServiceConfig) string {
-	return cfg.Name + "-" + kokuUploadComponent
+// kokuUploadTimeoutSeconds is the gateway's upload timeout, rounded up.
+func kokuUploadTimeoutSeconds(cfg *cost.CostManagementServiceConfig) int64 {
+	knobs := ProfileKnobsFor(cfg)
+	timeout, _ := time.ParseDuration(envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout))
+	return int64(math.Ceil(timeout.Seconds()))
 }
 
-// Use a startup probe for this loopback check. A periodic request to a sync
-// Gunicorn worker could make busy but healthy upload pods flap out of service.
+// kokuUploadEnv enables the endpoint and sets the compressed upload cap from the
+// Ingress profile or CR override. Gunicorn's graceful timeout covers an upload
+// that is in flight when the pod stops.
+func kokuUploadEnv(cfg *cost.CostManagementServiceConfig) []corev1.EnvVar {
+	return []corev1.EnvVar{
+		EnvVal("ONPREM_DIRECT_UPLOAD", "true"),
+		EnvVal("ONPREM_UPLOAD_MAX_BYTES", strconv.FormatInt(ingressUploadMaxBytes(cfg), 10)),
+		EnvVal("GRACEFUL_TIMEOUT", strconv.FormatInt(kokuUploadTimeoutSeconds(cfg)+kokuUploadGraceMargin/2, 10)),
+	}
+}
+
+// Use a startup probe for this loopback check. A periodic request could make
+// busy but healthy API pods flap out of service. The check makes a rollout to
+// an image without the endpoint stall before the gateway switches to it.
 func kokuUploadStartupProbe() *corev1.Probe {
 	const probe = `import http.client
 import sys
@@ -52,7 +62,7 @@ finally:
 `
 	return &corev1.Probe{
 		ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{
-			Command: []string{"python", "-c", probe, strconv.Itoa(int(kokuUploadPort)), kokuUploadPath},
+			Command: []string{"python", "-c", probe, strconv.Itoa(int(kokuAPIPort)), kokuUploadPath},
 		}},
 		PeriodSeconds:    10,
 		TimeoutSeconds:   4,
@@ -60,76 +70,15 @@ finally:
 	}
 }
 
-// KokuUploadDeployment runs the upload endpoint in its own serving processes.
-func KokuUploadDeployment(cfg *cost.CostManagementServiceConfig) *appsv1.Deployment {
-	image, _ := KokuImage(cfg)
-	maxUpload := ingressUploadMaxBytes(cfg)
-	knobs := ProfileKnobsFor(cfg)
-	timeout, _ := time.ParseDuration(envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout))
-	seconds := int64(math.Ceil(timeout.Seconds()))
-
-	env := append(KokuCommonEnv(cfg),
-		EnvVal("API_PATH_PREFIX", "/api/cost-management"),
-		EnvVal("MASU", "false"),
-		EnvVal("ONPREM_DIRECT_UPLOAD", "true"),
-		EnvVal("ONPREM_UPLOAD_MAX_BYTES", strconv.FormatInt(maxUpload, 10)),
-		EnvVal("TMPDIR", kokuUploadScratchPath),
-		EnvVal("PROMETHEUS_MULTIPROC_DIR", "/tmp"),
-		EnvVal("GUNICORN_WORKERS", strconv.FormatInt(kokuUploadWorkers, 10)),
-		EnvVal("GUNICORN_THREADS", "false"),
-		EnvVal("REQUEST_SOFT_TIMEOUT", strconv.FormatInt(seconds+5, 10)),
-		EnvVal("REQUEST_FAULTHANDLER_TIMEOUT", strconv.FormatInt(seconds+10, 10)),
-		EnvVal("TIMEOUT", strconv.FormatInt(seconds+15, 10)),
-		EnvVal("GRACEFUL_TIMEOUT", strconv.FormatInt(seconds+15, 10)),
-	)
-	d := deployment(cfg, NameKokuUpload(cfg), kokuUploadComponent, image, 1,
-		ProfileResources(cfg, WorkloadIngress, cfg.Spec.Ingress.Resources), kokuAPIProbe("/livez"),
-		kokuAPIProbe(kokuUploadHealthPath), env,
-		[]string{"/bin/bash", "-c", "cd \"$APP_HOME\" && exec gunicorn -c gunicorn_conf.py --max-requests=1000 koku.wsgi"},
-	)
+// withKokuUpload adds the upload capability check and extends the API pod's
+// shutdown grace to the gateway's upload timeout. Call it after ApplicationRollout,
+// which sets the default grace.
+func withKokuUpload(cfg *cost.CostManagementServiceConfig, d *appsv1.Deployment) *appsv1.Deployment {
 	pod := &d.Spec.Template.Spec
-	pod.TerminationGracePeriodSeconds = new(seconds + 20)
-	container := &pod.Containers[0]
-	container.StartupProbe = kokuUploadStartupProbe()
-	container.Ports = []corev1.ContainerPort{
-		{Name: "http", ContainerPort: kokuUploadPort},
-		{Name: "health", ContainerPort: kokuUploadProbePort},
+	if grace := kokuUploadTimeoutSeconds(cfg) + kokuUploadGraceMargin; pod.TerminationGracePeriodSeconds == nil ||
+		*pod.TerminationGracePeriodSeconds < grace {
+		pod.TerminationGracePeriodSeconds = &grace
 	}
-	// Reserve enough temporary disk for both workers, including multipart
-	// framing, without overflowing on a large explicit upload-size override.
-	scratchBytes := int64(math.MaxInt64)
-	if maxUpload <= scratchBytes/kokuUploadWorkers-kokuMultipartOverhead {
-		scratchBytes = (maxUpload + kokuMultipartOverhead) * kokuUploadWorkers
-	}
-	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: kokuUploadScratch, VolumeSource: corev1.VolumeSource{
-		EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: resource.NewQuantity(scratchBytes, resource.BinarySI)},
-	}})
-	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-		Name: kokuUploadScratch, MountPath: kokuUploadScratchPath,
-	})
+	pod.Containers[0].StartupProbe = kokuUploadStartupProbe()
 	return d
-}
-
-func KokuUploadService(cfg *cost.CostManagementServiceConfig) *corev1.Service {
-	return &corev1.Service{
-		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Service"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: NameKokuUpload(cfg), Namespace: cfg.Namespace, Labels: Labels(cfg, kokuUploadComponent),
-		},
-		Spec: corev1.ServiceSpec{
-			Type:     corev1.ServiceTypeClusterIP,
-			Selector: SelectorLabels(cfg, kokuUploadComponent),
-			Ports: []corev1.ServicePort{
-				{Name: "http", Port: kokuUploadPort, TargetPort: intstr.FromString("http")},
-				{Name: "health", Port: kokuUploadProbePort, TargetPort: intstr.FromString("health")},
-			},
-		},
-	}
-}
-
-func KokuUploadNetworkPolicy(cfg *cost.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
-	return netpol(cfg, NameKokuUpload(cfg), kokuUploadComponent, []networkingv1.NetworkPolicyIngressRule{
-		podFrom(cfg, "gateway", kokuUploadPort),
-		podFrom(cfg, "gateway", kokuUploadProbePort),
-	})
 }

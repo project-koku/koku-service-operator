@@ -18,6 +18,10 @@ func KokuAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 	spec := cfg.Spec.CostManagement.API
 	image, _ := KokuImage(cfg)
 	replicas := ProfileReplicas(cfg, WorkloadKokuAPI, spec.Replicas)
+	if KokuUploadEnabled(cfg) && spec.Replicas == nil {
+		// The API serves uploads instead of the Ingress pod.
+		replicas++
+	}
 
 	const containerName = "koku-api"
 
@@ -35,6 +39,9 @@ func KokuAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 		EnvVal("PROMETHEUS_MULTIPROC_DIR", "/tmp"),
 		EnvFromFieldRef("POD_CPU_LIMIT", containerName, "limits.cpu"),
 	)
+	if KokuUploadEnabled(cfg) {
+		env = append(env, kokuUploadEnv(cfg)...)
+	}
 	env = MergeEnv(env, spec.Env)
 
 	d := deploymentWithContainerName(cfg, NameKokuAPI(cfg), "cost-management-api", containerName,
@@ -47,7 +54,11 @@ func KokuAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 		{Name: "http", ContainerPort: 8000, Protocol: corev1.ProtocolTCP},
 		{Name: "metrics", ContainerPort: 9000, Protocol: corev1.ProtocolTCP},
 	}
-	return ApplicationRollout(d)
+	d = ApplicationRollout(d)
+	if KokuUploadEnabled(cfg) {
+		d = withKokuUpload(cfg, d)
+	}
+	return d
 }
 
 // KokuAPIService exposes the Koku API (http) and Prometheus metrics.

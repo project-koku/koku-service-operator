@@ -670,14 +670,19 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		}
 	}
 
-	// Koku core.
-	objs := []client.Object{
+	// Koku core. The API trusts the gateway's identity header; with the direct
+	// upload backend, apply its gateway-only policy before the pods change.
+	objs := make([]client.Object, 0, 6)
+	if resources.KokuUploadEnabled(cfg) {
+		objs = append(objs, resources.KokuAPINetworkPolicy(cfg))
+	}
+	objs = append(objs,
 		resources.KokuAPIDeployment(cfg),
 		resources.KokuAPIService(cfg),
 		resources.MasuDeployment(cfg),
 		resources.MasuService(cfg),
 		resources.ListenerDeployment(cfg),
-	}
+	)
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
 			return Result{}, fmt.Errorf("core service %s: %w", obj.GetName(), err)
@@ -769,10 +774,6 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 		resources.IngressDeployment(cfg),
 		resources.IngressService(cfg),
 	)
-	if resources.KokuUploadEnabled(cfg) {
-		// Establish the trusted gateway boundary before applying the pod.
-		objs = append(objs, resources.KokuUploadNetworkPolicy(cfg), resources.KokuUploadService(cfg), resources.KokuUploadDeployment(cfg))
-	}
 
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
@@ -788,9 +789,9 @@ func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx conte
 	backend, reason := "Ingress", "WaitingForIngress"
 	waitMessage := "waiting for Ingress upload Deployment"
 	if resources.KokuUploadEnabled(cfg) {
-		deployment = resources.NameKokuUpload(cfg)
-		backend, reason = "Koku", "WaitingForKokuUpload"
-		waitMessage = "waiting for Koku upload Deployment and a compatible Koku image"
+		deployment = resources.NameKokuAPI(cfg)
+		backend, reason = "Koku API", "WaitingForKokuUpload"
+		waitMessage = "waiting for the Koku API rollout with direct upload and a compatible Koku image"
 	}
 	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, deployment)
 	if err != nil {
