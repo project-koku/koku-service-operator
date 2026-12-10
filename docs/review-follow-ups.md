@@ -72,8 +72,7 @@ ConsoleLink leaks.
 **Documented:** [uninstall.md](install/uninstall.md) — delete the CR, wait
 until it is gone, then the namespace or operator.
 `scripts/demo-preprod.sh --reset` strips the finalizer if the operator is already
-gone. `scripts/install-cmsc.sh` cleanup deletes the CR first but does **not**
-recover a stuck finalizer.
+gone.
 
 **Still open:** OLM uninstall that removes the CSV before the CR still hits
 the trap. A bundle that deletes (or blocks on) the CR first would close it.

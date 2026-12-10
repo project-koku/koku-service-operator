@@ -319,10 +319,6 @@ main() {
     while [[ $# -gt 0 ]]; do
         case $1 in
             # Suite options
-            --helm)
-                pytest_markers+=("helm")
-                shift
-                ;;
             --auth)
                 pytest_markers+=("auth")
                 shift
@@ -512,9 +508,6 @@ main() {
             compose_args+=(--perf)
             is_perf_test=true
         fi
-        case "$_m" in
-            helm) compose_args+=(--helm) ;;
-        esac
     done
     if [[ -n "$extra_m" ]]; then
         compose_args+=(--extra-m "$extra_m")

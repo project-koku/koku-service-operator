@@ -136,7 +136,6 @@ dto_create_app_namespace() {
     dto_kubectl_mutate create namespace "${NAMESPACE}"
     dto_log_success "created namespace ${NAMESPACE}"
   fi
-  dto_kubectl label namespace "${NAMESPACE}" cost_management_optimizations=true --overwrite >/dev/null
 }
 
 dto_deploy_rhbk() {

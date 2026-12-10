@@ -2,13 +2,13 @@
 set -euo pipefail
 
 ################################################################################
-# Cost Management On-Premise OpenShift with JWT Authentication Deployment Script
+# Cost Management On-Premise test infrastructure and test orchestration
 #
-# This script orchestrates the complete setup for Cost Management on
-# OpenShift by calling the deployment scripts in this repository.
-#
-# Based on: https://github.com/insights-onprem/cost-onprem-chart/blob/main/scripts/README.md
-# Section: JWT Authentication Setup
+# Deploys the infrastructure the operator needs (Keycloak, Kafka, optional S4,
+# TLS for the Cost Management Metrics Operator) and runs the pytest and IQE
+# suites against an existing deployment. It does not install Cost Management:
+# deploy the operator and a CostManagementServiceConfig with
+# deploy-test-operator.sh or deploy-incluster.sh.
 #
 # Usage:
 #   ./deploy-test-cost-onprem.sh [OPTIONS]
@@ -18,26 +18,20 @@ set -euo pipefail
 #   Execution mode:
 #   --skip-deploy             Skip all deployment steps, run tests only
 #   --skip-chart-tests        Skip chart pytest suite
-#   --iqe-only                Run only IQE tests (skip deployment and chart tests)
+#   --iqe-only                Run only IQE tests (skip deployment and the pytest suite)
 #   --run-iqe                 Run IQE cost-management tests after deployment
 #   --dry-run                 Show what would be executed without running
 #
 #   Deployment control:
 #   --skip-rhbk               Skip Red Hat Build of Keycloak (RHBK) deployment
 #   --skip-kafka              Skip Kafka/AMQ Streams deployment
-#   --skip-helm               Skip COST Helm chart installation
+#   --skip-helm               Accepted for compatibility; this script no longer installs a Helm chart
 #   --skip-tls                Skip TLS certificate setup
 #   --skip-image-override     Skip creating custom values file for image override
 #   --deploy-s4               Deploy S4 (Super Simple Storage Service) for S3-compatible storage
 #   --s4-namespace NAME       S4 deployment namespace (default: s4-test)
 #   --namespace NAME          Target namespace (default: cost-onprem)
 #   --image-tag TAG           Custom image tag for cost-onprem-ocp-backend services
-#   --use-local-chart         Use local Helm chart instead of GitHub release
-#   --devel                   Include pre-release (rc) charts in Helm installation
-#   --chart-version VERSION   Pin a specific Helm chart version (e.g., 0.2.9, 0.3.0-rc1)
-#   --sizing-profile PROFILE  Apply a sizing profile on deploy: small, medium, large, xlarge.
-#                             Passes cost-onprem/values-<PROFILE>.yaml as an additional -f overlay.
-#                             Small = chart defaults (no-op); medium+ adds resource/replica overrides.
 #
 #   Test options:
 #   --iqe-marker EXPR         Pytest marker for IQE tests (default: cost_ocp_on_prem)
@@ -49,7 +43,7 @@ set -euo pipefail
 #   --perf-profile PROFILE    Performance profile: baseline, small, medium, large (default: baseline)
 #   --perf-suite SUITES       Performance suite(s): all, api, ingestion, scale, soak, valkey, db, kafka, celery, stress, stress_ramp, stress_recovery
 #                             Comma-separated for multiple (e.g., api,ingestion). Default: all
-#   --perf-only               Run only performance tests (skip deployment and chart tests)
+#   --perf-only               Run only performance tests (skip deployment and the pytest suite)
 #   --skip-profile-config     Skip apply_perf_profile_config() — test with chart defaults only
 #
 #   Observability options (FLPATH-4061):
@@ -76,7 +70,6 @@ set -euo pipefail
 #   OPENSHIFT_API            OpenShift API URL (auto-detected from kubeconfig)
 #   OPENSHIFT_USERNAME       OpenShift username (default: kubeadmin)
 #   OPENSHIFT_PASSWORD       OpenShift password (auto-detected from files)
-#   OPENSHIFT_VALUES_FILE    Helm values file path relative to repo root (default: openshift-values.yaml)
 #
 # Note: This script will automatically login to OpenShift using credentials from:
 #       1. KUBECONFIG file (for API URL)
@@ -86,24 +79,23 @@ set -euo pipefail
 # Prerequisites:
 #   - oc CLI installed and configured
 #   - kubectl CLI installed and configured
-#   - helm CLI installed (v3+)
 #   - yq installed for YAML/JSON processing
 #   - OpenShift cluster with admin access
 #
 # Examples:
-#   # Full deployment + chart tests (default)
+#   # Full deployment + pytest suite (default)
 #   ./deploy-test-cost-onprem.sh --namespace cost-onprem --verbose
 #
 #   # Deploy only — skip all tests
 #   ./deploy-test-cost-onprem.sh --skip-chart-tests
 #
-#   # Run chart tests against existing deployment
+#   # Run the pytest suite against an existing deployment
 #   ./deploy-test-cost-onprem.sh --skip-deploy
 #
 #   # Run only IQE tests with listener CPU boost
 #   ./deploy-test-cost-onprem.sh --iqe-only --listener-cpu max --iqe-profile smoke
 #
-#   # Full deployment + chart tests + IQE tests
+#   # Full deployment + pytest suite + IQE tests
 #   ./deploy-test-cost-onprem.sh --run-iqe --iqe-profile smoke
 #
 #   # Skip RHBK if already deployed
@@ -125,9 +117,6 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # Default configuration
 NAMESPACE="${NAMESPACE:-cost-onprem}"
-USE_LOCAL_CHART="${USE_LOCAL_CHART:-false}"
-USE_HELM_DEVEL="${USE_HELM_DEVEL:-false}"
-CHART_VERSION="${CHART_VERSION:-}"
 VERBOSE="${VERBOSE:-false}"
 DRY_RUN="${DRY_RUN:-false}"
 TESTS_ONLY="${TESTS_ONLY:-false}"
@@ -175,15 +164,11 @@ LOCAL_SCRIPTS_DIR="${SCRIPT_DIR}"
 SCRIPT_DEPLOY_RHBK="deploy-rhbk.sh"  # Red Hat Build of Keycloak (RHBK)
 SCRIPT_DEPLOY_KAFKA="deploy-kafka.sh"
 SCRIPT_DEPLOY_S4="deploy-s4-test.sh"  # S4 (Super Simple Storage Service)
-SCRIPT_INSTALL_HELM="install-cmsc.sh"
 SCRIPT_SETUP_TLS="setup-cost-mgmt-tls.sh"
-OPENSHIFT_VALUES_FILE="${OPENSHIFT_VALUES_FILE:-openshift-values.yaml}"
-SIZING_PROFILE="${SIZING_PROFILE:-}"
 
 # Step flags (default: run all steps)
 SKIP_RHBK=false  # Red Hat Build of Keycloak
 SKIP_KAFKA=false
-SKIP_HELM=false
 SKIP_TLS=false
 SKIP_TEST=false
 SKIP_GRAFANA_LINKS=${SKIP_GRAFANA_LINKS:-true}  # Skip Grafana snapshot/links (default: skip, local Grafana rarely accessible)
@@ -281,7 +266,7 @@ check_prerequisites() {
     local missing_tools=()
 
     # Check required tools
-    for tool in oc kubectl helm yq; do
+    for tool in oc kubectl yq; do
         if ! command -v "$tool" &> /dev/null; then
             missing_tools+=("$tool")
         else
@@ -463,11 +448,6 @@ create_namespace() {
         oc create namespace "${NAMESPACE}"
         log_success "Created namespace: ${NAMESPACE}"
     fi
-
-    # Label namespace for Cost Management Metrics Operator
-    log_info "Labeling namespace for Cost Management Metrics Operator..."
-    oc label namespace "${NAMESPACE}" cost_management_optimizations=true --overwrite
-    log_success "Namespace labeled successfully"
 }
 
 ################################################################################
@@ -480,7 +460,7 @@ deploy_rhbk() {
         return 0
     fi
 
-    log_step "Deploying Red Hat Build of Keycloak (RHBK) (1/6)"
+    log_step "Deploying Red Hat Build of Keycloak (RHBK) (1/5)"
 
     # Export environment variables for RHBK script
     # export NAMESPACE="${NAMESPACE}"
@@ -510,7 +490,7 @@ deploy_kafka() {
         return 0
     fi
 
-    log_step "Deploying Kafka/AMQ Streams (2/6)"
+    log_step "Deploying Kafka/AMQ Streams (2/5)"
 
     # Export environment variables for AMQ Streams script
     # export KAFKA_NAMESPACE="${NAMESPACE}"
@@ -578,7 +558,7 @@ deploy_s4() {
         return 0
     fi
 
-    log_step "Deploying S4 (Super Simple Storage Service) (3/6)"
+    log_step "Deploying S4 (Super Simple Storage Service) (3/5)"
     log_info "S4 namespace: ${S4_NAMESPACE}"
 
     # Export environment variables for S4 script
@@ -602,7 +582,7 @@ deploy_s4() {
         exit 1
     fi
 
-    # Set environment variables for Helm installation to use S4
+    # Export the S4 endpoint for later steps
     export S3_ENDPOINT="s4.${S4_NAMESPACE}.svc.cluster.local"
     export S3_PORT="7480"
     export S3_USE_SSL="false"
@@ -621,139 +601,13 @@ deploy_s4() {
     log_info "Storage credentials secret: cost-onprem-storage-credentials (in ${NAMESPACE})"
 }
 
-apply_sizing_profile() {
-    local release="${HELM_RELEASE_NAME:-cost-onprem}"
-    local namespace="${NAMESPACE:-cost-onprem}"
-    local sizing_file="${PROJECT_ROOT}/cost-onprem/values-${SIZING_PROFILE}.yaml"
-
-    if [[ ! -f "${sizing_file}" ]]; then
-        log_error "Sizing profile '${SIZING_PROFILE}' not found at: ${sizing_file}"
-        log_error "Valid profiles: small, medium, large, xlarge"
-        exit 1
-    fi
-
-    log_step "Applying sizing profile '${SIZING_PROFILE}' to existing deployment"
-
-    if [[ "${DRY_RUN}" == "true" ]]; then
-        log_info "DRY RUN: Would run helm upgrade ${release} --reuse-values -f ${sizing_file}"
-        return 0
-    fi
-
-    local chart_ref
-    if [[ "${USE_LOCAL_CHART:-false}" == "true" ]]; then
-        chart_ref="${PROJECT_ROOT}/cost-onprem"
-    else
-        chart_ref="${release}"
-    fi
-
-    if ! helm upgrade "${release}" "${chart_ref}" \
-            --reuse-values \
-            --namespace "${namespace}" \
-            -f "${sizing_file}" \
-            --wait --timeout 5m 2>&1; then
-        log_error "Failed to apply sizing profile '${SIZING_PROFILE}'"
-        return 1
-    fi
-
-    log_success "Sizing profile '${SIZING_PROFILE}' applied"
-
-    # Restart gateway so Envoy picks up timeout changes (PERF-FINDING-020)
-    local gw_deploy="${release}-gateway"
-    if oc rollout restart deployment "${gw_deploy}" -n "${namespace}" 2>/dev/null; then
-        if oc rollout status deployment "${gw_deploy}" -n "${namespace}" --timeout=2m 2>/dev/null; then
-            log_success "Gateway restarted (Envoy config reloaded)"
-        else
-            log_warning "Gateway rollout did not stabilize — Envoy may still use old timeouts"
-        fi
-    fi
-}
-
-deploy_helm_chart() {
-    if [[ "${SKIP_HELM}" == "true" ]]; then
-        # When deploy is skipped but --sizing-profile is set, apply the overlay
-        # to the existing release so the cluster matches the requested profile.
-        if [[ -n "${SIZING_PROFILE}" ]]; then
-            apply_sizing_profile
-        else
-            log_warning "Skipping Cost On-Prem Helm chart installation (--skip-helm)"
-        fi
-        return 0
-    fi
-
-    log_step "Deploying Cost On-Prem Helm chart (4/6)"
-
-    # Use the values file (default: openshift-values.yaml, configurable via OPENSHIFT_VALUES_FILE)
-    local values_file="${PROJECT_ROOT}/${OPENSHIFT_VALUES_FILE}"
-    download_openshift_values "${values_file}"
-    export VALUES_FILE="${values_file}"
-
-    # Sizing profile overlay (--sizing-profile small|medium|large|xlarge)
-    if [[ -n "${SIZING_PROFILE}" ]]; then
-        local sizing_file="${PROJECT_ROOT}/cost-onprem/values-${SIZING_PROFILE}.yaml"
-        if [[ ! -f "${sizing_file}" ]]; then
-            log_error "Sizing profile '${SIZING_PROFILE}' not found at: ${sizing_file}"
-            log_error "Valid profiles: small, medium, large, xlarge"
-            exit 1
-        fi
-        export SIZING_VALUES_FILE="${sizing_file}"
-        log_info "Sizing profile: ${SIZING_PROFILE} (${sizing_file})"
-    fi
-
-    # Export environment variables for Helm script
-    export NAMESPACE="${NAMESPACE}"
-    export JWT_AUTH_ENABLED="true"
-    export USE_LOCAL_CHART="${USE_LOCAL_CHART}"
-    export USE_HELM_DEVEL="${USE_HELM_DEVEL}"
-    [[ -n "${CHART_VERSION}" ]] && export CHART_VERSION="${CHART_VERSION}"
-    # Note: S3 setup behavior depends on values.yaml configuration:
-    # - If objectStorage.endpoint is set: Script skips S3 auto-detection and bucket creation
-    # - If not set: Script auto-detects (S4, NooBaa, external OBC) and creates buckets
-    # SKIP_S3_SETUP=true can be used to skip bucket creation in CI environments
-    # Pytests have their own S3 preflight checks that will setup the S3 buckets if they are not already present.
-
-    if [[ "${VERBOSE}" == "true" ]]; then
-        export VERBOSE="true"
-    fi
-
-    if ! execute_script "${SCRIPT_INSTALL_HELM}"; then
-        log_error "Helm chart deployment failed"
-        log_info ""
-        log_info "To troubleshoot:"
-        log_info "  1. Check Helm release status: helm list -n ${NAMESPACE}"
-        log_info "  2. Check pod status: oc get pods -n ${NAMESPACE}"
-        log_info "  3. View pod logs: oc logs -n ${NAMESPACE} <pod-name>"
-        log_info "  4. Check events: oc get events -n ${NAMESPACE} --sort-by='.lastTimestamp'"
-        exit 1
-    fi
-
-    log_success "Cost On-Prem Helm chart deployment completed"
-}
-
-download_openshift_values() {
-    local values_file="$1"
-
-    log_info "Using local OpenShift values file from repository"
-    log_verbose "Path: ${values_file}"
-    if [[ ! -f "${values_file}" ]]; then
-        log_warning "OpenShift values file not found at: ${values_file} (skipping; CMSC sample apply does not require it)"
-        return 0
-    fi
-
-    if [[ "${VERBOSE}" == "true" ]]; then
-        log_verbose "Values file contents (first 30 lines):"
-        head -30 "${values_file}" | while IFS= read -r line; do
-            log_verbose "  ${line}"
-        done
-    fi
-}
-
 setup_tls() {
     if [[ "${SKIP_TLS}" == "true" ]]; then
         log_warning "Skipping TLS certificate setup (--skip-tls)"
         return 0
     fi
 
-    log_step "Configuring TLS certificates (5/6)"
+    log_step "Configuring TLS certificates (4/5)"
 
     # Export environment variables for TLS script
     export NAMESPACE="${NAMESPACE}"
@@ -769,7 +623,7 @@ setup_tls() {
 
 
 run_tests() {
-    # Apply listener CPU boost early - benefits both chart tests and IQE tests
+    # Apply listener CPU boost early - benefits both pytest and IQE tests
     # Note: CPU_BOOST_APPLIED is a global variable, cleanup is handled by trap
     if [[ -n "${LISTENER_CPU_LIMIT}" ]] && [[ "${LISTENER_CPU_LIMIT}" != "none" ]]; then
         if validate_cpu_limit "${LISTENER_CPU_LIMIT}"; then
@@ -798,7 +652,7 @@ run_tests() {
     }
     
     if [[ "${SKIP_TEST}" == "true" ]]; then
-        log_warning "Skipping cost-onprem chart tests (--skip-chart-tests)"
+        log_warning "Skipping pytest suite (--skip-chart-tests)"
         # Still run IQE tests if requested
         if [[ "${RUN_IQE}" == "true" ]]; then
             run_iqe_tests
@@ -818,7 +672,7 @@ run_tests() {
         return 0
     fi
 
-    log_step "Running cost-onprem chart tests (6/6)"
+    log_step "Running pytest suite (5/5)"
 
     # Ensure we're logged in to OpenShift for JWT test
     if [[ "${DRY_RUN}" != "true" ]]; then
@@ -874,7 +728,7 @@ run_tests() {
     local iqe_tests_failed=false
     local perf_tests_failed=false
     
-    # Run chart tests
+    # Run the pytest suite
     # Note: cost_validation tests have their own E2E setup with 300s provider timeout
     if ! "${pytest_script}" ${pytest_args[@]+"${pytest_args[@]}"}; then
         log_error "Pytest test suite failed"
@@ -884,7 +738,7 @@ run_tests() {
         log_success "Pytest test suite completed"
     fi
     
-    # Run IQE tests if requested (continue even if chart tests failed)
+    # Run IQE tests if requested (continue even if pytest failed)
     if [[ "${RUN_IQE}" == "true" ]]; then
         if ! run_iqe_tests; then
             iqe_tests_failed=true
@@ -912,7 +766,7 @@ run_tests() {
     if [[ "${chart_tests_failed}" == "true" ]] || [[ "${iqe_tests_failed}" == "true" ]] || [[ "${perf_tests_failed}" == "true" ]]; then
         echo ""
         log_error "Test failures detected:"
-        [[ "${chart_tests_failed}" == "true" ]] && log_error "  - Chart tests (pytest) failed"
+        [[ "${chart_tests_failed}" == "true" ]] && log_error "  - Pytest suite failed"
         [[ "${iqe_tests_failed}" == "true" ]] && log_error "  - IQE tests failed"
         [[ "${perf_tests_failed}" == "true" ]] && log_error "  - Performance tests failed"
         return 1
@@ -1018,19 +872,13 @@ print_summary() {
     log_info "Deployment Configuration:"
     echo "  Namespace:           ${NAMESPACE}"
     [[ "${DEPLOY_S4}" == "true" ]] && echo "  S4 Namespace:        ${S4_NAMESPACE}"
-    [[ "${OPENSHIFT_VALUES_FILE}" != "openshift-values.yaml" ]] && echo "  Values File:         ${OPENSHIFT_VALUES_FILE}"
-    [[ -n "${SIZING_PROFILE}" ]] && echo "  Sizing Profile:      ${SIZING_PROFILE}"
-    echo "  Use Local Chart:     ${USE_LOCAL_CHART}"
-    [[ "${USE_HELM_DEVEL}" == "true" ]] && echo "  Include Pre-release: ${USE_HELM_DEVEL}"
-    [[ -n "${CHART_VERSION}" ]] && echo "  Chart Version:       ${CHART_VERSION}"
     echo ""
     log_info "Steps to execute:"
     [[ "${SKIP_RHBK}" == "false" ]] && echo "  ✓ Deploy Red Hat Build of Keycloak (RHBK)" || echo "  ✗ Deploy RHBK (SKIPPED)"
     [[ "${SKIP_KAFKA}" == "false" ]] && echo "  ✓ Deploy Kafka/AMQ Streams" || echo "  ✗ Deploy Kafka/AMQ Streams (SKIPPED)"
     [[ "${DEPLOY_S4}" == "true" ]] && echo "  ✓ Deploy S4 Storage (namespace: ${S4_NAMESPACE})" || echo "  ✗ Deploy S4 Storage (OPTIONAL)"
-    [[ "${SKIP_HELM}" == "false" ]] && echo "  ✓ Deploy Cost On-Prem Helm Chart" || echo "  ✗ Deploy Cost On-Prem Helm Chart (SKIPPED)"
     [[ "${SKIP_TLS}" == "false" ]] && echo "  ✓ Setup TLS Certificates" || echo "  ✗ Setup TLS Certificates (SKIPPED)"
-    [[ "${SKIP_TEST}" == "false" ]] && echo "  ✓ Run Chart Tests" || echo "  ✗ Run Chart Tests (SKIPPED)"
+    [[ "${SKIP_TEST}" == "false" ]] && echo "  ✓ Run pytest suite" || echo "  ✗ Run pytest suite (SKIPPED)"
     if [[ "${DEPLOY_OBSERVABILITY}" == "true" ]]; then
         echo "  ✓ Deploy Observability (postgres_exporter, valkey-exporter, celery-exporter)"
     else
@@ -1075,7 +923,6 @@ main() {
     echo ""
 
     # Parse command line arguments
-    local -a ORIGINAL_ARGS=("$@")
     while [[ $# -gt 0 ]]; do
         case $1 in
             --skip-rhbk)
@@ -1087,7 +934,7 @@ main() {
                 shift
                 ;;
             --skip-helm)
-                SKIP_HELM=true
+                # The Helm chart installer was removed; the operator deploys Cost Management.
                 shift
                 ;;
             --skip-tls)
@@ -1112,22 +959,6 @@ main() {
                 ;;
             --image-tag)
                 IMAGE_TAG="$2"
-                shift 2
-                ;;
-            --use-local-chart)
-                USE_LOCAL_CHART=true
-                shift
-                ;;
-            --devel)
-                USE_HELM_DEVEL=true
-                shift
-                ;;
-            --chart-version)
-                CHART_VERSION="$2"
-                shift 2
-                ;;
-            --sizing-profile)
-                SIZING_PROFILE="$2"
                 shift 2
                 ;;
             --verbose)
@@ -1162,7 +993,6 @@ main() {
                 PERF_ONLY=true
                 SKIP_RHBK=true
                 SKIP_KAFKA=true
-                SKIP_HELM=true
                 SKIP_TLS=true
                 SKIP_TEST=true
                 RUN_PERF=true
@@ -1238,18 +1068,6 @@ main() {
         esac
     done
 
-    # Validate flag combinations
-    if [[ "${USE_LOCAL_CHART}" == "true" ]]; then
-        if [[ "${USE_HELM_DEVEL}" == "true" ]]; then
-            log_error "Cannot use --devel with --use-local-chart"
-            exit 1
-        fi
-        if [[ -n "${CHART_VERSION}" ]]; then
-            log_error "Cannot use --chart-version with --use-local-chart"
-            exit 1
-        fi
-    fi
-
     # Validate --perf-suite values
     if [[ "${PERF_SUITE}" != "all" ]]; then
         IFS=',' read -ra _suites <<< "${PERF_SUITE}"
@@ -1262,29 +1080,10 @@ main() {
         done
     fi
 
-    # When --sizing-profile is set, the deploy-time overlay already configures
-    # resources/replicas/timeouts.  Auto-enable --skip-profile-config so
-    # apply_perf_profile_config() doesn't overwrite at test time — unless the
-    # user explicitly passed --perf-profile to override.
-    if [[ -n "${SIZING_PROFILE}" ]] && [[ "${SKIP_PROFILE_CONFIG}" == "false" ]]; then
-        # Detect whether --perf-profile was explicitly passed (vs the default)
-        local perf_profile_explicit=false
-        for _arg in "${ORIGINAL_ARGS[@]:-}"; do
-            [[ "${_arg}" == "--perf-profile" ]] && perf_profile_explicit=true
-        done
-        if [[ "${perf_profile_explicit}" == "false" ]]; then
-            SKIP_PROFILE_CONFIG=true
-            log_info "Auto-enabled --skip-profile-config (--sizing-profile ${SIZING_PROFILE} sets resources at deploy time)"
-        else
-            log_warning "--sizing-profile ${SIZING_PROFILE} and --perf-profile ${PERF_PROFILE} both set; perf profile will override sizing at test time"
-        fi
-    fi
-
     # In tests-only / skip-deploy mode, skip all deployment steps
     if [[ "${TESTS_ONLY}" == "true" ]]; then
         SKIP_RHBK=true
         SKIP_KAFKA=true
-        SKIP_HELM=true
         SKIP_TLS=true
     fi
 
@@ -1307,16 +1106,14 @@ main() {
     deploy_kafka
 
     # Save the user-supplied S3_ENDPOINT before deploy_s4 overwrites it
-    # with an in-cluster S4 endpoint for chart installation.  After the
-    # Helm chart is installed we restore the original so that downstream
-    # steps (metrics upload, etc.) target the external endpoint.
+    # with an in-cluster S4 endpoint. Restore it afterwards so that
+    # downstream steps (metrics upload, etc.) target the external endpoint.
     local _user_s3_endpoint="${S3_ENDPOINT:-}"
     local _user_s3_port="${S3_PORT:-}"
     local _user_s3_use_ssl="${S3_USE_SSL:-}"
 
     deploy_s4
 
-    deploy_helm_chart
     setup_tls
 
     # Restore the original S3 env so perf-upload targets the external endpoint
@@ -1326,7 +1123,7 @@ main() {
         export S3_USE_SSL="${_user_s3_use_ssl}"
     fi
     
-    # Deploy observability after Helm chart so services exist for auto-detection
+    # Deploy observability after the infrastructure so services exist for auto-detection
     if [[ "${DEPLOY_OBSERVABILITY}" == "true" ]]; then
         if type deploy_observability &>/dev/null; then
             deploy_observability

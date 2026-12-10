@@ -37,7 +37,6 @@ S3_ENDPOINT="${S3_ENDPOINT}" \
 S3_BUCKET="${S3_BUCKET}" \
 ./scripts/deploy-test-cost-onprem.sh \
     --deploy-observability \
-    --skip-helm \
     --run-perf \
     --collect-metrics \
     --upload-metrics

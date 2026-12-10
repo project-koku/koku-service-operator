@@ -4,7 +4,7 @@
 # CI (--no-ui / smoke): no Playwright.
 
 compose_pytest_markexpr() {
-  local no_ui=0 ui_only=0 helm=0 perf=0
+  local no_ui=0 ui_only=0 perf=0
   local extra_m=""
   local positives=()
 
@@ -12,7 +12,6 @@ compose_pytest_markexpr() {
     case "$1" in
       --no-ui) no_ui=1 ;;
       --ui-only) ui_only=1 ;;
-      --helm) helm=1 ;;
       --perf) perf=1 ;;
       --positive)
         positives+=("$2")
@@ -33,7 +32,6 @@ compose_pytest_markexpr() {
   local p
   for p in "${positives[@]+"${positives[@]}"}"; do
     case "$p" in
-      helm) helm=1 ;;
       ui) ui_only=1 ;;
     esac
     if [[ "$p" == *performance* ]]; then
@@ -85,14 +83,8 @@ compose_pytest_markexpr() {
   if [[ "$no_ui" -eq 1 || "$wants_smoke" -eq 1 ]]; then
     parts+=("not ui")
     parts+=("not performance")
-    if [[ "$helm" -eq 0 ]]; then
-      parts+=("not helm")
-    fi
   else
     parts+=("not performance")
-    if [[ "$helm" -eq 0 ]]; then
-      parts+=("not helm")
-    fi
   fi
 
   local out=""

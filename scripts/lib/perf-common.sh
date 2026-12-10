@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/lib/perf-common.sh — Shared naming and CMSC helpers for perf scripts
 #
-# Unifies Helm chart and operator paths: both use {release-prefix}-koku-listener.
+# Deployment names use the {release-prefix}-koku-listener pattern.
 # Prefix resolves CMSC_NAME → HELM_RELEASE_NAME → cost-onprem.
 
 [[ -n "${_PERF_COMMON_SOURCED:-}" ]] && return 0
@@ -88,27 +88,15 @@ perf_deployment_exists() {
     perf_kubectl get deployment "${name}" -n "${namespace}" >/dev/null 2>&1
 }
 
-# Version slug for TEST_RUN_ID: helm chart version, else operator image tag.
+# Version slug for TEST_RUN_ID: the operator image tag.
 perf_detect_version_slug() {
     local slug="unknown"
-
-    if command -v helm >/dev/null 2>&1; then
-        local helm_chart
-        helm_chart="$(helm list -n "${NAMESPACE:-cost-onprem}" -o json 2>/dev/null \
-            | jq -r ".[0].chart // empty" 2>/dev/null || true)"
-        if [[ -n "${helm_chart}" ]]; then
-            slug="$(echo "${helm_chart}" | sed 's/.*-\([0-9][0-9.]*\)/\1/' | tr '.' '-')"
-        fi
-    fi
-
-    if [[ "${slug}" == "unknown" ]]; then
-        local _img
-        _img="$(perf_kubectl get deploy -n "${NAMESPACE:-cost-onprem}" \
-            -l control-plane=controller-manager \
-            -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null || true)"
-        if [[ -n "${_img}" ]]; then
-            slug="${_img##*:}"
-        fi
+    local _img
+    _img="$(perf_kubectl get deploy -n "${NAMESPACE:-cost-onprem}" \
+        -l control-plane=controller-manager \
+        -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+    if [[ -n "${_img}" ]]; then
+        slug="${_img##*:}"
     fi
 
     echo "${slug}"

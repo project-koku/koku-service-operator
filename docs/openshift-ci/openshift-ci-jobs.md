@@ -175,7 +175,7 @@ What `e2e.sh` does (operator **must already be installed**):
 
 No-cluster regression tests for issuer injection: [`scripts/ci/e2e_test.sh`](../../scripts/ci/e2e_test.sh) (run via `make test-scripts` on GitHub Actions).
 
-Do **not** call Helm / [`scripts/install-cmsc.sh`](../../scripts/install-cmsc.sh) on this path. The operator reconciles the CMSC.
+The operator reconciles the CMSC; this path does not install Cost Management any other way.
 
 ### Step `smoke`
 
@@ -192,7 +192,7 @@ The runner writes `test/pytest/reports/junit.xml` (and `report.html` when pytest
 
 ### Step `pytest`
 
-Same runner **without** `-m smoke` (still `--no-venv --no-ui --ignore=suites/ui`). Default mark expression still excludes `ui`, `performance`, and `helm`.
+Same runner **without** `-m smoke` (still `--no-venv --no-ui --ignore=suites/ui`). Default mark expression still excludes `ui` and `performance`.
 
 Same workspace paths as smoke (`test/pytest/reports/`). Prow copies them as:
 
@@ -273,13 +273,13 @@ Counts are a **dated snapshot** (around Sep 2026), not a pass/fail gate. They dr
 |---------|--------|--------|
 | `e2e-olm` | 1 synthetic JUnit pass; CSV `Succeeded`; controller Available | No CMSC |
 | Stack | `cmsc/cost-onprem` `phase=Ready`; `Available=True` | Conditions, not Phase, are the API |
-| Pytest smoke | Marker `smoke` and `not ui and not performance and not helm`; 0 failed | Cheap gate before full pytest / IQE |
+| Pytest smoke | Marker `smoke` and `not ui and not performance`; 0 failed | Cheap gate before full pytest / IQE |
 | Pytest full | On the order of **~176 passed, ~77 skipped, 0 failed** | `e2e-pytest` pytest step only |
 | IQE smoke | On the order of **~71 selected**, 0 failed; `ENV_FOR_DYNACONF=cost_onprem` | Selected from the IQE image catalog (~11k tests, all plugins). Filter is `test_api_ocp_source or test_api_cost_model_ocp` plus skip groups |
 
 **Pytest skip vs deselect** (first-time readers often mix these up):
 
-- `--no-ui` **deselects** `ui`, `performance`, and `helm` ([`scripts/lib/pytest_markexpr.sh`](../../scripts/lib/pytest_markexpr.sh)). Those tests do **not** appear in the skipped count.
+- `--no-ui` **deselects** `ui` and `performance` ([`scripts/lib/pytest_markexpr.sh`](../../scripts/lib/pytest_markexpr.sh)). Those tests do **not** appear in the skipped count.
 - The ~77 skipped are **runtime skips**. Expected buckets on this Prow path:
   - **Cloud source types** — on-prem koku has OpenShift; amazon/azure/google are SaaS-seeded ([`test_sources_api.py`](../../test/pytest/suites/sources/test_sources_api.py) `cloud source types not seeded…`).
   - **No-data / not-yet-ingested** — tagging and similar tests skip when the DB has no tags yet (same pattern as [clusterbot-operator-pytest.md](../development/clusterbot-operator-pytest.md)).
@@ -314,7 +314,6 @@ Prow also collects JUnit from `${ARTIFACT_DIR}/junit*.xml` for the job’s test 
 |-------|----------------|------------|
 | UI Playwright | [`test/pytest/suites/ui/`](../../test/pytest/suites/ui/) | Excluded (`--no-ui`) |
 | Performance | [`test/pytest/suites/performance/`](../../test/pytest/suites/performance/) | Excluded (`--no-ui` markexpr) |
-| Helm chart tests | [`test/pytest/suites/helm/`](../../test/pytest/suites/helm/) | Excluded (operator path) |
 | CMMO | [`docs/install/cmmo.md`](../install/cmmo.md) / [`scripts/setup-cost-mgmt-tls.sh`](../../scripts/setup-cost-mgmt-tls.sh) | Not installed; stack never calls the TLS/CMMO lab script |
 | Go CMSC lifecycle | [`test/e2e/cmsc_*.go`](../../test/e2e/) / [cmsc-e2e.md](../development/cmsc-e2e.md) | Not wired ([COST-7699](https://redhat.atlassian.net/browse/COST-7699)) |
 | Kind `make test-e2e` | [`test/e2e/e2e_test.go`](../../test/e2e/e2e_test.go) | GitHub Actions only |

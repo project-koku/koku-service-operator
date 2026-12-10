@@ -156,9 +156,5 @@ removes the demo-owned infrastructure namespaces as well, then exits. Both
 modes retain shared cluster resources. With `--skip-prereqs`, external
 infrastructure stays in place.
 
-`scripts/install-cmsc.sh` cleanup also deletes the CR first, but it does **not**
-strip a stuck finalizer — if the operator is down, that path can still leave
-the namespace `Terminating`. Use the recovery steps above.
-
 Cluster Bot tear-down in [clusterbot.md](../development/clusterbot.md) follows
 the CR-first order.
