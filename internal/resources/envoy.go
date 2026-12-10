@@ -411,19 +411,25 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return replacer.Replace(envoyYAMLTemplate)
 }
 
+// The route timeout starts only after Envoy has received the request body.
+// max_stream_duration bounds the whole upload, so a slow client cannot hold a
+// shared Koku API thread longer than the upload timeout, and the API pod's
+// termination grace period covers every upload in flight.
 const kokuUploadEnvoyRoute = `              - match:
-                  path: "%s"
+                  path: "%[1]s"
                   headers:
                   - name: ":method"
                     string_match:
                       exact: "POST"
                 route:
                   cluster: koku-api-backend
-                  timeout: %s
+                  timeout: %[2]s
+                  max_stream_duration:
+                    max_stream_duration: %[2]s
                   retry_policy:
                     retry_on: 5xx,reset,connect-failure,refused-stream
                     num_retries: 2
-                    per_try_timeout: %s
+                    per_try_timeout: %[3]s
 `
 
 func envoyUploadCluster(name, host string, port int32) string {

@@ -703,6 +703,11 @@ func TestEnvoyYAML_KokuUploadRoutes(t *testing.T) {
 			if got := yamlWalk(route, "route", "timeout"); got != envoyDuration("", ProfileKnobsFor(cfg).EnvoyIngressTimeout) {
 				t.Errorf("upload timeout = %v, want the Ingress upload timeout", got)
 			}
+			// The route timeout starts after the request body arrives, so only the
+			// stream duration bounds a slow upload's total time on the shared API.
+			if got := yamlWalk(route, "route", "max_stream_duration", "max_stream_duration"); got != envoyDuration("", ProfileKnobsFor(cfg).EnvoyIngressTimeout) {
+				t.Errorf("upload max stream duration = %v, want the Ingress upload timeout", got)
+			}
 		case "/api/ingress/ready":
 			ready = i
 			if got := yamlWalk(route, "route", "cluster"); got != "koku-api-health" {
