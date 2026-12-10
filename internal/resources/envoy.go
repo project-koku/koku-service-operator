@@ -381,10 +381,10 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	uploadRoute, uploadClusters := "", ""
 	readyCluster, readyPath := "ingress-backend", "/"
 	if KokuUploadEnabled(cfg) {
-		readyCluster, readyPath = "koku-upload-health", kokuUploadHealthPath
-		host := serviceFQDN(NameKokuUpload(cfg), ns)
-		uploadClusters = envoyUploadCluster("koku-upload-backend", host, kokuUploadPort) +
-			envoyUploadCluster(readyCluster, host, kokuUploadProbePort)
+		// Uploads use the Koku API cluster with the upload timeouts. The
+		// readiness path reaches the API's probe server.
+		readyCluster, readyPath = "koku-api-health", kokuUploadHealthPath
+		uploadClusters = envoyUploadCluster(readyCluster, serviceFQDN(NameKokuAPI(cfg), ns), kokuAPIHealthPort)
 		uploadRoute = fmt.Sprintf(kokuUploadEnvoyRoute, kokuUploadPath, timeout, perTryTimeout)
 	}
 
@@ -418,7 +418,7 @@ const kokuUploadEnvoyRoute = `              - match:
                     string_match:
                       exact: "POST"
                 route:
-                  cluster: koku-upload-backend
+                  cluster: koku-api-backend
                   timeout: %s
                   retry_policy:
                     retry_on: 5xx,reset,connect-failure,refused-stream

@@ -35,12 +35,9 @@ func ApplicationRollout(d *appsv1.Deployment) *appsv1.Deployment {
 // recovery. A zero-replica worker remains in the set as an intentionally off target.
 func ApplicationDeployments(cfg *costv1alpha1.CostManagementServiceConfig) []*appsv1.Deployment {
 	workers := CeleryWorkerDeployments(cfg)
-	deployments := make([]*appsv1.Deployment, 0, 9+len(workers))
+	deployments := make([]*appsv1.Deployment, 0, 8+len(workers))
 	deployments = append(deployments, KokuAPIDeployment(cfg), MasuDeployment(cfg), ListenerDeployment(cfg),
 		RBACAPIDeployment(cfg), CeleryBeatDeployment(cfg), IngressDeployment(cfg), EnvoyDeployment(cfg), UIDeployment(cfg))
-	if KokuUploadEnabled(cfg) {
-		deployments = append(deployments, KokuUploadDeployment(cfg))
-	}
 	deployments = append(deployments, workers...)
 	return deployments
 }

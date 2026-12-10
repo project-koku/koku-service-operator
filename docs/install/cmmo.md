@@ -46,7 +46,7 @@ oc -n "$NAMESPACE" get route -l app.kubernetes.io/component=gateway \
 
 For a test installation, pin a Koku image that implements the direct upload API in `spec.costManagement.api.image` and set `spec.ingress.backend` to `koku`. See the [cutover design](../design/onprem-direct-upload-spec.md) and [Koku endpoint PR](https://github.com/project-koku/koku/pull/6513).
 
-The operator checks the route in the new image before changing the gateway. If `IngressReady` reports `WaitingForKokuUpload`, check the `koku-upload` pod's startup probe and verify the selected image. CMMO uses the same public URL, credentials and upload configuration. The direct endpoint returns `409` until the cluster source is available to the authenticated org.
+The Koku API Deployment serves uploads and runs one more replica than the profile default. The operator checks the route in the new image before changing the gateway. If `IngressReady` reports `WaitingForKokuUpload`, check the Koku API pods' startup probe and verify the selected image. CMMO uses the same public URL, credentials and upload configuration. The direct endpoint returns `409` until the cluster source is available to the authenticated org.
 
 Set `spec.ingress.backend` to `ingress` to route uploads back to Insights Ingress. Keep the legacy Kafka and storage prerequisites during this opt-in phase. Accepted direct uploads continue through Koku's staging worker.
 
