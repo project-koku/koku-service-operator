@@ -87,10 +87,10 @@ The table says which stages wait or block, and on what.
 | 0 | `reconcileWorkloadImages` | — | a required `spec.*.image` is empty (error → `ImageNotSet`) | `ImageNotSet` (Warning) |
 | 1 | `reconcileDiscovery` (skipped while an upgrade operation exists or discovery already ran in this pass) | `DiscoveryComplete`, `StorageReady` (S3 discovery) | cluster domain not found | `DiscoveryComplete` |
 | 2 | `reconcileSharedConfig` | — | API errors only | — |
-| 3 | `dependencyValidationPhases` | `DatabaseReady`, `CacheReady`, `KafkaReady`, `StorageReady`, `AuthenticationReady` (the latter three non-blocking); external DB/cache failures set `Available=False/DependencyNotReady`, `Degraded=True/DependencyUnreachable`, `Phase=Degraded` | external DB/cache unreachable or its Secret invalid; requeue 30 s | `DependencyFailed` (Warning, on the transition to False); `InfrastructureReady` (once DB and cache become ready) |
+| 3 | `dependencyValidationPhases` | `DatabaseReady`, `CacheReady`, `StorageReady`, `AuthenticationReady` (the latter two non-blocking); external DB/cache failures set `Available=False/DependencyNotReady`, `Degraded=True/DependencyUnreachable`, `Phase=Degraded` | external DB/cache unreachable or its Secret invalid; requeue 30 s | `DependencyFailed` (Warning, on the transition to False); `InfrastructureReady` (once DB and cache become ready) |
 | 4 | `reconcileMigration` (skipped by upgrade rollout/rollback) | `SchemaUpToDate`, `UpgradeFailed=False/MigrationComplete`, `RecoveryRequired=False/MigrationComplete`, `Degraded=False/MigrationSucceeded` (preserves `DeploymentNotReady`); first-install failure sets `RecoveryRequired=True/SchemaStateUnknown` | Job running (wait); Job failed or migration image missing (`Stop`, `Phase=Degraded`) | `MigrationStarted`, `MigrationsComplete`, `MigrationFailed` + `UpgradeFailed` (Warning) |
-| 5 | `reconcileCoreServices` | `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu` / `WaitingForListener`, then `WaitingForComponents` | RBAC API or a core Deployment not ready | — |
-| 6 | `reconcileWorkers` | `IngressReady` with reason `WaitingForIngress` or `WaitingForKokuUpload` while starting | Ingress Deployment, or with the Koku backend the Koku API rollout, is unready | — |
+| 5 | `reconcileCoreServices` | `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu`, then `WaitingForComponents` | RBAC API or a core Deployment not ready | — |
+| 6 | `reconcileWorkers` | `IngressReady` with reason `WaitingForKokuUpload` while starting | the Koku API rollout, which serves uploads, is unready | — |
 | 7 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy or its Route not ready; UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
 | 8 | `reconcileMonitoring` | — | API errors only | — |
 | 9 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (UI, Celery, Beat, Envoy, Ingress) not rolled out, or old Pods still terminating | — |
@@ -105,8 +105,6 @@ recovers, the same wait sets `Degraded=False/DeploymentReady`. During an upgrade
 operation this timer is suppressed; the operation's own deadline applies.
 The old-Pod termination wait allows the one-hour worker shutdown budget plus
 a five-minute readiness margin before setting `DeploymentNotReady`.
-The earlier listener readiness gate uses this budget only for a terminating Pod;
-after it exits, an unready replacement gets a fresh ordinary readiness wait.
 
 **Who owns `DatabaseReady` / `CacheReady`.** Validation probes the external
 dependencies and writes these conditions. The `InfrastructureReady` event is
@@ -221,7 +219,6 @@ the rejection condition or emitting success Events on each pass.
 | `StorageReady` | discovery, validation (non-blocking) | `Discovered`, `UserProvided`, `StorageBucketsAccessible` | `S3NotFound`, `StorageSecretInvalid`, `StorageCACertInvalid`, `StorageUnreachable`, `StorageBucketInaccessible`, `StorageBucketConfigInvalid` |
 | `DatabaseReady` | validation | `DatabaseReachable` | `DatabaseUnreachable`, `DatabaseSecretInvalid` |
 | `CacheReady` | validation | `CacheReachable` | `CacheUnreachable`, `CacheSecretInvalid` |
-| `KafkaReady` | validation (non-blocking) | `KafkaContractValid` | bootstrap missing, unreachable, auth failed, topic missing, TLS/SASL config invalid |
 | `AuthenticationReady` | validation (non-blocking) | `OIDCReachable` | `OIDCConfigMissing`, `OIDCCACertInvalid`, `OIDCUnreachable` |
 | `SchemaUpToDate` | migration, upgrade | `MigrationComplete`, `SourceRestored` | `MigrationPending`, `MigrationRunning`, `MigrationFailed`, `ImageNotSet` |
 | `UpgradeFailed` | migration, upgrade | `MigrationFailed`, `UpgradeFailed` | `MigrationComplete`, `UpgradeComplete` |

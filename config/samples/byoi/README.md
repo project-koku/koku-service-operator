@@ -1,7 +1,7 @@
 # BYOI test fixture
 
 > **Dev/CI only — no TLS, not for production.** The sample CRs use
-> `sslMode: disable`, Kafka `PLAINTEXT`, and `useSSL: false`. For production
+> `sslMode: disable` and `useSSL: false`. For production
 > crypto controls, see [docs/install/production.md](../../../docs/install/production.md)
 > and the `_production` sample.
 
@@ -11,24 +11,15 @@ does **not** provision DB/cache; it only connects.
 
 | Namespace | Contents |
 |-----------|----------|
-| `cost-byoi-infra` | PostgreSQL, Valkey, MinIO (+ optional Redpanda — see below) |
-| `kafka` | AMQ Streams (recommended) — via `deploy-kafka.sh`, not the infra kustomize |
+| `cost-byoi-infra` | PostgreSQL, Valkey, MinIO |
 | `cost-byoi` | App Secrets + `CostManagementServiceConfig` (operator may share this NS) |
 
 The operator may share the CR NS (`cost-byoi` here). BYOI infra in
-`cost-byoi-infra` / `kafka` is connected via CR fields; the operator does not
+`cost-byoi-infra` is connected via CR fields; the operator does not
 own those namespaces. See
 [docs/development/allnamespaces.md](../../../docs/development/allnamespaces.md).
 
-**Kafka options**
-
-1. **AMQ Streams (recommended)** — `./config/samples/byoi/deploy-kafka.sh`  
-   Required for chart infra tests (`strimzi.io/kind=Kafka`, KafkaTopics).
-2. **Lightweight Redpanda** — `config/samples/byoi/infra/kafka.yaml`  
-   Kafka-API compatible, emptyDir, no OLM. Fine for smoke connectivity; **not**
-   enough for AMQ Streams–specific pytest. Not in the default infra kustomize.
-
-Keycloak/OIDC is external (BYOI), same as Kafka. The sample CR has a
+Keycloak/OIDC is external (BYOI). The sample CR has a
 placeholder `spec.auth.keycloak.url`. The operator never deploys RHBK and
 never invents the UI OAuth client Secret — that Secret must be mirrored from
 Keycloak into the CR namespace (see **UI OAuth Secret** below). The operator
@@ -40,21 +31,17 @@ is present.
 ## Object storage buckets
 
 The operator does **not** create S3/MinIO/NooBaa/ODF buckets. It only stores
-connection details and env vars (`REQUESTED_BUCKET`, `INGRESS_STAGEBUCKET`, …).
+connection details and env vars (`REQUESTED_BUCKET`, …).
 
-This fixture's MinIO init Job (`job/minio-init`) creates `koku-bucket`,
-`koku-upload-bucket` (the app samples set `buckets.ingress` to it). In production, create the primary Cost bucket
-(`spec.objectStorage.buckets.koku`) in MinIO/ODF/NooBaa **before** uploads.
-
-The Ingress upload bucket uses the same name as the Cost bucket unless
-`spec.objectStorage.buckets.ingress` is set; that bucket must exist too.
+This fixture's MinIO init Job (`job/minio-init`) creates `koku-bucket`. In
+production, create the Cost bucket (`spec.objectStorage.buckets.koku`) in
+MinIO/ODF/NooBaa **before** uploads; Koku stores uploaded payloads there.
 
 ## Prerequisites
 
 - Operator installed and running on the cluster
 - `kubectl` (or `oc`) with cluster-admin (or enough rights for Deployments/PVCs/SCC)
 - Default StorageClass available
-- AMQ Streams Kafka cluster (see below)
 
 On OpenShift, grant `anyuid` to the infra ServiceAccount (official postgres /
 MinIO images need it):
@@ -63,65 +50,16 @@ MinIO images need it):
 oc adm policy add-scc-to-user anyuid -z byoi-infra -n cost-byoi-infra
 ```
 
-## Kafka (AMQ Streams)
-
-Deploy Kafka **before** applying the BYOI CR. Use the copy of the chart’s
-deploy script vendored next to this fixture (see source comment in the file):
+## Cluster Bot day-one smoke
 
 ```bash
-# From the operator repo root. Defaults: KAFKA_NAMESPACE=kafka, cluster=cost-onprem-kafka
-STORAGE_CLASS=gp3-csi LOG_LEVEL=INFO ./config/samples/byoi/deploy-kafka.sh
-# Bootstrap written to /tmp/kafka-bootstrap-servers.env — typically:
-#   cost-onprem-kafka-kafka-bootstrap.kafka.svc:9092
-```
-
-Point `spec.kafka.bootstrapServers` at that bootstrap address (the sample CR
-already uses the default). For chart pytest against an operator deploy:
-
-```bash
-export KAFKA_NAMESPACE=kafka
-```
-
-Tear down Kafka separately when finished:
-
-```bash
-./config/samples/byoi/deploy-kafka.sh cleanup
-```
-
-### Lightweight alternative (Redpanda)
-
-Single-node Redpanda in `cost-byoi-infra` — optional, not part of
-`kubectl apply -k config/samples/byoi/infra`. Prefer this for **Cluster Bot
-day-one** so Kafka is not a second OLM project:
-
-```bash
-# One-shot: infra + Redpanda + secrets + smoke CR
+# One-shot: infra + secrets + smoke CR
 ./scripts/clusterbot-smoke.sh
 # Then: IMG=… ./scripts/deploy-incluster.sh cost-byoi
 # Docs: docs/development/clusterbot.md
 ```
 
-Manual:
-
-```bash
-# Needs anyuid on byoi-infra (same as postgres/minio)
-kubectl apply -f config/samples/byoi/infra/kafka.yaml
-kubectl -n cost-byoi-infra rollout status deploy/kafka --timeout=180s
-```
-
-Point the CR at Redpanda (smoke sample already does):
-
-```yaml
-spec:
-  kafka:
-    bootstrapServers: "kafka.cost-byoi-infra.svc.cluster.local:9092"
-    securityProtocol: "PLAINTEXT"
-```
-
 Sample: `config/samples/byoi/app/costmanagementserviceconfig-smoke.yaml`.
-
-Do **not** use `KAFKA_NAMESPACE=cost-byoi-infra` for chart kafka suite expectations
-that require Strimzi; use AMQ Streams for those.
 
 ## UI OAuth Secret
 
@@ -149,12 +87,12 @@ Empty values yield `InvalidImageName`.
 ## Apply
 
 ```bash
-# 0. Optional one-shot BYOI (Kafka + infra + Keycloak + OAuth mirror + Secrets):
+# 0. Optional one-shot BYOI (infra + Keycloak + OAuth mirror + Secrets):
 #    NAMESPACE=cost-byoi CR_NAME=cost-management ./scripts/deploy-byoi.sh
 #    Or step through the BYOI pieces manually — the per-component steps are
 #    the numbered sections below (0b onward).
 
-# 0b. If you did not use deploy-byoi.sh: Kafka, infra, Keycloak, OAuth mirror
+# 0b. If you did not use deploy-byoi.sh: infra, Keycloak, OAuth mirror
 
 # 1. Infrastructure (Postgres, Valkey, MinIO) — skip if deploy-byoi.sh already ran
 kubectl apply -k config/samples/byoi/infra
@@ -217,8 +155,6 @@ OpenShift user workload monitoring (`enableUserWorkload: true` in `cluster-monit
 kubectl delete -k config/samples/byoi/app --ignore-not-found
 kubectl delete -k config/samples/byoi/infra --ignore-not-found
 kubectl delete -k config/samples/byoi/monitoring --ignore-not-found
-# Kafka:
-#   ./config/samples/byoi/deploy-kafka.sh cleanup
 ```
 
 ## Endpoints (from `cost-byoi`)
@@ -227,8 +163,6 @@ kubectl delete -k config/samples/byoi/monitoring --ignore-not-found
 |---------|---------|
 | PostgreSQL | `postgresql.cost-byoi-infra.svc.cluster.local:5432` |
 | Valkey | `valkey.cost-byoi-infra.svc.cluster.local:6379` |
-| Kafka (AMQ Streams, recommended) | `cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092` |
-| Kafka (Redpanda, optional) | `kafka.cost-byoi-infra.svc.cluster.local:9092` |
 | MinIO (S3) | `minio.cost-byoi-infra.svc.cluster.local:9000` (HTTP) |
 | Prometheus | `prometheus.cost-byoi-infra.svc.cluster.local:9090` (when monitoring applied) |
 | Grafana | `grafana.cost-byoi-infra.svc.cluster.local:3000` (when monitoring applied) |

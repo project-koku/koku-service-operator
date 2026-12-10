@@ -22,24 +22,6 @@ func envMap(c corev1.Container) map[string]string {
 	return env
 }
 
-func TestKokuAPIDeployment_DefaultBackendIsUnchanged(t *testing.T) {
-	cfg := ingressCfg()
-	dep := KokuAPIDeployment(cfg)
-	c := dep.Spec.Template.Spec.Containers[0]
-	if _, ok := envMap(c)["ONPREM_DIRECT_UPLOAD"]; ok {
-		t.Error("the Ingress backend must not enable the direct upload endpoint")
-	}
-	if c.StartupProbe != nil {
-		t.Error("the Ingress backend must not add the upload startup probe")
-	}
-	if *dep.Spec.Replicas != ProfileReplicas(cfg, WorkloadKokuAPI, nil) {
-		t.Errorf("replicas = %d, want the profile default", *dep.Spec.Replicas)
-	}
-	if *dep.Spec.Template.Spec.TerminationGracePeriodSeconds != 60 {
-		t.Errorf("shutdown grace = %d, want the application default 60", *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
-	}
-}
-
 func TestKokuAPIDeployment_ServesDirectUploads(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -55,9 +37,8 @@ func TestKokuAPIDeployment_ServesDirectUploads(t *testing.T) {
 		{"explicit size and replicas", cost.ProfileLarge, new(int64(512 << 20)), new(int32(3)), 512 << 20, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := ingressCfg()
+			cfg := testCfg()
 			cfg.Spec.Profile = tc.profile
-			cfg.Spec.Ingress.Backend = cost.IngressBackendKoku
 			cfg.Spec.Ingress.MaxUploadSize = tc.limit
 			cfg.Spec.CostManagement.API.Replicas = tc.replicas
 			cfg.Spec.Auth.Envoy.IngressTimeout = "10m30.25s"
@@ -101,29 +82,29 @@ func TestKokuAPIDeployment_ServesDirectUploads(t *testing.T) {
 }
 
 func TestKokuAPIDeployment_CREnvOverridesUploadEnv(t *testing.T) {
-	cfg := ingressCfg()
-	cfg.Spec.Ingress.Backend = cost.IngressBackendKoku
+	cfg := testCfg()
 	cfg.Spec.CostManagement.API.Env = map[string]string{"GRACEFUL_TIMEOUT": "900"}
 	if got := envMap(KokuAPIDeployment(cfg).Spec.Template.Spec.Containers[0])["GRACEFUL_TIMEOUT"]; got != "900" {
 		t.Errorf("GRACEFUL_TIMEOUT = %q, want the CR override", got)
 	}
 }
 
-func TestKokuAPINetworkPolicy_UploadBackend(t *testing.T) {
-	cfg := ingressCfg()
-	rules := func() []networkingv1.NetworkPolicyIngressRule { return KokuAPINetworkPolicy(cfg).Spec.Ingress }
-	legacy := rules()
-	cfg.Spec.Ingress.Backend = cost.IngressBackendKoku
-	direct := rules()
-	if len(direct) != len(legacy)+1 || !reflect.DeepEqual(direct[:len(legacy)], legacy) {
-		t.Fatalf("the upload backend should only add the gateway probe rule, got %+v", direct)
+func TestKokuAPINetworkPolicy_UploadReadiness(t *testing.T) {
+	cfg := testCfg()
+	direct := KokuAPINetworkPolicy(cfg).Spec.Ingress
+	var gatewayProbe *networkingv1.NetworkPolicyIngressRule
+	for i := range direct {
+		rule := &direct[i]
+		if len(rule.Ports) != 1 || rule.Ports[0].Port.IntVal != kokuAPIHealthPort {
+			continue
+		}
+		if len(rule.From) == 1 && rule.From[0].PodSelector != nil &&
+			reflect.DeepEqual(rule.From[0].PodSelector.MatchLabels, SelectorLabels(cfg, "gateway")) {
+			gatewayProbe = rule
+		}
 	}
-	added := direct[len(legacy)]
-	if len(added.Ports) != 1 || added.Ports[0].Port.IntVal != kokuAPIHealthPort ||
-		len(added.From) != 1 || added.From[0].NamespaceSelector != nil || added.From[0].IPBlock != nil ||
-		added.From[0].PodSelector == nil ||
-		!reflect.DeepEqual(added.From[0].PodSelector.MatchLabels, SelectorLabels(cfg, "gateway")) {
-		t.Errorf("probe port should allow only the gateway, got %+v", added)
+	if gatewayProbe == nil || gatewayProbe.From[0].NamespaceSelector != nil || gatewayProbe.From[0].IPBlock != nil {
+		t.Fatalf("the probe port should admit the gateway pods for upload readiness, got %+v", direct)
 	}
 	for _, rule := range direct {
 		if rule.Ports[0].Port.IntVal != kokuAPIPort {
@@ -141,24 +122,18 @@ func TestKokuAPINetworkPolicy_UploadBackend(t *testing.T) {
 	}
 }
 
-func TestKokuUploadUsesExistingDeployments(t *testing.T) {
-	cfg := ingressCfg()
-	names := func() []string {
-		deployments := ApplicationDeployments(cfg)
-		out := make([]string, 0, len(deployments))
-		for _, d := range deployments {
-			out = append(out, d.Name)
-		}
-		return out
+func TestApplicationDeploymentsHaveNoKafkaOrIngressWorkloads(t *testing.T) {
+	cfg := testCfg()
+	deployments := ApplicationDeployments(cfg)
+	has := func(name string) bool {
+		return slices.ContainsFunc(deployments, func(d *appsv1.Deployment) bool { return d.Name == name })
 	}
-	legacy := names()
-	cfg.Spec.Ingress.Backend = cost.IngressBackendKoku
-	if direct := names(); !slices.Equal(direct, legacy) {
-		t.Fatalf("the upload backend changed the Deployment set: %v -> %v", legacy, direct)
+	if !has(NameKokuAPI(cfg)) {
+		t.Errorf("the upload-serving Koku API is missing from %d Deployments", len(deployments))
 	}
-	for _, name := range []string{NameKokuAPI(cfg), NameIngress(cfg), NameListener(cfg)} {
-		if !slices.ContainsFunc(ApplicationDeployments(cfg), func(d *appsv1.Deployment) bool { return d.Name == name }) {
-			t.Errorf("opt-in rollout omitted %s", name)
+	for _, name := range []string{cfg.Name + "-ingress", cfg.Name + "-koku-listener"} {
+		if has(name) {
+			t.Errorf("retired Deployment %s is still managed", name)
 		}
 	}
 }

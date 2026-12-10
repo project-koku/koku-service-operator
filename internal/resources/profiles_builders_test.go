@@ -33,11 +33,9 @@ func builtResources(t *testing.T, cfg *costv1alpha1.CostManagementServiceConfig)
 	out := map[Workload]corev1.ResourceRequirements{
 		WorkloadKokuAPI:      depRes(KokuAPIDeployment(cfg)),
 		WorkloadMasu:         depRes(MasuDeployment(cfg)),
-		WorkloadListener:     depRes(ListenerDeployment(cfg)),
 		WorkloadCeleryBeat:   depRes(CeleryBeatDeployment(cfg)),
 		WorkloadKeycloakSync: cronRes(KeycloakSyncCronJob(cfg)),
 		WorkloadEnvoy:        depRes(EnvoyDeployment(cfg)),
-		WorkloadIngress:      depRes(IngressDeployment(cfg)),
 	}
 	for _, d := range CeleryWorkerDeployments(cfg) {
 		q := d.Spec.Template.Spec.Containers[0].Env
@@ -98,8 +96,6 @@ func TestBuildersApplyXLargeDeltas(t *testing.T) {
 	for _, c := range []profileCell{
 		cell(CeleryWorkload("ocp"), 3, "1000m", "2000m", "2Gi", "4Gi"),
 		cell(CeleryWorkload("summary"), 3, "1000m", "2000m", "1Gi", "2Gi"),
-		noReplicas(WorkloadIngress, "500m", "1", "2Gi", "4Gi"),
-		cell(WorkloadListener, 3, "150m", "300m", "2Gi", "4Gi"),
 	} {
 		assertResources(t, string(c.w), got[c.w], c)
 	}
@@ -121,9 +117,10 @@ func TestBuilderExplicitResourcesWin(t *testing.T) {
 
 func TestProfileSwitchRerenders(t *testing.T) {
 	cfg := builderCfg(costv1alpha1.ProfileSmall)
-	assertResources(t, "listener/small", depRes(ListenerDeployment(cfg)),
-		cell(WorkloadListener, 2, "150m", "300m", "300Mi", "600Mi"))
+	ocp := CeleryWorkload("ocp")
+	assertResources(t, "ocp/small", builtResources(t, cfg)[ocp],
+		cell(ocp, 2, "250m", "500m", "512Mi", "1Gi"))
 	cfg.Spec.Profile = costv1alpha1.ProfileLarge
-	assertResources(t, "listener/large", depRes(ListenerDeployment(cfg)),
-		cell(WorkloadListener, 3, "150m", "300m", "2Gi", "4Gi"))
+	assertResources(t, "ocp/large", builtResources(t, cfg)[ocp],
+		cell(ocp, 3, "500m", "1000m", "1Gi", "2Gi"))
 }

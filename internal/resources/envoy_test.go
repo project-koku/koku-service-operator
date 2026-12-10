@@ -1,7 +1,6 @@
 package resources
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
@@ -596,7 +595,7 @@ func ingressRoute(t *testing.T, hcm map[string]any) map[string]any {
 	t.Helper()
 	routes, _ := yamlWalk(hcm, "route_config", "virtual_hosts", 0, "routes").([]any)
 	for _, r := range routes {
-		if yamlWalk(r, "match", "prefix") == "/api/ingress/" {
+		if yamlWalk(r, "match", "path") == kokuUploadPath {
 			return yamlWalk(r, "route").(map[string]any)
 		}
 	}
@@ -681,21 +680,17 @@ func TestEnvoyDuration(t *testing.T) {
 }
 
 func TestEnvoyYAML_KokuUploadRoutes(t *testing.T) {
-	cfg := ingressCfg()
-	legacyHCM := envoyHCM(t, cfg)
-	cfg.Spec.Ingress.Backend = costv1alpha1.IngressBackendKoku
+	cfg := testCfg()
 	directHCM := envoyHCM(t, cfg)
-	if !reflect.DeepEqual(yamlWalk(legacyHCM, "http_filters"), yamlWalk(directHCM, "http_filters")) {
-		t.Fatal("the upload backend changed gateway authentication")
-	}
 	routes := yamlWalk(directHCM, "route_config", "virtual_hosts", 0, "routes").([]any)
-	upload, ready, legacyPrefix := -1, -1, -1
+	upload, ready := -1, -1
 	for i, route := range routes {
 		switch yamlWalk(route, "match", "path") {
 		case "/api/ingress/v1/upload":
 			upload = i
-			if method := yamlWalk(route, "match", "headers", 0, "string_match", "exact"); method != "POST" {
-				t.Errorf("upload HTTP method = %v, want POST", method)
+			// Every method reaches Koku, which answers 405 with Allow: POST.
+			if headers := yamlWalk(route, "match", "headers"); headers != nil {
+				t.Errorf("upload route should not filter by method, got %v", headers)
 			}
 			if got := yamlWalk(route, "route", "cluster"); got != "koku-api-backend" {
 				t.Errorf("upload cluster = %v, want the Koku API", got)
@@ -717,15 +712,12 @@ func TestEnvoyYAML_KokuUploadRoutes(t *testing.T) {
 				t.Errorf("readiness path = %v", got)
 			}
 		}
-		if yamlWalk(route, "match", "prefix") == "/api/ingress/" {
-			legacyPrefix = i
-			if got := yamlWalk(route, "route", "cluster"); got != "ingress-backend" {
-				t.Errorf("legacy prefix cluster = %v", got)
-			}
+		if yamlWalk(route, "match", "prefix") == "/api/ingress/" || yamlWalk(route, "route", "cluster") == "ingress-backend" {
+			t.Errorf("retired Ingress route is still present: %v", route)
 		}
 	}
-	if upload < 0 || ready < 0 || legacyPrefix <= upload || legacyPrefix <= ready {
-		t.Fatalf("upload and readiness must precede the legacy prefix, got %d, %d, %d", upload, ready, legacyPrefix)
+	if upload < 0 || ready < 0 {
+		t.Fatalf("upload and readiness routes are required, got %d, %d", upload, ready)
 	}
 
 	var doc map[string]any

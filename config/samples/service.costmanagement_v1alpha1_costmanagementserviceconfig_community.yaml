@@ -23,14 +23,6 @@ spec:
     auth:
       enabled: false
 
-  kafka:
-    bootstrapServers: "cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
-
-  ingress:
-    image:
-      repository: quay.io/iop/ingress
-      tag: "sha-6dde23d"
-
   objectStorage:
     endpoint: "s3.openshift-storage.svc.cluster.local"
     port: 443
@@ -39,12 +31,12 @@ spec:
   costManagement:
     api:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
     masu:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
   # Envoy JWT gateway requires a reachable Keycloak/RHBK JWKS endpoint.
   # Without it, gateway pods can become Ready while API calls return 401.
   auth:

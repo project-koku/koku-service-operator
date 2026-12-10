@@ -70,9 +70,6 @@ func TestKokuCommonEnvRequestedBucketFromUserProvidedObjectStorage(t *testing.T)
 	if got, _ := envValue(env, "REQUESTED_BUCKET"); got != "customer-koku-bucket" {
 		t.Errorf("REQUESTED_BUCKET = %q, want customer-koku-bucket", got)
 	}
-	if got := S3IngressBucket(cfg); got != "customer-koku-bucket" {
-		t.Errorf("S3IngressBucket = %q, want customer-koku-bucket (inherits koku)", got)
-	}
 }
 
 func TestKokuCommonEnvS3RegionHonorsOverride(t *testing.T) {
@@ -169,7 +166,6 @@ func TestKokuWorkloadsCarryS3CredentialEnv(t *testing.T) {
 	}{
 		{"koku-api", KokuAPIDeployment(cfg).Spec.Template.Spec.Containers},
 		{"masu", MasuDeployment(cfg).Spec.Template.Spec.Containers},
-		{"listener", ListenerDeployment(cfg).Spec.Template.Spec.Containers},
 		{"celery-beat", CeleryBeatDeployment(cfg).Spec.Template.Spec.Containers},
 		{"celery-worker", CeleryWorkerDeployment(cfg, "celery", costv1alpha1.CeleryWorkerSpec{Replicas: ptr.To[int32](1)}).Spec.Template.Spec.Containers},
 		{"migration", MigrationJob(cfg, "latest").Spec.Template.Spec.Containers},
@@ -392,7 +388,6 @@ func TestWorkloadKokuLogLevelOverrides(t *testing.T) {
 	}{
 		{"koku-api", KokuAPIDeployment(cfg).Spec.Template.Spec.Containers, "INFO"},
 		{"masu", MasuDeployment(cfg).Spec.Template.Spec.Containers, "DEBUG"},
-		{"listener", ListenerDeployment(cfg).Spec.Template.Spec.Containers, "INFO"},
 		{"celery-beat", CeleryBeatDeployment(cfg).Spec.Template.Spec.Containers, "INFO"},
 		{"celery-worker", CeleryWorkerDeployment(cfg, "celery", costv1alpha1.CeleryWorkerSpec{Replicas: ptr.To[int32](1)}).Spec.Template.Spec.Containers, "INFO"},
 		{"migration", MigrationJob(cfg, "latest").Spec.Template.Spec.Containers, "INFO"},

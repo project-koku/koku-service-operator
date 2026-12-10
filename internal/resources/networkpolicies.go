@@ -122,19 +122,6 @@ func GatewayNetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networ
 }
 
 // -----------------------------------------------------------------------------
-// Ingress upload handler
-// -----------------------------------------------------------------------------
-
-// IngressNetworkPolicy allows traffic to the upload handler from the gateway
-// (JWT-validated uploads) and Prometheus scrape of the metrics port.
-func IngressNetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
-	return netpol(cfg, cfg.Name+"-ingress", "ingress", []networkingv1.NetworkPolicyIngressRule{
-		podFrom(cfg, "gateway", ingressHTTPPort),
-		monitoringFrom(ingressMetricsPort),
-	})
-}
-
-// -----------------------------------------------------------------------------
 // RBAC API
 // -----------------------------------------------------------------------------
 
@@ -170,23 +157,13 @@ func UINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv
 }
 
 // -----------------------------------------------------------------------------
-// Listener (Kafka consumer — no Service)
-// -----------------------------------------------------------------------------
-
-// ListenerNetworkPolicy denies all inbound traffic to the Kafka listener.
-// The listener has no Service; it only consumes from Kafka.
-func ListenerNetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
-	return netpol(cfg, cfg.Name+"-listener", "listener", nil)
-}
-
-// -----------------------------------------------------------------------------
 // Koku API
 // -----------------------------------------------------------------------------
 
 // MasuNetworkPolicy restricts ingress to Masu (cost-processor) pods.
 // Masu is ClusterIP-only and is not fronted by the Envoy gateway or a public
 // Route (COST-8060). In normal runtime no other workload calls Masu over HTTP;
-// report processing is driven by Kafka and Celery. This policy blocks casual
+// report processing is driven by Celery. This policy blocks casual
 // same-namespace access to admin endpoints on port 9000; app-level auth is
 // tracked under COST-7841. Prometheus (platform + UWM) may scrape metrics on
 // the same port.
@@ -223,16 +200,14 @@ func CeleryWorkersNetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *
 
 // KokuAPINetworkPolicy allows the gateway and internal services to reach the
 // Koku API on its Service port (8000), and Prometheus to scrape the metrics
-// port (9000). With the direct upload backend, the gateway also reaches the
-// probe server on 9000 for the public upload readiness path.
+// port (9000). The gateway also reaches the probe server on 9000 for the
+// public upload readiness path.
 func KokuAPINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
 	rules := []networkingv1.NetworkPolicyIngressRule{
 		podFrom(cfg, "gateway", kokuAPIPort),
 		podFrom(cfg, "cost-processor", kokuAPIPort),
 		monitoringFrom(kokuAPIHealthPort),
-	}
-	if KokuUploadEnabled(cfg) {
-		rules = append(rules, podFrom(cfg, "gateway", kokuAPIHealthPort))
+		podFrom(cfg, "gateway", kokuAPIHealthPort),
 	}
 	return netpol(cfg, cfg.Name+"-koku-api", "cost-management-api", rules)
 }

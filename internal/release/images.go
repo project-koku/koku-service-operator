@@ -83,7 +83,7 @@ func parseBundle(data []byte) (Bundle, error) {
 }
 
 func (b Bundle) validate(source string) error {
-	for _, key := range []string{"gateway", "ingress", "koku", "oauthProxy", "ui"} {
+	for _, key := range []string{"gateway", "koku", "oauthProxy", "ui"} {
 		ref, ok := b[key]
 		if !ok {
 			return fmt.Errorf("%s is missing required image %q", source, key)
@@ -150,8 +150,8 @@ func ParseImage(ref string) (costv1alpha1.ImageSpec, error) {
 func ImageFields(cfg *costv1alpha1.CostManagementServiceConfig) map[string]*costv1alpha1.ImageSpec {
 	return map[string]*costv1alpha1.ImageSpec{
 		"koku":    &cfg.Spec.CostManagement.API.Image,
-		"ingress": &cfg.Spec.Ingress.Image, "gateway": &cfg.Spec.Auth.Envoy.Image,
-		"ui": &cfg.Spec.UI.App.Image, "oauthProxy": &cfg.Spec.UI.OAuthProxy.Image,
+		"gateway": &cfg.Spec.Auth.Envoy.Image,
+		"ui":      &cfg.Spec.UI.App.Image, "oauthProxy": &cfg.Spec.UI.OAuthProxy.Image,
 	}
 }
 
