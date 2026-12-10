@@ -21,28 +21,28 @@ assert_eq() {
 # A second -m must not replace the exclude expression.
 got="$(compose_pytest_markexpr --no-ui --extra-m smoke)"
 assert_eq "$got" \
-  "(smoke) and not ui and not performance and not helm" \
+  "(smoke) and not ui and not performance" \
   "--no-ui -m smoke (Prow smoke step)"
 
 got="$(compose_pytest_markexpr --no-ui --positive smoke)"
 assert_eq "$got" \
-  "(smoke) and not ui and not performance and not helm" \
+  "(smoke) and not ui and not performance" \
   "--no-ui --smoke"
 
 got="$(compose_pytest_markexpr --no-ui)"
 assert_eq "$got" \
-  "not ui and not performance and not helm" \
+  "not ui and not performance" \
   "--no-ui full suite"
 
-got="$(compose_pytest_markexpr --positive helm)"
+got="$(compose_pytest_markexpr --positive auth)"
 assert_eq "$got" \
-  "(helm) and not performance" \
-  "--helm keeps helm tests"
+  "(auth) and not performance" \
+  "a positive marker keeps the performance exclusion"
 
 got="$(compose_pytest_markexpr)"
 assert_eq "$got" \
-  "not performance and not helm" \
-  "default excludes performance and helm"
+  "not performance" \
+  "default excludes performance"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "pytest_markexpr_test: FAILED" >&2

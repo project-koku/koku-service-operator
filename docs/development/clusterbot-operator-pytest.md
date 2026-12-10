@@ -122,7 +122,7 @@ See [allnamespaces.md](allnamespaces.md).
 | Path | Cluster Bot pytest? |
 |------|---------------------|
 | `IMG=quay.io/... ./scripts/deploy-incluster.sh cost-onprem` | **Yes** — Quay image, lab webhook TLS, AllNamespaces |
-| `make deploy` / `install-cmsc.sh` operator step | **No** — integrated registry push from laptop, cert-manager |
+| `make deploy` | **No** — integrated registry push from laptop, cert-manager |
 | `make run` / `go run ./cmd/main.go` | **No** — `*.svc.cluster.local` not reachable from laptop |
 
 `deploy-incluster.sh` calls `scripts/deploy-dev.sh` (CRDs + RBAC), creates a
@@ -209,7 +209,6 @@ Creates `cost-onprem`, `keycloak`, `kafka`, `s4-test`. Skips operator, CMSC, and
 /opt/homebrew/bin/bash ./scripts/deploy-test-cost-onprem.sh \
   --namespace cost-onprem \
   --deploy-s4 \
-  --skip-helm \
   --skip-chart-tests \
   --skip-tls \
   --verbose
@@ -221,7 +220,6 @@ Creates `cost-onprem`, `keycloak`, `kafka`, `s4-test`. Skips operator, CMSC, and
 ./scripts/deploy-test-cost-onprem.sh \
   --namespace cost-onprem \
   --deploy-s4 \
-  --skip-helm \
   --skip-chart-tests \
   --skip-tls \
   --verbose
@@ -543,11 +541,11 @@ oc delete ns cost-onprem s4-test kafka keycloak --ignore-not-found
 
 | Script | Cluster-bot pytest path? |
 |--------|--------------------------|
-| `deploy-test-cost-onprem.sh --deploy-s4 --skip-helm ...` | **Yes** — infra (RHBK, Kafka, S4) |
+| `deploy-test-cost-onprem.sh --deploy-s4 ...` | **Yes** — infra (RHBK, Kafka, S4) |
 | `scripts/deploy-incluster.sh` | **Yes** — operator (preferred) |
 | `scripts/deploy-byoi.sh` | Optional — full BYOI deps (see pre-prod) |
 | `scripts/clusterbot-smoke.sh` | **Alternate** — Redpanda smoke, not this path |
-| `install-cmsc.sh` / `make deploy` | **Avoid** on cluster-bot from laptop |
+| `make deploy` | **Avoid** on cluster-bot from laptop |
 | `make run` | **No** — BYOI hostnames not reachable from laptop |
 | `scripts/run-pytest.sh` | **Yes** — test orchestration |
 
