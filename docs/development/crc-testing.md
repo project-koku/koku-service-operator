@@ -240,15 +240,22 @@ as **2** replicas (`internal/resources/koku.go`, `envoy.go`). Without a reachabl
 Kafka bootstrap, listener pods may **CrashLoopBackOff** and `KafkaReady` stays
 False — that is expected for API/celery-only smoke tests.
 
-If you do deploy Kafka on CRC, use smaller PVCs and enable Strimzi node pools:
+If you do deploy Kafka on CRC, shrink it to single replicas and use small
+PVCs. `CRC=1` alone does not change the node pools — the defaults are 3
+brokers + 3 controllers, which exhausts a small single-node VM; pass the
+replica variables explicitly:
 
 ```bash
 STORAGE_CLASS=crc-csi-hostpath-provisioner CRC=1 \
+  KAFKA_BROKER_REPLICAS=1 KAFKA_CONTROLLER_REPLICAS=1 \
   KAFKA_BROKER_STORAGE=20Gi KAFKA_CONTROLLER_STORAGE=20Gi \
   ./config/samples/byoi/deploy-kafka.sh
 ```
 
 The deploy script sets `strimzi.io/node-pools: enabled` on the Kafka CR.
+If a 3+3 cluster is already running, scale the node pools down directly:
+`oc patch kafkanodepool broker -n <ns> --type merge -p '{"spec":{"replicas":1}}'`
+(and the same for the controller pool).
 
 ### Push images to the CRC registry
 
@@ -257,6 +264,43 @@ Use the helper script (port-forward + skopeo):
 
 ```bash
 ./scripts/push-image-crc.sh <host>/<namespace>/<image>:<tag>
+```
+
+### Object storage mock on arm64 CRC
+
+`scripts/deploy-s4-test.sh` pulls `quay.io/rh-aiservices-bu/s4:latest`, whose
+image index has no `linux/arm64` entry — on an Apple Silicon CRC the pod stays
+in `ImagePullBackOff`. MinIO's own images are not an alternative anymore: the
+community edition was archived in early 2026 and its images were removed from
+Docker Hub and Quay. A working arm64 route is a maintained MinIO mirror,
+pulled locally and pushed to the internal registry:
+
+```bash
+docker pull --platform linux/arm64 docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+docker tag docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z \
+  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
+# certificate-based kubeconfig: mint a ServiceAccount token with
+# system:image-builder on cost-onprem first, then export REGISTRY_CREDS
+# (see scripts/push-image-crc.sh)
+REGISTRY_CREDS="regpush:<token>" ./scripts/push-image-crc.sh \
+  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
+```
+
+Deploy it **in the CR namespace** (same-namespace ServiceAccounts pull their
+own registry images out of the box), reference the in-cluster registry path
+`image-registry.openshift-image-registry.svc:5000/cost-onprem/minio:smoke`,
+source `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from a Secret with keys
+`access-key` / `secret-key` (the same keys `objectStorage.secretName`
+expects), and give it a **PVC** — buckets on an `emptyDir` evaporate when the
+pod is recreated. Then point `spec.objectStorage` at
+`<service>.<namespace>.svc.cluster.local:9000` with `useSSL: false` and create
+the bucket; the koku image ships boto3:
+
+```python
+s3 = boto3.client("s3", endpoint_url="http://<service>.<ns>.svc.cluster.local:9000",
+                  aws_access_key_id="<access-key>", aws_secret_access_key="<secret-key>",
+                  config=Config(s3={"addressing_style": "path"}))
+s3.create_bucket(Bucket="koku-bucket")
 ```
 
 ### UI OAuth client Secret (Keycloak stays external)
@@ -279,6 +323,13 @@ costManagement:
       repository: quay.io/martin_povolny/koku   # arm64 community build
       tag: "latest"
 ```
+
+Note: older personal arm64 rebuilds (for example `768be82-arm64`) can crash
+**inside the CRC VM** with `Illegal instruction` (in the `jwt` import chain)
+while running fine on the host CPU — the VM exposes a reduced ARM feature set.
+`koku:latest` currently works on the node; verify a build inside the cluster
+with a simple import probe (`oc run … -i --image=… -- python -c "import jwt"`)
+before pinning an older tag.
 
 When building locally: `docker build --platform linux/arm64 …`
 
