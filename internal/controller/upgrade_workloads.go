@@ -205,7 +205,7 @@ func (r *CostManagementServiceConfigReconciler) applyBeat(ctx context.Context, d
 			}
 		}
 	}
-	return r.Patch(ctx, desired, client.Apply, client.ForceOwnership, client.FieldOwner(fieldOwner))
+	return r.serverSideApply(ctx, desired)
 }
 
 // waitForApplicationRollout checks every enabled target, not only the API. It
