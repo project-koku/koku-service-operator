@@ -1048,10 +1048,18 @@ func (r *CostManagementServiceConfigReconciler) reconcileMonitoring(ctx context.
 // Apply / create helpers
 // -----------------------------------------------------------------------------
 
+// serverSideApply patches obj with Server-Side Apply, forcing ownership as
+// fieldOwner. Every SSA write goes through here.
+func (r *CostManagementServiceConfigReconciler) serverSideApply(ctx context.Context, obj client.Object) error {
+	// client.Apply is deprecated in favour of Client.Apply, which needs
+	// ApplyConfiguration types; migrating the SSA path is a follow-up.
+	return r.Patch(ctx, obj, client.Apply, client.ForceOwnership, client.FieldOwner(fieldOwner)) //nolint:staticcheck // SA1019, see above
+}
+
 // applyClusterScoped applies a cluster-scoped resource (no namespace, no ownerRef).
 // These resources require finalizer-based cleanup — see COST-7681.
 func (r *CostManagementServiceConfigReconciler) applyClusterScoped(ctx context.Context, obj client.Object) error {
-	return r.Patch(ctx, obj, client.Apply, client.ForceOwnership, client.FieldOwner(fieldOwner))
+	return r.serverSideApply(ctx, obj)
 }
 
 // apply creates or updates obj using Server-Side Apply.
@@ -1061,7 +1069,7 @@ func (r *CostManagementServiceConfigReconciler) apply(ctx context.Context, cfg *
 	if d, ok := obj.(*appsv1.Deployment); ok && d.Labels["app.kubernetes.io/component"] == "cost-scheduler" {
 		return r.applyBeat(ctx, d)
 	}
-	return r.Patch(ctx, obj, client.Apply, client.ForceOwnership, client.FieldOwner(fieldOwner))
+	return r.serverSideApply(ctx, obj)
 }
 
 func routeGVK() schema.GroupVersionKind {
