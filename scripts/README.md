@@ -39,20 +39,22 @@ scripts they support.
 ```bash
 # RHBK + AMQ Streams + S4 → in-cluster operator → CostManagementServiceConfig → pytest
 IMG=quay.io/<you>/koku-service-operator:<tag> \
-  ./deploy-test-operator.sh --namespace cost-onprem --deploy-s4
+  ./scripts/deploy-test-operator.sh --namespace cost-onprem --deploy-s4
 ```
 
 ### Infrastructure only, then the operator
 ```bash
 # 1. Deploy Keycloak, Kafka and S4 (no tests)
-./deploy-test-cost-onprem.sh --deploy-s4 --skip-chart-tests --skip-tls
+./scripts/deploy-test-cost-onprem.sh --deploy-s4 --skip-chart-tests --skip-tls
 
-# 2. Deploy the operator and apply the CostManagementServiceConfig
-#    (see docs/development/clusterbot-operator-pytest.md)
-./deploy-incluster.sh
+# 2. Deploy the operator into the target namespace
+IMG=quay.io/<you>/koku-service-operator:<tag> ./scripts/deploy-incluster.sh cost-onprem
 
-# 3. Validate the deployment
-NAMESPACE=cost-onprem ./run-pytest.sh
+# 3. Apply the CostManagementServiceConfig and wait for Available=True
+#    (procedure: docs/development/clusterbot-operator-pytest.md)
+
+# 4. Validate the deployment
+NAMESPACE=cost-onprem ./scripts/run-pytest.sh
 ```
 
 ## 📖 Script Documentation
