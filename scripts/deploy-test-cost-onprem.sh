@@ -27,11 +27,9 @@ set -euo pipefail
 #   --skip-kafka              Skip Kafka/AMQ Streams deployment
 #   --skip-helm               Accepted for compatibility; this script no longer installs a Helm chart
 #   --skip-tls                Skip TLS certificate setup
-#   --skip-image-override     Skip creating custom values file for image override
 #   --deploy-s4               Deploy S4 (Super Simple Storage Service) for S3-compatible storage
 #   --s4-namespace NAME       S4 deployment namespace (default: s4-test)
 #   --namespace NAME          Target namespace (default: cost-onprem)
-#   --image-tag TAG           Custom image tag for cost-onprem-ocp-backend services
 #
 #   Test options:
 #   --iqe-marker EXPR         Pytest marker for IQE tests (default: cost_ocp_on_prem)
@@ -955,10 +953,6 @@ main() {
                 ;;
             --namespace)
                 NAMESPACE="$2"
-                shift 2
-                ;;
-            --image-tag)
-                IMAGE_TAG="$2"
                 shift 2
                 ;;
             --verbose)
