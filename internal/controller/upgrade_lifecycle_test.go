@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,11 +24,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cost "github.com/project-koku/koku-service-operator/api/v1alpha1"
 	"github.com/project-koku/koku-service-operator/internal/release"
@@ -586,6 +590,13 @@ func TestUpgradeFollowsOperatorWithoutChangingGeneration(t *testing.T) {
 // upgrade decisions: it acknowledges current replica specs and Job results.
 func lifecyclePlatform(t *testing.T) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client) {
 	t.Helper()
+	return lifecyclePlatformWithClient(t, fakeClientPreservingStatus)
+}
+
+// lifecyclePlatformWithClient is lifecyclePlatform with a caller-chosen fake
+// client, for tests that drive the real Reconcile (the CMSC stored in the client).
+func lifecyclePlatformWithClient(t *testing.T, newClient func(*runtime.Scheme, ...client.Object) client.Client) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client) {
+	t.Helper()
 	r, cfg, _ := upgradeFixture(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"keys":[{"kty":"RSA","kid":"test"}]}`))
@@ -601,7 +612,7 @@ func lifecyclePlatform(t *testing.T) (*CostManagementServiceConfigReconciler, *c
 	cfg.Spec.ObjectStorage.Buckets.Koku = "test-bucket"
 	cfg.Spec.Kafka.BootstrapServers = "127.0.0.1:1"
 	cfg.Status.Upgrade = cost.UpgradeStatus{}
-	c := fakeClientPreservingStatus(r.Scheme)
+	c := newClient(r.Scheme)
 	r.Client = c
 	r.APIReader = c
 	for _, secret := range []*corev1.Secret{
@@ -1415,5 +1426,869 @@ func TestRuntimeConfigEditRollsWithoutMaintenance(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("runtime-only edit was not rolled out to application workloads")
+	}
+}
+
+// closedLoopbackPort returns a loopback TCP port nothing listens on, so the
+// operator's external-database TCP probe fails fast and deterministically.
+func closedLoopbackPort(t *testing.T) int32 {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := int32(listener.Addr().(*net.TCPAddr).Port)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+// COST-8548 (OP-E2E-007): the database endpoint is an infrastructure pointer,
+// not a migration input. Pointing the CR at an unreachable external database
+// must be reported as a dependency failure on the serving revision. It must not
+// plan an upgrade operation (which would quiesce Koku at zero replicas and keep
+// retrying) — and restoring the endpoint must return straight to Ready.
+func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	installed := cfg.Status.Upgrade.Installed.ID
+	originalHost, originalPort := cfg.Spec.Database.Host, cfg.Spec.Database.Port
+
+	cfg.Spec.Database.Host = "127.0.0.1"
+	cfg.Spec.Database.Port = closedLoopbackPort(t)
+	// upgradeFixture stubs every dependency as reachable. Make only the injected
+	// endpoint unreachable so the original (restored) host still probes healthy.
+	unreachable := net.JoinHostPort(cfg.Spec.Database.Host, strconv.Itoa(int(cfg.Spec.Database.Port)))
+	r.dependencyProbe = func(addr string, _ time.Duration) error {
+		if addr == unreachable {
+			return errors.New("connection refused")
+		}
+		return nil
+	}
+	cfg.Generation++
+	for pass := range 5 {
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		if cfg.Status.Upgrade.Operation != nil {
+			t.Fatalf("pass %d: a database endpoint change planned an upgrade operation in stage %s", pass, cfg.Status.Upgrade.Operation.Stage)
+		}
+	}
+	if cfg.Status.Upgrade.Installed.ID != installed {
+		t.Fatal("database endpoint change replaced the installed application revision")
+	}
+	database := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionDatabaseReady)
+	if database == nil || database.Status != metav1.ConditionFalse || database.Reason != reasonDatabaseUnreachable {
+		t.Fatalf("unreachable external database must set DatabaseReady=False/DatabaseUnreachable: %+v", database)
+	}
+	for _, want := range []struct {
+		conditionType string
+		status        metav1.ConditionStatus
+		reason        string
+	}{
+		{cost.ConditionAvailable, metav1.ConditionFalse, "DependencyNotReady"},
+		{cost.ConditionDegraded, metav1.ConditionTrue, "DependencyUnreachable"},
+	} {
+		got := apimeta.FindStatusCondition(cfg.Status.Conditions, want.conditionType)
+		if got == nil || got.Status != want.status || got.Reason != want.reason {
+			t.Fatalf("%s = %+v, want %s/%s", want.conditionType, got, want.status, want.reason)
+		}
+	}
+	if cfg.Status.Phase == cost.PhaseReady {
+		t.Fatal("an unreachable database must not report Ready")
+	}
+	if schemaCond := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionSchemaUpToDate); schemaCond != nil && schemaCond.Reason == "MigrationPending" {
+		t.Fatalf("database endpoint change marked the schema as pending migration: %+v", schemaCond)
+	}
+	deployment := &appsv1.Deployment{}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, deployment); err != nil {
+		t.Fatal(err)
+	}
+	if deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == 0 {
+		t.Fatal("database endpoint change quiesced koku-api for a migration that should not run")
+	}
+
+	// Restoring the original endpoint (what OP-E2E-007's restore() does) must
+	// return to Ready without any recovery request.
+	cfg.Spec.Database.Host, cfg.Spec.Database.Port = originalHost, originalPort
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, "", func() bool { return cfg.Status.Phase == cost.PhaseReady })
+	if cfg.Status.Upgrade.Operation != nil || cfg.Status.Upgrade.Installed.ID != installed {
+		t.Fatal("restoring the database endpoint left an upgrade operation behind")
+	}
+	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) {
+		t.Fatal("Available must be True after restoring the database endpoint")
+	}
+	if cfg.Status.ObservedGeneration != cfg.Generation {
+		t.Fatalf("restored database endpoint: observedGeneration = %d, want generation %d", cfg.Status.ObservedGeneration, cfg.Generation)
+	}
+}
+
+// Contrast for the test above: an application image change still plans a
+// quiesced migration upgrade.
+func TestImageChangeStillPlansMigrationUpgrade(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	cfg.Spec.CostManagement.API.Image.Tag = "v-next"
+	cfg.Generation++
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	op := cfg.Status.Upgrade.Operation
+	if op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("an image change must plan a Quiescing upgrade, got %v", op != nil)
+	}
+	if schemaCond := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionSchemaUpToDate); schemaCond == nil || schemaCond.Status != metav1.ConditionFalse || schemaCond.Reason != "MigrationPending" {
+		t.Fatalf("an image change must mark SchemaUpToDate=False/MigrationPending: %+v", schemaCond)
+	}
+}
+
+// COST-8548 (OP-E2E-005b): a downgrade whose migration fails follows the
+// COST-7693 contract. The failure is surfaced as UpgradeFailed/RecoveryRequired
+// with Koku held at zero replicas, ResumePrevious serves the source again, and a
+// bound Retry of the (restored) source spec clears the hold back to a clean Ready.
+func TestFailedDowngradeFollowsRecoveryContractBackToReady(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	sourceTag := cfg.Spec.CostManagement.API.Image.Tag
+	sourceImage := cfg.Status.Upgrade.Installed.Images["koku"]
+	getAPI := func() *appsv1.Deployment {
+		d := &appsv1.Deployment{}
+		if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	cfg.Spec.CostManagement.API.Image.Tag = "downgrade"
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, ":downgrade", func() bool {
+		return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageRecoveryRequired
+	})
+	op := cfg.Status.Upgrade.Operation
+	for _, want := range []struct {
+		conditionType string
+		status        metav1.ConditionStatus
+		reason        string
+	}{
+		{cost.ConditionUpgradeFailed, metav1.ConditionTrue, "UpgradeFailed"},
+		{cost.ConditionRecoveryRequired, metav1.ConditionTrue, "RecoveryRequired"},
+		{cost.ConditionAvailable, metav1.ConditionFalse, cost.UpgradeStageRecoveryRequired},
+		{cost.ConditionDegraded, metav1.ConditionTrue, "UpgradeFailed"},
+	} {
+		got := apimeta.FindStatusCondition(cfg.Status.Conditions, want.conditionType)
+		if got == nil || got.Status != want.status || got.Reason != want.reason {
+			t.Fatalf("%s = %+v, want %s/%s", want.conditionType, got, want.status, want.reason)
+		}
+	}
+	if cfg.Status.Phase != cost.PhaseDegraded || !op.SchemaMutationPossible {
+		t.Fatalf("failed migration must be Degraded with schema risk recorded: phase=%s op=%+v", cfg.Status.Phase, op)
+	}
+	if api := getAPI(); api.Spec.Replicas == nil || *api.Spec.Replicas != 0 {
+		t.Fatalf("koku-api must be held at zero replicas while recovery is required: %v", api.Spec.Replicas)
+	} else if got := api.Spec.Template.Spec.Containers[0].Image; got != op.Target.Images["koku"] {
+		// Documented hold: failed target images are retained on stopped Deployments;
+		// the source revision lives in the operation journal for ResumePrevious.
+		t.Fatalf("held koku-api image = %q, want the retained target image %q", got, op.Target.Images["koku"])
+	}
+	if op.Source == nil || op.Source.Images["koku"] != sourceImage {
+		t.Fatal("the operation journal must retain the source revision for ResumePrevious")
+	}
+
+	cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: op.ID, RequestID: "resume-source", Action: cost.RecoveryResumePrevious}
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageRolledBack
+	})
+	if api := getAPI(); api.Spec.Template.Spec.Containers[0].Image != sourceImage || api.Spec.Replicas == nil || *api.Spec.Replicas == 0 {
+		t.Fatal("ResumePrevious must serve the source image again")
+	}
+	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) || !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionUpgradeFailed) {
+		t.Fatal("RolledBack must serve (Available=True) while still reporting the failed target")
+	}
+
+	// RolledBack is a hold, not Ready: reverting the image alone never clears it.
+	cfg.Spec.CostManagement.API.Image.Tag = sourceTag
+	cfg.Generation++
+	for range 3 {
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfg.Status.Upgrade.Operation == nil || cfg.Status.Upgrade.Operation.Stage != cost.UpgradeStageRolledBack {
+		t.Fatal("restoring the source image alone must not clear the rollback hold")
+	}
+
+	// A bound Retry of the restored source spec closes the operation.
+	cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: cfg.Status.Upgrade.Operation.ID, RequestID: "clear-hold", Action: cost.RecoveryRetry}
+	cfg.Generation++
+	driveLifecycle(t, r, cfg, c, "", func() bool { return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil })
+	if cfg.Status.Upgrade.Installed.Images["koku"] != sourceImage {
+		t.Fatalf("installed koku image = %q, want source %q", cfg.Status.Upgrade.Installed.Images["koku"], sourceImage)
+	}
+	for _, want := range []struct {
+		conditionType string
+		status        metav1.ConditionStatus
+	}{
+		{cost.ConditionAvailable, metav1.ConditionTrue},
+		{cost.ConditionSchemaUpToDate, metav1.ConditionTrue},
+		{cost.ConditionUpgradeFailed, metav1.ConditionFalse},
+		{cost.ConditionRecoveryRequired, metav1.ConditionFalse},
+	} {
+		got := apimeta.FindStatusCondition(cfg.Status.Conditions, want.conditionType)
+		if got == nil || got.Status != want.status {
+			t.Fatalf("after recovery %s = %+v, want %s", want.conditionType, got, want.status)
+		}
+	}
+	if api := getAPI(); api.Spec.Template.Spec.Containers[0].Image != sourceImage || api.Spec.Replicas == nil || *api.Spec.Replicas == 0 {
+		t.Fatal("koku-api must serve the source image after recovery")
+	}
+	if cfg.Status.ObservedGeneration != cfg.Generation {
+		t.Fatalf("recovered CMSC: observedGeneration = %d, want generation %d", cfg.Status.ObservedGeneration, cfg.Generation)
+	}
+}
+
+// The fake client never assigns metadata.uid, so UID comparisons cannot tell a
+// recreated Job from the original. Stamp a marker on the existing Jobs instead:
+// a recreated Job is built from the desired template and never carries it.
+const receiptMarker = "test.koku/original-receipt"
+
+func stampJobReceipts(t *testing.T, c client.Client, namespace string) []string {
+	t.Helper()
+	jobs := &batchv1.JobList{}
+	if err := c.List(context.Background(), jobs, client.InNamespace(namespace)); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(jobs.Items))
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		if job.Annotations == nil {
+			job.Annotations = map[string]string{}
+		}
+		job.Annotations[receiptMarker] = "true"
+		if err := c.Update(context.Background(), job); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, job.Name)
+	}
+	return names
+}
+
+func isOriginalReceipt(t *testing.T, c client.Client, namespace, name string) bool {
+	t.Helper()
+	return getMigrationJob(t, c, namespace, name).Annotations[receiptMarker] == "true"
+}
+
+// COST-8548: deleting a completed migration Job (the receipt) from a Ready CR
+// that has no operation is the controller-driven way to force a replay of the
+// idempotent migrations, for example after restoring the database from an older
+// snapshot. The replay is a quiesced operation: it is planned before any child
+// write, the applications are stopped before the Job is recreated, and the CR is
+// only Ready again after the Job has been recreated and the rollout completes.
+// docs/design/application-upgrades.md documents exactly this behavior.
+func TestDeletedMigrationReceiptPlansQuiescedReplay(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	installed := cfg.Status.Upgrade.Installed.ID
+	name := resources.NameKokuMigration(cfg)
+	stampJobReceipts(t, c, cfg.Namespace)
+	receipt := getMigrationJob(t, c, cfg.Namespace, name)
+	api := func() *appsv1.Deployment {
+		d := &appsv1.Deployment{}
+		if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas == 0 {
+		t.Fatal("precondition: koku-api must be serving before the receipt is deleted")
+	}
+
+	if err := c.Delete(context.Background(), receipt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	op := cfg.Status.Upgrade.Operation
+	if op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("a deleted migration receipt must plan a Quiescing operation, got %+v", op)
+	}
+	if op.Source == nil || op.Source.ID != installed || op.Target.ID != installed {
+		t.Fatalf("the replay must keep the installed revision as source and target: %+v", op)
+	}
+	pending := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionSchemaUpToDate)
+	if pending == nil || pending.Status != metav1.ConditionFalse || pending.Reason != "MigrationPending" {
+		t.Fatalf("SchemaUpToDate = %+v, want False/MigrationPending", pending)
+	}
+	if cfg.Status.Phase != cost.PhaseProgressing {
+		t.Fatalf("phase = %q, want Progressing while the replay is pending", cfg.Status.Phase)
+	}
+	if jobExists(c, cfg.Namespace, name) {
+		t.Fatal("the migration Job was recreated in the planning pass, before any quiescence")
+	}
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas == 0 {
+		t.Fatal("planning must not change any child resource")
+	}
+
+	// Let the platform acknowledge each pass; stop on the first pass where the
+	// Job exists. It must not be created before the applications are stopped.
+	driveLifecycle(t, r, cfg, c, "", func() bool { return jobExists(c, cfg.Namespace, name) })
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas != 0 {
+		t.Fatalf("koku-api must be at zero replicas when the replay Job is recreated: %v", d.Spec.Replicas)
+	}
+	if cfg.Status.Phase == cost.PhaseReady || apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) {
+		t.Fatal("a stopped stack must not report Ready/Available during the replay")
+	}
+	if isOriginalReceipt(t, c, cfg.Namespace, name) {
+		t.Fatal("the replay Job must be a new object, not the deleted receipt")
+	}
+
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+	})
+	if d := api(); d.Spec.Replicas == nil || *d.Spec.Replicas == 0 {
+		t.Fatal("koku-api must serve again once the replay completes")
+	}
+	if cfg.Status.Upgrade.Installed.ID != installed {
+		t.Fatal("a receipt replay must not change the installed application revision")
+	}
+}
+
+// COST-8548: after the database host/port left the migration identity, a CR
+// that still stores the old-style identity sees one quiesced operation (the
+// stored Installed.Migrations differ from the freshly computed ones). The live
+// Job is compared by its own execution identity, which matches, so the existing
+// completed Job is accepted and NOT recreated: the one-time effect is a
+// maintenance window, not a migration re-run.
+func TestStaleStoredMigrationIdentityPlansOperationWithoutRecreatingJobs(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	receipts := stampJobReceipts(t, c, cfg.Namespace)
+	if len(receipts) == 0 {
+		t.Fatal("precondition: migration receipts must exist")
+	}
+	fresh := cfg.Status.Upgrade.Installed.Migrations
+	stale := map[string]string{}
+	for job := range fresh {
+		stale[job] = "identity-from-a-build-that-hashed-the-database-host"
+	}
+	cfg.Status.Upgrade.Installed = cfg.Status.Upgrade.Installed.DeepCopy()
+	cfg.Status.Upgrade.Installed.Migrations = stale
+
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("a stale stored identity must plan one Quiescing operation, got %+v", op)
+	}
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+	})
+	for _, name := range receipts {
+		if !isOriginalReceipt(t, c, cfg.Namespace, name) {
+			t.Fatalf("migration Job %s was recreated; only the stored identity should change", name)
+		}
+	}
+	if !reflect.DeepEqual(cfg.Status.Upgrade.Installed.Migrations, fresh) {
+		t.Fatalf("installed migration identity = %v, want the freshly computed %v", cfg.Status.Upgrade.Installed.Migrations, fresh)
+	}
+	// The identity is now current: no further operation is planned.
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Status.Upgrade.Operation != nil {
+		t.Fatal("the one-time identity refresh planned a second operation")
+	}
+}
+
+// COST-8548 (e2e cmscSettledReason): a settled CMSC — Ready, Available=True, no
+// operation — must always end up with status.observedGeneration equal to the live
+// metadata.generation, otherwise "settled" could never be observed after a spec
+// edit. The upgrade path rewrites the working copy's generation to the operation's
+// TargetGeneration, so these cases pin that the ordinary pass always converges it.
+func TestSettledStatusObservesLiveGeneration(t *testing.T) {
+	settled := func(cfg *cost.CostManagementServiceConfig) bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil &&
+			apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable)
+	}
+	assertObserved := func(t *testing.T, cfg *cost.CostManagementServiceConfig, when string) {
+		t.Helper()
+		if !settled(cfg) {
+			t.Fatalf("%s: precondition: CMSC is not settled: phase=%s op=%v", when, cfg.Status.Phase, cfg.Status.Upgrade.Operation)
+		}
+		if cfg.Status.ObservedGeneration != cfg.Generation {
+			t.Fatalf("%s: settled CMSC has observedGeneration %d, want generation %d", when, cfg.Status.ObservedGeneration, cfg.Generation)
+		}
+	}
+	start := func(t *testing.T) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client) {
+		t.Helper()
+		r, cfg, c := lifecyclePlatform(t)
+		cfg.Generation = 1
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) && cfg.Status.Upgrade.Installed != nil })
+		assertObserved(t, cfg, "initial install")
+		return r, cfg, c
+	}
+
+	t.Run("spec edit that is not an application revision change", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.Auth.Keycloak.IssuerURL = cfg.Spec.Auth.Keycloak.URL + "/realms/other"
+		cfg.Spec.CostManagement.DataRetentionMonths = 7
+		cfg.Generation++
+		if cfg.Status.ObservedGeneration == cfg.Generation {
+			t.Fatal("precondition: the edit must leave observedGeneration behind")
+		}
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Status.Upgrade.Operation != nil {
+			t.Fatalf("a non-revision edit planned an operation: %+v", cfg.Status.Upgrade.Operation.Stage)
+		}
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		assertObserved(t, cfg, "after a non-revision edit")
+	})
+
+	t.Run("completed upgrade", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.CostManagement.API.Image.Tag = "v2"
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool {
+			return settled(cfg) && cfg.Status.Upgrade.Installed.Images["koku"] == "quay.io/test/koku:v2"
+		})
+		assertObserved(t, cfg, "after a completed upgrade")
+	})
+
+	t.Run("spec edited while an operation runs converges on the next ordinary pass", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.CostManagement.API.Image.Tag = "v2"
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool {
+			return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageMigrating
+		})
+		// A non-revision edit made while the frozen operation executes.
+		cfg.Spec.CostManagement.DataRetentionMonths = 8
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		observed := cfg.Status.ObservedGeneration
+		if observed > cfg.Generation {
+			t.Fatalf("observedGeneration %d is ahead of generation %d", observed, cfg.Generation)
+		}
+		t.Logf("operation closed with observedGeneration %d, generation %d", observed, cfg.Generation)
+		// Whether or not the completing pass observed the live generation, the very
+		// next ordinary pass records it (reconcileStack stamps it before any phase
+		// runs), and the CMSC then settles on it.
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Status.Upgrade.Operation != nil || cfg.Status.ObservedGeneration != cfg.Generation {
+			t.Fatalf("next ordinary pass: op=%v observedGeneration=%d, want none and %d", cfg.Status.Upgrade.Operation, cfg.Status.ObservedGeneration, cfg.Generation)
+		}
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		assertObserved(t, cfg, "after the ordinary pass settled")
+	})
+
+	t.Run("failed downgrade recovered by a bound retry", func(t *testing.T) {
+		r, cfg, c := start(t)
+		cfg.Spec.CostManagement.API.Image.Tag = "downgrade"
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, ":downgrade", func() bool {
+			return cfg.Status.Upgrade.Operation != nil && cfg.Status.Upgrade.Operation.Stage == cost.UpgradeStageRecoveryRequired
+		})
+		cfg.Spec.CostManagement.API.Image.Tag = "v1"
+		cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: cfg.Status.Upgrade.Operation.ID, RequestID: "clear-hold", Action: cost.RecoveryRetry}
+		cfg.Generation++
+		driveLifecycle(t, r, cfg, c, "", func() bool { return settled(cfg) })
+		assertObserved(t, cfg, "after a bound retry")
+	})
+}
+
+// childSnapshot records resourceVersion per object so a pass that writes any
+// operator-managed child (even a no-op Update) is detected.
+func childSnapshot(t *testing.T, c client.Client, namespace string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, list := range []client.ObjectList{
+		&appsv1.DeploymentList{}, &appsv1.StatefulSetList{}, &batchv1.JobList{}, &batchv1.CronJobList{},
+		&corev1.ConfigMapList{}, &corev1.ServiceList{}, &corev1.SecretList{}, &corev1.ServiceAccountList{},
+	} {
+		if err := c.List(context.Background(), list, client.InNamespace(namespace)); err != nil {
+			t.Fatal(err)
+		}
+		items, err := apimeta.ExtractList(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			obj := item.(client.Object)
+			out[fmt.Sprintf("%T/%s", obj, obj.GetName())] = obj.GetResourceVersion()
+		}
+	}
+	return out
+}
+
+// COST-8548: the operator-assisted snapshot-restore order documented in
+// docs/design/application-upgrades.md: pause -> stop writers by hand -> restore
+// the database (outside the operator) -> delete the migration receipts -> resume.
+// While paused the operator writes nothing and does not revert the manual stop;
+// the first pass after resume only PLANS the quiesced replay (no child write), so
+// nothing scales the applications back up or touches the restored schema before
+// the replay, and the migration Job is recreated only while the applications are
+// still at zero.
+func TestPausedRestoreResumePlansQuiescedReplayBeforeAnyChildWrite(t *testing.T) {
+	r, cfg, c := lifecyclePlatformWithClient(t, func(scheme *runtime.Scheme, _ ...client.Object) client.Client {
+		return fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithStatusSubresource(&cost.CostManagementServiceConfig{}, &appsv1.Deployment{}, &appsv1.StatefulSet{}).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
+					return applyAsCreateOrUpdate(ctx, c, obj)
+				},
+			}).Build()
+	})
+	// A scheduled writer: the Keycloak sync CronJob.
+	cfg.Spec.RBAC.KeycloakSync = cost.KeycloakSyncSpec{Enabled: true, ClientSecretRef: cost.SecretKeyRef{Name: "kc-sync", Key: "client-secret"}}
+	if err := c.Create(context.Background(), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kc-sync", Namespace: cfg.Namespace}, Data: map[string][]byte{"client-secret": []byte("secret")}}); err != nil {
+		t.Fatal(err)
+	}
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	installed := cfg.Status.Upgrade.Installed.ID
+	name := resources.NameKokuMigration(cfg)
+	stampJobReceipts(t, c, cfg.Namespace)
+	key := client.ObjectKey{Namespace: cfg.Namespace, Name: cfg.Name}
+
+	// The CR as the API server holds it, then paused (step 1).
+	stored := cfg.DeepCopy()
+	stored.ResourceVersion = ""
+	stored.Finalizers = []string{finalizerName}
+	stored.Annotations = map[string]string{pauseAnnotation: annotationTrue}
+	if err := c.Create(context.Background(), stored); err != nil {
+		t.Fatal(err)
+	}
+	reconcileStored := func() {
+		t.Helper()
+		if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPaused := func(paused bool) {
+		t.Helper()
+		live := &cost.CostManagementServiceConfig{}
+		if err := c.Get(context.Background(), key, live); err != nil {
+			t.Fatal(err)
+		}
+		if paused {
+			live.Annotations = map[string]string{pauseAnnotation: annotationTrue}
+		} else {
+			live.Annotations = nil
+		}
+		if err := c.Update(context.Background(), live); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcileStored()
+
+	// Step 2: stop the writers by hand — every operator-managed application
+	// Deployment, and every operator-managed CronJob.
+	deployments := &appsv1.DeploymentList{}
+	if err := c.List(context.Background(), deployments, client.InNamespace(cfg.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	stopped := 0
+	serving := map[string]int32{}
+	for i := range deployments.Items {
+		d := &deployments.Items[i]
+		if d.Labels["app.kubernetes.io/component"] == componentCache {
+			continue
+		}
+		if d.Spec.Replicas != nil {
+			serving[d.Name] = *d.Spec.Replicas
+		}
+		d.Spec.Replicas = new(int32(0))
+		if err := c.Update(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+		markDeploymentReady(t, c, cfg.Namespace, d.Name)
+		stopped++
+	}
+	cronjobs := &batchv1.CronJobList{}
+	if err := c.List(context.Background(), cronjobs, client.InNamespace(cfg.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range cronjobs.Items {
+		cronjobs.Items[i].Spec.Suspend = new(true)
+		if err := c.Update(context.Background(), &cronjobs.Items[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stopped == 0 {
+		t.Fatal("precondition: no application Deployments were stopped")
+	}
+	// Step 3 happens outside the operator. Step 4: delete the receipts.
+	jobs := &batchv1.JobList{}
+	if err := c.List(context.Background(), jobs, client.InNamespace(cfg.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range jobs.Items {
+		if err := c.Delete(context.Background(), &jobs.Items[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Paused: repeated passes write no child, do not revert the stop, plan nothing.
+	before := childSnapshot(t, c, cfg.Namespace)
+	for range 3 {
+		reconcileStored()
+	}
+	if !reflect.DeepEqual(before, childSnapshot(t, c, cfg.Namespace)) {
+		t.Fatal("a paused CMSC wrote or recreated a child resource")
+	}
+	paused := &cost.CostManagementServiceConfig{}
+	if err := c.Get(context.Background(), key, paused); err != nil {
+		t.Fatal(err)
+	}
+	if !apimeta.IsStatusConditionTrue(paused.Status.Conditions, cost.ConditionPaused) || paused.Status.Upgrade.Operation != nil {
+		t.Fatalf("paused CMSC must report Paused and plan nothing: op=%v", paused.Status.Upgrade.Operation)
+	}
+
+	// Step 5: resume. The first pass plans the replay and writes no child.
+	setPaused(false)
+	before = childSnapshot(t, c, cfg.Namespace)
+	reconcileStored()
+	resumed := &cost.CostManagementServiceConfig{}
+	if err := c.Get(context.Background(), key, resumed); err != nil {
+		t.Fatal(err)
+	}
+	op := resumed.Status.Upgrade.Operation
+	if op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("the first pass after resume must plan a Quiescing operation, got %+v", op)
+	}
+	pending := apimeta.FindStatusCondition(resumed.Status.Conditions, cost.ConditionSchemaUpToDate)
+	if pending == nil || pending.Status != metav1.ConditionFalse || pending.Reason != "MigrationPending" {
+		t.Fatalf("SchemaUpToDate = %+v, want False/MigrationPending", pending)
+	}
+	if !reflect.DeepEqual(before, childSnapshot(t, c, cfg.Namespace)) {
+		t.Fatal("the planning pass wrote or recreated a child resource before the replay was journaled")
+	}
+	if apimeta.IsStatusConditionTrue(resumed.Status.Conditions, cost.ConditionPaused) {
+		t.Fatal("Paused must be cleared on resume")
+	}
+
+	// Continue from the persisted status: the Job comes back only with the
+	// applications still at zero and the schedules still suspended.
+	resumed.DeepCopyInto(cfg)
+	driveLifecycle(t, r, cfg, c, "", func() bool { return jobExists(c, cfg.Namespace, name) })
+	assertWritersStopped := func(when string) {
+		t.Helper()
+		if err := c.List(context.Background(), deployments, client.InNamespace(cfg.Namespace)); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range deployments.Items {
+			if d.Labels["app.kubernetes.io/component"] == componentCache {
+				continue
+			}
+			if d.Spec.Replicas == nil || *d.Spec.Replicas != 0 {
+				t.Fatalf("%s: %s is not at zero replicas", when, d.Name)
+			}
+		}
+		if err := c.List(context.Background(), cronjobs, client.InNamespace(cfg.Namespace)); err != nil {
+			t.Fatal(err)
+		}
+		for _, j := range cronjobs.Items {
+			if j.Spec.Suspend == nil || !*j.Spec.Suspend {
+				t.Fatalf("%s: CronJob %s is not suspended", when, j.Name)
+			}
+		}
+	}
+	assertWritersStopped("when the replay Job was recreated")
+	if isOriginalReceipt(t, c, cfg.Namespace, name) {
+		t.Fatal("the replay Job must be a new object")
+	}
+
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+	})
+	if cfg.Status.Upgrade.Installed.ID != installed {
+		t.Fatal("the replay must not change the installed application revision")
+	}
+	if err := c.List(context.Background(), deployments, client.InNamespace(cfg.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range deployments.Items {
+		if want, ok := serving[d.Name]; ok && (d.Spec.Replicas == nil || *d.Spec.Replicas != want) {
+			t.Fatalf("%s replicas = %v, want its pre-maintenance %d after the replay", d.Name, d.Spec.Replicas, want)
+		}
+	}
+	if err := c.List(context.Background(), cronjobs, client.InNamespace(cfg.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	if len(cronjobs.Items) == 0 {
+		t.Fatal("precondition: the stack must have operator-managed CronJobs")
+	}
+	for _, j := range cronjobs.Items {
+		if j.Spec.Suspend != nil && *j.Spec.Suspend {
+			t.Fatalf("CronJob %s is still suspended after the replay", j.Name)
+		}
+	}
+	serves := 0
+	for _, want := range serving {
+		if want > 0 {
+			serves++
+		}
+	}
+	if serves == 0 {
+		t.Fatal("precondition: some application Deployment must have been serving before maintenance")
+	}
+}
+
+// COST-8548: a Retry that is not image-only (schema mutation was possible)
+// drains the applications first (Recovering -> Quiescing -> Migrating), but the
+// migration step only recreates Jobs that are failed, missing or whose execution
+// identity changed. Completed, matching receipts are kept: Retry is not a
+// guaranteed migration replay. docs/design/application-upgrades.md relies on this.
+func TestRetryAfterSchemaRiskDrainsButKeepsCompletedMatchingReceipts(t *testing.T) {
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	receipts := stampJobReceipts(t, c, cfg.Namespace)
+	installed := cfg.Status.Upgrade.Installed
+	cfg.Status.Upgrade.Operation = &cost.UpgradeOperation{
+		ID: "held-after-schema-risk", TargetGeneration: cfg.Generation, Source: installed.DeepCopy(), Target: *installed.DeepCopy(),
+		Stage: cost.UpgradeStageRecoveryRequired, SchemaMutationPossible: true, StartedAt: metav1.Now(), StageStartedAt: metav1.Now(),
+	}
+	cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: "held-after-schema-risk", RequestID: "retry-1", Action: cost.RecoveryRetry}
+	cfg.Generation++
+
+	seen := map[string]bool{}
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		if op := cfg.Status.Upgrade.Operation; op != nil {
+			seen[op.Stage] = true
+			if op.RecoveryImageOnly {
+				t.Fatal("a Retry after recorded schema risk must not be image-only")
+			}
+		}
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+	})
+	for _, stage := range []string{cost.UpgradeStageRecovering, cost.UpgradeStageQuiescing, cost.UpgradeStageMigrating} {
+		if !seen[stage] {
+			t.Fatalf("Retry did not pass through %s (saw %v)", stage, seen)
+		}
+	}
+	for _, name := range receipts {
+		if !isOriginalReceipt(t, c, cfg.Namespace, name) {
+			t.Fatalf("Retry recreated completed, matching migration Job %s", name)
+		}
+	}
+}
+
+// COST-8548: for a HELD operation the receipt-deletion shortcut alone does
+// nothing (reconcile routes to advanceUpgrade, not to the receipt check); the
+// replay needs an operation-bound Retry submitted after the completed Jobs are
+// deleted. With the Jobs deleted the Retry is not image-only (a missing receipt
+// forces a refresh), so it drains, passes Quiescing/Migrating and recreates the
+// Jobs. The contrast: the same held operation with the receipts still in place
+// is image-only and replays nothing. docs/design/application-upgrades.md.
+func TestHeldOperationBoundRetryAfterReceiptDeletionReplaysMigration(t *testing.T) {
+	for _, stage := range []string{cost.UpgradeStageRecoveryRequired, cost.UpgradeStageRolledBack} {
+		hold := func(t *testing.T) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client, []string) {
+			t.Helper()
+			r, cfg, c := lifecyclePlatform(t)
+			driveLifecycle(t, r, cfg, c, "", func() bool {
+				return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+			})
+			receipts := stampJobReceipts(t, c, cfg.Namespace)
+			if len(receipts) == 0 {
+				t.Fatal("precondition: migration receipts must exist")
+			}
+			installed := cfg.Status.Upgrade.Installed
+			// No schema mutation recorded and identical source/target migration
+			// identities: exactly the case where an image-only Retry skips the replay.
+			cfg.Status.Upgrade.Operation = &cost.UpgradeOperation{
+				ID: "held", TargetGeneration: cfg.Generation, Source: installed.DeepCopy(), Target: *installed.DeepCopy(),
+				Stage: stage, StartedAt: metav1.Now(), StageStartedAt: metav1.Now(),
+			}
+			return r, cfg, c, receipts
+		}
+		retry := func(cfg *cost.CostManagementServiceConfig) {
+			cfg.Spec.Upgrade.Recovery = &cost.UpgradeRecoveryRequest{OperationID: "held", RequestID: "retry-1", Action: cost.RecoveryRetry}
+			cfg.Generation++
+		}
+
+		t.Run(stage+"/receipts kept: image-only, nothing replays", func(t *testing.T) {
+			r, cfg, c, receipts := hold(t)
+			retry(cfg)
+			if _, err := r.reconcile(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != cost.UpgradeStageRollingOut || !op.RecoveryImageOnly {
+				t.Fatalf("Retry with matching receipts must be image-only, going straight to RollingOut: %+v", op)
+			}
+			driveLifecycle(t, r, cfg, c, "", func() bool {
+				return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+			})
+			for _, name := range receipts {
+				if !isOriginalReceipt(t, c, cfg.Namespace, name) {
+					t.Fatalf("image-only Retry recreated migration Job %s", name)
+				}
+			}
+		})
+
+		t.Run(stage+"/receipts deleted: bound Retry replays", func(t *testing.T) {
+			r, cfg, c, receipts := hold(t)
+			// Deleting the receipts alone leaves the operation held and replays nothing.
+			for _, name := range receipts {
+				if err := c.Delete(context.Background(), getMigrationJob(t, c, cfg.Namespace, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 3 {
+				if _, err := r.reconcile(context.Background(), cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != stage {
+				t.Fatalf("receipt deletion alone must leave the held operation in %s: %+v", stage, op)
+			}
+			for _, name := range receipts {
+				if jobExists(c, cfg.Namespace, name) {
+					t.Fatalf("migration Job %s was recreated without a bound Retry", name)
+				}
+			}
+
+			retry(cfg)
+			seen := map[string]bool{}
+			driveLifecycle(t, r, cfg, c, "", func() bool {
+				if op := cfg.Status.Upgrade.Operation; op != nil {
+					seen[op.Stage] = true
+					if op.RecoveryImageOnly {
+						t.Fatal("a Retry after the receipts were deleted must not be image-only")
+					}
+				}
+				return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
+			})
+			for _, want := range []string{cost.UpgradeStageRecovering, cost.UpgradeStageQuiescing, cost.UpgradeStageMigrating} {
+				if !seen[want] {
+					t.Fatalf("Retry did not pass through %s (saw %v)", want, seen)
+				}
+			}
+			for _, name := range receipts {
+				if isOriginalReceipt(t, c, cfg.Namespace, name) {
+					t.Fatalf("migration Job %s was not recreated", name)
+				}
+			}
+		})
 	}
 }

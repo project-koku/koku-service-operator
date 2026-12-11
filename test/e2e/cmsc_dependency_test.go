@@ -32,7 +32,13 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 	})
 
 	// OP-E2E-007 — external DB probe failure (BYOI validation path).
+	// The database host/port is runtime-only for the migration execution identity
+	// (COST-8548, internal/resources/migration_identity.go), so this injection is a
+	// pure dependency failure: no upgrade operation is planned, koku-api keeps
+	// serving at its replica count, and restoring the spec returns to Ready with
+	// no recovery request.
 	It("OP-E2E-007: database failure sets DatabaseReady=False", func() {
+		apiReplicas := deploymentReplicas(kokuAPIDeploymentName())
 		restore := injectExternalDatabaseUnreachable()
 		defer func() {
 			restore()
@@ -49,10 +55,14 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 			"DatabaseUnreachable",
 		)
 		waitCMSCBlockingDependencyFailure(cmscDependencyWait)
+		assertNoUpgradeOperationPlanned(cmscPlanSettleWait, apiReplicas)
 	})
 
-	// OP-E2E-008 — external cache probe failure.
+	// OP-E2E-008 — external cache probe failure. The cache host was already
+	// runtime-only, so this never planned an upgrade; it failed after 007 only
+	// because 007 left a dangling migration operation behind (COST-8548).
 	It("OP-E2E-008: cache failure sets CacheReady=False", func() {
+		apiReplicas := deploymentReplicas(kokuAPIDeploymentName())
 		restore := injectExternalCacheUnreachable()
 		defer func() {
 			restore()
@@ -69,6 +79,7 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 			"CacheUnreachable",
 		)
 		waitCMSCBlockingDependencyFailure(cmscDependencyWait)
+		assertNoUpgradeOperationPlanned(cmscPlanSettleWait, apiReplicas)
 	})
 
 })
