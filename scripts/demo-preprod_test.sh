@@ -659,6 +659,11 @@ grep -Fq 'realm-admin' "${ROOT}/scripts/demo-preprod.sh" || {
   echo "FAIL: the demo must store the realm password in a Secret" >&2
   fail=1
 }
+# The password read back from the Secret must reach deploy-rhbk.sh: --reset
+# keeps the Secret and re-provisions the realm user in a child process.
+readback="$(awk '/^if \[\[ -z "\$\{REALM_ADMIN_PASSWORD:-\}" \]\]; then$/,/^fi$/' "${ROOT}/scripts/demo-preprod.sh")"
+assert_contains "$readback" 'get secret "${CR_NAME}-realm-admin"' "read-back block found"
+assert_contains "$readback" "export REALM_ADMIN_PASSWORD" "read-back password is exported to child scripts"
 grep -Fq 'demo_profile_banner' "${ROOT}/scripts/demo-preprod.sh" || {
   echo "FAIL: the demo must print the profile banner" >&2
   fail=1

@@ -838,6 +838,10 @@ if [[ -z "${REALM_ADMIN_PASSWORD:-}" ]]; then
       echo "error: Secret ${NAMESPACE}/${CR_NAME}-realm-admin has an empty password" >&2
       exit 1
     fi
+    # Export it: --reset keeps this Secret but deletes the realm, and the
+    # deploy-rhbk.sh child that re-provisions the realm user must set the same
+    # password, or it falls back to "admin" while the Secret keeps the old one.
+    export REALM_ADMIN_PASSWORD
   fi
   # No Secret: legacy pre-hardening install — the summary notes the legacy default.
 fi
