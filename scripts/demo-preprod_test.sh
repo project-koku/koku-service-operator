@@ -1544,6 +1544,51 @@ chmod +x "${kr}/curl"
 krfail="$(PATH="${kr}:${PATH}" RHBK_INSECURE_TLS=1 delete_keycloak_realm "${kr}/oc" keycloak kubernetes 2>&1)" && krf_rc=0 || krf_rc=$?
 assert_eq "$krf_rc" "1" "token failure fails the reset"
 assert_contains "$krfail" "could not obtain a Keycloak admin token" "token failure message is explicit"
+# An unreachable Route (curl exit 6) must reach that error under the demo's
+# errexit + pipefail, not end the reset without a message.
+cat >"${kr}/curl" <<'EOF'
+#!/bin/bash
+exit 6
+EOF
+chmod +x "${kr}/curl"
+krdns="$(PATH="${kr}:${PATH}" RHBK_INSECURE_TLS=1 bash -euo pipefail -c \
+  'source "$1"; delete_keycloak_realm "$2" keycloak kubernetes' _ \
+  "${ROOT}/scripts/lib/demo-preprod.bash" "${kr}/oc" 2>&1)" && krdns_rc=0 || krdns_rc=$?
+assert_eq "$krdns_rc" "1" "unreachable Admin API fails the reset"
+assert_contains "$krdns" "could not obtain a Keycloak admin token" "unreachable Admin API reports the token failure"
+# KEYCLOAK_ADMIN_VIA=port-forward: Admin API through keycloak-service over the
+# kube API; no Route lookup and no router CA.
+cat >"${kr}/oc" <<EOF
+#!/bin/bash
+echo "\$*" >>"${kr}/oc-pf.log"
+case "\$*" in
+  *keycloak-initial-admin*username*) printf 'kcadmin' | base64 ;;
+  *keycloak-initial-admin*password*) printf 'kcpass77' | base64 ;;
+  *route*) echo "unexpected route lookup" >&2; exit 1 ;;
+  *port-forward*) exec sleep 30 ;;
+  *) : ;;
+esac
+exit 0
+EOF
+chmod +x "${kr}/oc"
+: >"${kr}/curl.log"
+cat >"${kr}/curl" <<EOF
+#!/bin/bash
+echo "CURL: \$*" >>"${kr}/curl.log"
+if [[ "\$*" == *"/token"* ]]; then echo '{"access_token":"tok-abc"}'; elif [[ "\$*" == *"-X DELETE"* ]]; then echo 204; fi
+exit 0
+EOF
+chmod +x "${kr}/curl"
+krpf="$(PATH="${kr}:${PATH}" KEYCLOAK_ADMIN_VIA=port-forward KEYCLOAK_ADMIN_LOCAL_PORT=18099 bash -euo pipefail -c \
+  'source "$1"; delete_keycloak_realm "$2" keycloak kubernetes' _ \
+  "${ROOT}/scripts/lib/demo-preprod.bash" "${kr}/oc" 2>&1)" && krpf_rc=0 || krpf_rc=$?
+assert_eq "$krpf_rc" "0" "port-forward realm deletion succeeds"
+assert_contains "$krpf" "realm 'kubernetes' deleted" "port-forward deletion reports success"
+krpf_curl="$(cat "${kr}/curl.log")"
+assert_contains "$krpf_curl" "http://127.0.0.1:18099/admin/realms/kubernetes" "DELETE goes through the port-forward"
+assert_not_contains "$krpf_curl" "https://" "port-forward path does not use the Route"
+assert_contains "$(cat "${kr}/oc-pf.log")" "port-forward svc/keycloak-service 18099:8080" "port-forward targets keycloak-service"
+assert_not_contains "$(cat "${kr}/oc-pf.log")" "route" "no Route lookup with port-forward"
 
 # A missing admin secret or route still removes the importer CR. If Keycloak is
 # Ready, reset must stop rather than claim the realm was deleted; if it is not

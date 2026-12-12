@@ -227,6 +227,12 @@ overrides).
   cluster's router CA does not match the served certificate (replaced ingress
   certificate, or a TLS-inspecting proxy in front of the `*.apps` domain).
   Set `RHBK_INSECURE_TLS=1` for such labs.
+- **`--reset` fails with "could not obtain a Keycloak admin token"** — the
+  machine running the installer cannot reach the Keycloak Route (no DNS for
+  the cluster's `*.apps` domain). Set `KEYCLOAK_ADMIN_VIA=port-forward`: the
+  realm deletion, like `deploy-rhbk.sh`, then reaches the Admin API through
+  `oc port-forward` to `keycloak-service` (local port
+  `KEYCLOAK_ADMIN_LOCAL_PORT`, default `18080`).
 - **`--reset` fails with "demo postgres is running … but byoi-db-credentials
   is absent"** — the app namespace was deleted before `--reset` ran, so the
   database credentials (which live there) are gone while the databases still
