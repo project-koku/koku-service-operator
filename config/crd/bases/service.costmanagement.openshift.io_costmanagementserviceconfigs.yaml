@@ -1410,6 +1410,15 @@ spec:
                 type: object
               ingress:
                 properties:
+                  backend:
+                    default: ingress
+                    description: |-
+                      Backend selects the upload handler. The Koku backend requires an image
+                      that implements the direct upload endpoint.
+                    enum:
+                    - ingress
+                    - koku
+                    type: string
                   image:
                     properties:
                       digest:

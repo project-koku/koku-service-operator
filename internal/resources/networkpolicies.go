@@ -223,15 +223,16 @@ func CeleryWorkersNetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *
 
 // KokuAPINetworkPolicy allows the gateway and internal services to reach the
 // Koku API on its Service port (8000), and Prometheus to scrape the metrics
-// port (9000).
+// port (9000). With the direct upload backend, the gateway also reaches the
+// probe server on 9000 for the public upload readiness path.
 func KokuAPINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
-	const (
-		kokuAPIPort     = int32(8000)
-		kokuMetricsPort = int32(9000)
-	)
-	return netpol(cfg, cfg.Name+"-koku-api", "cost-management-api", []networkingv1.NetworkPolicyIngressRule{
+	rules := []networkingv1.NetworkPolicyIngressRule{
 		podFrom(cfg, "gateway", kokuAPIPort),
 		podFrom(cfg, "cost-processor", kokuAPIPort),
-		monitoringFrom(kokuMetricsPort),
-	})
+		monitoringFrom(kokuAPIHealthPort),
+	}
+	if KokuUploadEnabled(cfg) {
+		rules = append(rules, podFrom(cfg, "gateway", kokuAPIHealthPort))
+	}
+	return netpol(cfg, cfg.Name+"-koku-api", "cost-management-api", rules)
 }

@@ -670,14 +670,19 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		}
 	}
 
-	// Koku core.
-	objs := []client.Object{
+	// Koku core. The API trusts the gateway's identity header; with the direct
+	// upload backend, apply its gateway-only policy before the pods change.
+	objs := make([]client.Object, 0, 6)
+	if resources.KokuUploadEnabled(cfg) {
+		objs = append(objs, resources.KokuAPINetworkPolicy(cfg))
+	}
+	objs = append(objs,
 		resources.KokuAPIDeployment(cfg),
 		resources.KokuAPIService(cfg),
 		resources.MasuDeployment(cfg),
 		resources.MasuService(cfg),
 		resources.ListenerDeployment(cfg),
-	}
+	)
 	for _, obj := range objs {
 		if err := r.apply(ctx, cfg, obj); err != nil {
 			return Result{}, fmt.Errorf("core service %s: %w", obj.GetName(), err)
@@ -780,17 +785,24 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 }
 
 func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
-	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameIngress(cfg))
+	deployment := resources.NameIngress(cfg)
+	backend, reason := "Ingress", "WaitingForIngress"
+	waitMessage := "waiting for Ingress upload Deployment"
+	if resources.KokuUploadEnabled(cfg) {
+		deployment = resources.NameKokuAPI(cfg)
+		backend, reason = "Koku API", "WaitingForKokuUpload"
+		waitMessage = "waiting for the Koku API rollout with direct upload and a compatible Koku image"
+	}
+	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, deployment)
 	if err != nil {
 		return Result{}, err
 	}
 	if !ready {
-		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse,
-			"WaitingForIngress", "waiting for Ingress upload Deployment")
+		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse, reason, waitMessage)
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
 	r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionTrue,
-		"IngressReady", "Ingress upload Deployment is ready")
+		"IngressReady", backend+" upload Deployment is ready")
 
 	return Result{}, nil
 }

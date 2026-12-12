@@ -379,8 +379,20 @@ type KeycloakSyncSpec struct {
 // IngressConfig (insights-ingress-go upload handler)
 // -----------------------------------------------------------------------------
 
+type IngressBackend string
+
+const (
+	IngressBackendLegacy IngressBackend = "ingress"
+	IngressBackendKoku   IngressBackend = "koku"
+)
+
 type IngressConfig struct {
-	Image ImageSpec `json:"image,omitempty"`
+	// Backend selects the upload handler. The Koku backend requires an image
+	// that implements the direct upload endpoint.
+	// +kubebuilder:validation:Enum=ingress;koku
+	// +kubebuilder:default:=ingress
+	Backend IngressBackend `json:"backend,omitempty"`
+	Image   ImageSpec      `json:"image,omitempty"`
 	// Maximum upload size in bytes. Unset uses the sizing profile value.
 	// +kubebuilder:validation:Minimum=1
 	MaxUploadSize *int64 `json:"maxUploadSize,omitempty"`

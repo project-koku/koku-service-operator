@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -676,5 +677,69 @@ func TestEnvoyDuration(t *testing.T) {
 				t.Errorf("envoyDuration(%q, %q) = %q, want %q", c.explicit, c.def, got, c.want)
 			}
 		})
+	}
+}
+
+func TestEnvoyYAML_KokuUploadRoutes(t *testing.T) {
+	cfg := ingressCfg()
+	legacyHCM := envoyHCM(t, cfg)
+	cfg.Spec.Ingress.Backend = costv1alpha1.IngressBackendKoku
+	directHCM := envoyHCM(t, cfg)
+	if !reflect.DeepEqual(yamlWalk(legacyHCM, "http_filters"), yamlWalk(directHCM, "http_filters")) {
+		t.Fatal("the upload backend changed gateway authentication")
+	}
+	routes := yamlWalk(directHCM, "route_config", "virtual_hosts", 0, "routes").([]any)
+	upload, ready, legacyPrefix := -1, -1, -1
+	for i, route := range routes {
+		switch yamlWalk(route, "match", "path") {
+		case "/api/ingress/v1/upload":
+			upload = i
+			if method := yamlWalk(route, "match", "headers", 0, "string_match", "exact"); method != "POST" {
+				t.Errorf("upload HTTP method = %v, want POST", method)
+			}
+			if got := yamlWalk(route, "route", "cluster"); got != "koku-api-backend" {
+				t.Errorf("upload cluster = %v, want the Koku API", got)
+			}
+			if got := yamlWalk(route, "route", "timeout"); got != envoyDuration("", ProfileKnobsFor(cfg).EnvoyIngressTimeout) {
+				t.Errorf("upload timeout = %v, want the Ingress upload timeout", got)
+			}
+			// The route timeout starts after the request body arrives, so only the
+			// stream duration bounds a slow upload's total time on the shared API.
+			if got := yamlWalk(route, "route", "max_stream_duration", "max_stream_duration"); got != envoyDuration("", ProfileKnobsFor(cfg).EnvoyIngressTimeout) {
+				t.Errorf("upload max stream duration = %v, want the Ingress upload timeout", got)
+			}
+		case "/api/ingress/ready":
+			ready = i
+			if got := yamlWalk(route, "route", "cluster"); got != "koku-api-health" {
+				t.Errorf("readiness cluster = %v", got)
+			}
+			if got := yamlWalk(route, "route", "prefix_rewrite"); got != "/readyz" {
+				t.Errorf("readiness path = %v", got)
+			}
+		}
+		if yamlWalk(route, "match", "prefix") == "/api/ingress/" {
+			legacyPrefix = i
+			if got := yamlWalk(route, "route", "cluster"); got != "ingress-backend" {
+				t.Errorf("legacy prefix cluster = %v", got)
+			}
+		}
+	}
+	if upload < 0 || ready < 0 || legacyPrefix <= upload || legacyPrefix <= ready {
+		t.Fatalf("upload and readiness must precede the legacy prefix, got %d, %d, %d", upload, ready, legacyPrefix)
+	}
+
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(EnvoyYAML(cfg)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var health any
+	for _, c := range yamlWalk(doc, "static_resources", "clusters").([]any) {
+		if yamlWalk(c, "name") == "koku-api-health" {
+			health = c
+		}
+	}
+	address := yamlWalk(health, "load_assignment", "endpoints", 0, "lb_endpoints", 0, "endpoint", "address", "socket_address")
+	if yamlWalk(address, "address") != serviceFQDN(NameKokuAPI(cfg), cfg.Namespace) || yamlWalk(address, "port_value") != 9000 {
+		t.Errorf("readiness cluster should target the Koku API probe server, got %v", address)
 	}
 }
