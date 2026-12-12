@@ -696,9 +696,25 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		r.setCondition(cfg, costv1alpha1.ConditionAvailable, metav1.ConditionFalse, reasonWaitingForRBAC, msgWaitingForRBACAPI)
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
-	r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionTrue, reasonRBACAvailable, "")
 
-	return r.waitForCoreServiceReadiness(ctx, cfg)
+	// Reporting-client bootstrap runs beside the rollout and never blocks it.
+	bootstrap, err := r.reconcileRBACBootstrap(ctx, cfg)
+	if err != nil {
+		return Result{}, fmt.Errorf("rbac bootstrap: %w", err)
+	}
+	if bootstrap.Failure != "" {
+		if prev := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady); prev == nil || prev.Reason != reasonReportingClientBootstrapFailed {
+			r.Recorder.Event(cfg, corev1.EventTypeWarning, reasonReportingClientBootstrapFailed, bootstrap.Failure)
+		}
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionFalse, reasonReportingClientBootstrapFailed, bootstrap.Failure)
+	} else {
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionTrue, reasonRBACAvailable, "")
+	}
+	result, err := r.waitForCoreServiceReadiness(ctx, cfg)
+	if err == nil && bootstrap.Pending && result.IsZero() {
+		result = Result{RequeueAfter: requeueFast}
+	}
+	return result, err
 }
 
 func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {

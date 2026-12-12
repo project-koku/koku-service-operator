@@ -391,7 +391,8 @@ export DEMO_RESET DEMO_UNINSTALL DEMO_REBUILD DEMO_NO_OPEN SINGLE_NODE PREREQS_O
        USER_CR_FILE VERSION CHANNEL CATALOG_REPO ARCH_CHECK CONTAINER_TOOL \
        KUBE_CONTEXT OPEN_BROWSER CONSOLE_USERNAME CONSOLE_PASSWORD CR_FILE \
        BUILD_MODE IMAGE_TAG IMG WATCHER STORAGE_CLASS DEMO_SMOKE DEMO_RHBK_CHANNEL \
-       SINGLE_NODE DEMO_ORG_ID DEMO_ACCOUNT_NUMBER REALM_NAME
+       SINGLE_NODE DEMO_ORG_ID DEMO_ACCOUNT_NUMBER REALM_NAME \
+       CMMO_TYPED_IDENTITY COST_MGMT_OPERATOR_CLIENT_ID
 case "$SOURCE" in
   registry) STEP_TOTAL=8 ;;
   local) STEP_TOTAL=9 ;;
@@ -1418,6 +1419,13 @@ fi
 step "Apply CostManagementServiceConfig"
 if [[ -n "$USER_CR_FILE" ]]; then
   echo "  applying user-provided CR ${USER_CR_FILE}"
+else
+  # The realm's CMMO client becomes a reporting client: the operator bootstraps
+  # its service-account principal (docs/install/cmmo.md).
+  reporting_client_result="$(add_reporting_client "$KUBECTL" "$CR_TO_APPLY" \
+    "${COST_MGMT_OPERATOR_CLIENT_ID:-cost-management-operator}" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" \
+    "${CMMO_TYPED_IDENTITY:-1}")" || exit 1
+  echo "  reporting client: ${reporting_client_result}"
 fi
 "$KUBECTL" apply -f "$CR_TO_APPLY"
 if [[ -n "${CR_RENDER_TMP:-}" ]]; then

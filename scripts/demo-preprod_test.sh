@@ -1695,6 +1695,60 @@ assert_eq "$db3_rc" "1" "credentials present + foreign postgres refuses the wipe
 assert_contains "$db3" "not demo-owned" "refusal names the ownership mismatch"
 rm -rf "$td2"
 
+
+# --- reporting client: listed in the rendered CR when the CRD supports it ---
+tdrc="$(mktemp -d)"
+cat >"${tdrc}/oc-new-crd" <<'EOF'
+#!/bin/bash
+[[ "$1 $2" == "get crd" ]] && { echo -n "array"; exit 0; }
+exit 1
+EOF
+cat >"${tdrc}/oc-old-crd" <<'EOF'
+#!/bin/bash
+[[ "$1 $2" == "get crd" ]] && exit 0
+exit 1
+EOF
+chmod +x "${tdrc}/oc-new-crd" "${tdrc}/oc-old-crd"
+render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "${tdrc}/cr.yaml" \
+  "apps.example.test" "https://kc.apps.example.test" "cost-byoi" "cost-management" >/dev/null
+cp "${tdrc}/cr.yaml" "${tdrc}/cr-orig.yaml"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-old-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_contains "$rc_out" "skipped: the installed CRD has no spec.rbac.reportingClients" "older CRD: reporting client skipped"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "older CRD: CR unchanged"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 0)"
+assert_contains "$rc_out" "skipped: CMMO_TYPED_IDENTITY=0" "typed identity off: reporting client skipped"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "typed identity off: CR unchanged"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_eq "$rc_out" "added cost-management-operator" "supported CRD: reporting client added"
+rc_parsed="$(python3 - "${tdrc}/cr.yaml" <<'PY2'
+import sys
+lines = open(sys.argv[1]).read().splitlines()
+start = lines.index("  rbac:")
+block = []
+for line in lines[start + 1:]:
+    if line and not line.startswith("   "):
+        break
+    block.append(line)
+print("\n".join(block))
+PY2
+)"
+assert_contains "$rc_parsed" $'    reportingClients:\n      - clientId: cost-management-operator\n        orgId: "1234567"\n        accountNumber: "7890123"' "reporting client sits under spec.rbac with quoted IDs"
+assert_contains "$rc_parsed" $'    api:\n      replicas: 1' "existing spec.rbac.api kept"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_contains "$rc_out" "skipped: the CR already lists reporting clients" "second run is a no-op"
+assert_eq "$(grep -c "clientId:" "${tdrc}/cr.yaml")" "1" "second run adds no duplicate"
+
+cp "${tdrc}/cr-orig.yaml" "${tdrc}/cr.yaml"
+rc_bad_rc=0
+add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" 'evil"; x: y' 1234567 7890123 1 >/dev/null 2>&1 || rc_bad_rc=$?
+assert_eq "$rc_bad_rc" "1" "client ID outside the CRD pattern is rejected"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "rejected client ID leaves the CR unchanged"
+rm -rf "$tdrc"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "demo-preprod tests FAILED" >&2
   exit 1

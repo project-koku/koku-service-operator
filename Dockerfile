@@ -52,15 +52,13 @@ ENV CGO_ENABLED=0 \
 ARG TARGETOS
 ARG TARGETARCH
 ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
-# Pin includes COST-8231's Sources administrator bootstrap (PR #10) and the
-# org-admin write authorization fix (PR #17). rbac-mini PR #19 merged as
-# 2083d1c; this pin predates it. Updating the pin and testing role permissions
-# remains a separate operator follow-up.
-ARG RBAC_MINI_REF=981142bcbade2e2860f89016c4a2bd9eaf1e67e6
+# rbac-mini PR #24 head: service-account group membership (PR #23), upstream
+# membership parity, and principal type matching the identity type. Repin to
+# the merged main commit before this change merges.
+ARG RBAC_MINI_REF=00416ea9390be3e1285440a2a928aa9c2429a792
 
 # Makefile always creates rbac-mini-src/ (local tree or .gitkeep placeholder).
-# Local tree has go.mod → build that. Otherwise clone the pin into a fresh dir
-# (placeholder .gitkeep would make `git clone .` fail).
+# Local tree has go.mod → build that. Otherwise fetch the exact pin into a fresh directory.
 COPY rbac-mini-src/ /tmp/rbac-mini-context/
 # -buildvcs=false: tree may lack a usable .git identity inside the builder.
 # Outputs stay under /tmp (writable by the go-toolset non-root UID).
@@ -75,9 +73,10 @@ RUN if [ -f /tmp/rbac-mini-context/go.mod ]; then \
       fi; \
       echo "Building rbac-mini from build-context rbac-mini-src/"; \
     else \
-      echo "Cloning rbac-mini @$RBAC_MINI_REF" \
-      && git clone --no-recurse-submodules "$RBAC_MINI_REPO" /tmp/rbac-mini-src \
-      && git -C /tmp/rbac-mini-src checkout --detach "$RBAC_MINI_REF" \
+      echo "Fetching rbac-mini @$RBAC_MINI_REF" \
+      && git init /tmp/rbac-mini-src \
+      && git -C /tmp/rbac-mini-src fetch --no-tags --depth=1 "$RBAC_MINI_REPO" "$RBAC_MINI_REF" \
+      && git -C /tmp/rbac-mini-src checkout --detach FETCH_HEAD \
       && SRC=/tmp/rbac-mini-src; \
     fi \
  && cd "$SRC" \

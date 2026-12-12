@@ -822,15 +822,16 @@ fi
 # -----------------------------------------------------------------------------
 # Bootstrap the IQE service account in rbac-mini.
 # -----------------------------------------------------------------------------
-# IQE authenticates via client_credentials as ${KEYCLOAK_CLIENT_ID}; koku sees
-# the principal as "cost-mgmt-operator" (the operator client's hardcoded
-# preferred_username mapper) with is_org_admin=false. Without explicit RBAC it
-# cannot create sources. rbac-mini bootstrap binds Sources administrator and
-# records these gateway usernames as service accounts so Keycloak sync does
-# not prune them. Idempotent. The older Django RBAC bootstrap also granted
+# IQE authenticates via client_credentials as ${KEYCLOAK_CLIENT_ID}. The realm
+# from deploy-rhbk.sh adds the rh_service_account mapper to that client, so
+# the gateway forwards a ServiceAccount identity named
+# service-account-${KEYCLOAK_CLIENT_ID}, never an org admin. Without explicit
+# RBAC it cannot create sources. rbac-mini bootstrap binds Sources
+# administrator to that service-account principal; Keycloak sync does not
+# prune service accounts. Idempotent. The older Django RBAC bootstrap also granted
 # Cost Administrator; verify whether any IQE cases still require that role.
 echo ""
-IQE_RBAC_USERS="cost-mgmt-operator,service-account-${KEYCLOAK_CLIENT_ID},admin"
+IQE_RBAC_USERS="service-account-${KEYCLOAK_CLIENT_ID},admin"
 if kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_NAME}-rbac-api" -c rbac-api -- \
         /usr/local/bin/rbac-mini bootstrap --org "${ORG_ID}" --account "${ACCOUNT_NUMBER}" --users "${IQE_RBAC_USERS}"; then
     echo "✓ rbac-mini bootstrapped Sources administrator for IQE principals"

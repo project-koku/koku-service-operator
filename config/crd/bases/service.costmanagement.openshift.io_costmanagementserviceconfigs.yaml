@@ -1809,6 +1809,52 @@ spec:
                         default: '*/15 * * * *'
                         type: string
                     type: object
+                  reportingClients:
+                    description: |-
+                      ReportingClients are confidential Keycloak clients that upload reports
+                      with client-credentials tokens (for example the Cost Management Metrics
+                      Operator). For each entry the operator runs `rbac-mini bootstrap`, which
+                      creates the service-account principal `service-account-<clientId>` in the
+                      org and grants it Sources administrator through the system reporting
+                      group. The client's tokens must carry the rh_service_account claim so the
+                      gateway forwards a ServiceAccount identity. Removing an entry does not
+                      delete the principal or its group membership.
+                    items:
+                      description: |-
+                        ReportingClientSpec identifies one reporting client and the org its tokens
+                        carry. OrgID and AccountNumber must equal the token's org_id and
+                        account_number claims.
+                      properties:
+                        accountNumber:
+                          description: AccountNumber is the account_number claim of
+                            the client's tokens.
+                          maxLength: 128
+                          minLength: 1
+                          pattern: ^[a-zA-Z0-9._-]+$
+                          type: string
+                        clientId:
+                          description: ClientID is the Keycloak client ID (the token's
+                            azp claim).
+                          maxLength: 128
+                          minLength: 1
+                          pattern: ^[a-zA-Z0-9._-]+$
+                          type: string
+                        orgId:
+                          description: OrgID is the org_id claim of the client's tokens.
+                          maxLength: 128
+                          minLength: 1
+                          pattern: ^[a-zA-Z0-9._-]+$
+                          type: string
+                      required:
+                      - accountNumber
+                      - clientId
+                      - orgId
+                      type: object
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - clientId
+                    x-kubernetes-list-type: map
                 type: object
               ui:
                 properties:
