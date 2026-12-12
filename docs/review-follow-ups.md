@@ -83,7 +83,7 @@ is not worth it for beta.
 
 ---
 
-## 12. Ingress, Envoy, and UI skip the 5-minute `DeploymentNotReady` timeout
+## 12. Ingress, Envoy, and UI skip the 5-minute `DeploymentNotReady` timeout — **resolved (COST-8570)**
 
 **Source:** [PR #105 CodeRabbit](https://github.com/project-koku/koku-service-operator/pull/105) (COST-7686 G2).
 
@@ -98,7 +98,11 @@ clock.
 so a crash-looping oauth2-proxy flips `Available` to False and degrades
 after 5 minutes; a missing or invalid OAuth client Secret or an unadmitted UI
 Route also sets `Available=False` with the `UIReady` reason. Ingress and Envoy
-remain.
+are resolved by [COST-8570](https://redhat.atlassian.net/browse/COST-8570):
+`waitForWorkerReadiness` and `reconcileEdge` route their Deployment waits
+through `notReadyWait` (`WaitingForIngress`, `WaitingForGateway`), and the
+gateway configuration gates set `Available=False` without escalation via
+`gatewayBlocked`.
 
 **Impact:** A stuck Ingress/Envoy Deployment leaves `Progressing=True`
 and requeues every 30s indefinitely. On first install `Available` stays

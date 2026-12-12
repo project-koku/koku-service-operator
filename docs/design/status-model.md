@@ -91,7 +91,7 @@ The table says which stages wait or block, and on what.
 | 4 | `reconcileMigration` (skipped by upgrade rollout/rollback) | `SchemaUpToDate`, `UpgradeFailed=False/MigrationComplete`, `RecoveryRequired=False/MigrationComplete`, `Degraded=False/MigrationSucceeded` (preserves `DeploymentNotReady`); first-install failure sets `RecoveryRequired=True/SchemaStateUnknown` | Job running (wait); Job failed or migration image missing (`Stop`, `Phase=Degraded`) | `MigrationStarted`, `MigrationsComplete`, `MigrationFailed` + `UpgradeFailed` (Warning) |
 | 5 | `reconcileCoreServices` | `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu` / `WaitingForListener`, then `WaitingForComponents` | RBAC API or a core Deployment not ready | — |
 | 6 | `reconcileWorkers` | `IngressReady`; `Available=False/WaitingForIngress` | Ingress not ready | — |
-| 7 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy or its Route not ready; UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
+| 7 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy Deployment not ready (`Available=False/WaitingForGateway`, 5-minute `Degraded` escalation — COST-8570); cluster domain missing or API Route not admitted (`GatewayReady` and `Available` False with the same reason: `ClusterDomainPending`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation); UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
 | 8 | `reconcileMonitoring` | — | API errors only | — |
 | 9 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (UI, Celery, Beat, Envoy, Ingress) not rolled out, or old Pods still terminating | — |
 | — | end of pass | `Available=True/AllComponentsReady`, `Degraded=False/ReconcileComplete`, `Progressing=False/ReconcileComplete` | — | `Ready` and `PhaseChanged` (on the transition) |
@@ -146,7 +146,7 @@ stateDiagram-v2
 | Install or change in progress, waiting on a stage | Progressing | False / `Waiting*` (unset before stage 5 on a fresh install) | True / `Reconciling` | unchanged |
 | Steady state | Ready | True / `AllComponentsReady` | False / `ReconcileComplete` | False / `ReconcileComplete` |
 | A wait lasted 5 min (no upgrade) | Degraded | False / `Waiting*` | True / `Reconciling` | True / `DeploymentNotReady` |
-| UI OAuth client Secret missing or invalid, or UI Route not admitted | Progressing | False / `OAuthClientSecretMissing`, `OAuthClientSecretInvalid` or `RouteNotAdmitted` | True / `Reconciling` | unchanged |
+| A UI or gateway configuration gate: UI OAuth client Secret missing or invalid, UI or API Route not admitted, cluster domain missing | Progressing | False / `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted` or `ClusterDomainPending` | True / `Reconciling` | unchanged |
 | External DB or cache unreachable | Degraded | False / `DependencyNotReady` | True / `Reconciling` | True / `DependencyUnreachable` |
 | Stage error (API error, missing image) | Degraded | unchanged | True / `Reconciling` | True / `ReconcileError` or `ImageNotSet` |
 | Migration Job failed (no upgrade operation) | Degraded | False / `MigrationFailed` | False / `MigrationFailed` | True / `MigrationFailed` |
@@ -214,7 +214,7 @@ the rejection condition or emitting success Events on each pass.
 
 | Condition | Written by | True reasons | False reasons |
 |-----------|------------|--------------|---------------|
-| `Available` | core, worker, edge and rollout waits; `markReady`; validation; migration; upgrade | `AllComponentsReady` | `Waiting*` (one per Deployment wait), `WaitingForComponents`, `WaitingForApplicationRollout`, `WaitingForOldPodsToTerminate`, `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted` (UI gates), `DependencyNotReady`, `MigrationFailed`, `MigrationPending`, `ImageNotSet`, `UpgradeBlocked`, `UpgradeMaintenance`, `UpgradeRetrying`, `RollingBack`, `RecoveryRequired` |
+| `Available` | core, worker, edge and rollout waits; `markReady`; validation; migration; upgrade | `AllComponentsReady` | `Waiting*` (one per Deployment wait), `WaitingForComponents`, `WaitingForApplicationRollout`, `WaitingForOldPodsToTerminate`, `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted` (UI and gateway gates), `ClusterDomainPending`, `DependencyNotReady`, `MigrationFailed`, `MigrationPending`, `ImageNotSet`, `UpgradeBlocked`, `UpgradeMaintenance`, `UpgradeRetrying`, `RollingBack`, `RecoveryRequired` |
 | `Progressing` | `reconcileStack`, `completeProgressing`, `markPaused`, upgrade | `Reconciling`, `UpgradePlanned`, `UpgradeMaintenance`, `UpgradeRetrying`, `LegacyBaselineAdopted` | `ReconcileComplete`, `Paused`, `MigrationFailed`, `ImageNotSet`, `UpgradeBlocked`, `RecoveryRequired`, `RolledBack` |
 | `Degraded` | `reconcileStack` (errors), `notReadyWait`, validation, migration, upgrade, `markReady` | `ReconcileError`, `ImageNotSet`, `DeploymentNotReady`, `DependencyUnreachable`, `MigrationFailed`, `UpgradeBlocked`, `UpgradeFailed` | `ReconcileComplete`, `MigrationSucceeded`, `DeploymentReady`, `LegacyBaselineAdopted` |
 | `DiscoveryComplete` | discovery | `Discovered` | `ClusterDomainNotFound` |
@@ -254,11 +254,6 @@ the rejection condition or emitting success Events on each pass.
 
 - `PhasePending` is never assigned; a new CR shows an empty phase until its
   first pass is patched.
-- The Gateway (stage 7) and Ingress (stage 6) waits set only their own
-  condition and requeue; they do not touch `Available` and stop the pass
-  before the final rollout wait. A crash-looping Envoy or Ingress after Ready
-  shows `Phase=Progressing` while `Available` stays True
-  ([code-review-fixmes.md](../code-review-fixmes.md) D1).
 - A stage error leaves `Available` unchanged while setting `Degraded=True` and
   `Phase=Degraded`.
 - `failUpgrade` does not set the phase; the `RollingBack` pass keeps whatever
