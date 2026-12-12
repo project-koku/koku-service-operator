@@ -26,7 +26,6 @@ func TestKokuCommonEnvRequestedBucketPrefersDiscovered(t *testing.T) {
 			ObjectStorage: costv1alpha1.ObjectStorageConfig{
 				Buckets: costv1alpha1.ObjectStorageBucketsSpec{
 					Koku: "koku-bucket",
-					ROS:  "ros-data",
 				},
 			},
 		},
@@ -44,13 +43,6 @@ func TestKokuCommonEnvRequestedBucketPrefersDiscovered(t *testing.T) {
 	}
 	if got != "obc-provisioned-bucket" {
 		t.Errorf("REQUESTED_BUCKET = %q, want discovered obc-provisioned-bucket", got)
-	}
-	ros, ok := envValue(env, "REQUESTED_ROS_BUCKET")
-	if !ok {
-		t.Fatal("missing REQUESTED_ROS_BUCKET")
-	}
-	if ros != "ros-data" {
-		t.Errorf("REQUESTED_ROS_BUCKET = %q, want spec ros-data (unchanged)", ros)
 	}
 }
 

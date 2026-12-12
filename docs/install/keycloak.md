@@ -208,21 +208,14 @@ Management or delegate access to others.
 
 On each request, Envoy Lua reads the access token. If the token includes the
 **realm role** `org-admin`, Envoy sets `is_org_admin: true` in the
-`X-Rh-Identity` header it forwards to koku and insights-rbac. Without that
+`X-Rh-Identity` header it forwards to Koku and rbac-mini. Without that
 role, `is_org_admin` is `false`.
 
-insights-rbac uses `is_org_admin` to apply the **admin_default** role bundle
-at runtime. That bundle includes permissions such as:
-
-| Role | Permission |
-|------|------------|
-| Cost Administrator | `cost-management:*:*` |
-| User Access administrator | `rbac:*:*` |
-| Sources administrator | `sources:*:*` |
-
-Plus other platform admin roles seeded by the operator's RBAC migration Job.
-The migrate Job seeds roles into the database; it does **not** assign them
-to a named user. The realm role is what grants them on login.
+rbac-mini includes grants from **admin_default** groups when
+`is_org_admin` is true. Its seed data includes the Cost Administrator
+(`cost-management:*:*`) and Sources administrator (`sources:*:*`) grants.
+The migration Job seeds those roles and the default admin group; the realm
+role supplies the admin identity on each request.
 
 ### Why it is required
 
@@ -353,7 +346,7 @@ spec:
 ## Authorization
 
 Koku runs with `ENHANCED_ORG_ADMIN=False`. Authorization goes through
-insights-rbac. The `org-admin` realm role is the supported way to receive
+rbac-mini. The `org-admin` realm role is the supported way to receive
 admin_default permissions at login; it is not a bypass of RBAC.
 
 Keycloak-to-RBAC principal sync (`spec.rbac.keycloakSync`) is a separate

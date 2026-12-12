@@ -37,43 +37,33 @@ _PERF_TESTING_SOURCED=1
 #
 # The same single merge patch sets spec.profile and nulls the explicit
 # per-component fields earlier harness versions wrote (listener, celery ocp /
-# summary workers, ros processor, kruize resources, ingress upload limits) so
-# stale explicit values cannot override the profile.  kruize replicas is left
-# alone (validation caps it at 1).
+# summary workers, ingress upload limits) so stale explicit values cannot
+# override the profile.
 #
 # With DRY_RUN=true the exact oc command and expected replicas are printed
 # instead of executed.
 #
-# Expected replicas (listener/ocp/summary/ros-processor/kruize):
-#   small (baseline) : 2/2/2/1/1
-#   medium           : 2/2/2/2/1
-#   large, xlarge    : 3/3/3/3/1
+# Expected replicas (listener/ocp/summary):
+#   small (baseline) : 2/2/2
+#   medium           : 2/2/2
+#   large, xlarge    : 3/3/3
 apply_perf_profile_config() {
     perf_sync_release_env
     local release
     release="$(perf_release_prefix)"
     local namespace="${NAMESPACE:-cost-onprem}"
-    local ros_workloads_required=false
-    if perf_ros_workloads_required; then
-        ros_workloads_required=true
-    fi
-
     local profile="${PERF_PROFILE:-}"
-    local ros_processor_replicas=1
     local listener_replicas=2
     local ocp_worker_replicas=2
     local summary_worker_replicas=2
-    local kruize_cpu_lim="2000m"
 
     case "${profile}" in
         baseline|small|"")
             profile="small"
             ;;
         medium)
-            ros_processor_replicas=2
             ;;
         large|xlarge)
-            ros_processor_replicas=3
             listener_replicas=3
             ocp_worker_replicas=3
             summary_worker_replicas=3
@@ -88,17 +78,15 @@ apply_perf_profile_config() {
     patch="{\"spec\":{\"profile\":\"${profile}\""
     patch+=',"costManagement":{"listener":{"replicas":null,"resources":null}'
     patch+=',"celery":{"workers":{"ocp":{"replicas":null,"resources":null},"summary":{"replicas":null,"resources":null}}}}'
-    patch+=',"ros":{"processor":{"replicas":null,"resources":null}}'
-    patch+=',"kruize":{"resources":null}'
     patch+=',"ingress":{"maxUploadSize":null,"maxMemory":null}}}'
 
     log_step "Applying per-profile cluster config for profile: ${PERF_PROFILE:-} (spec.profile=${profile})"
-    log_info "  expected replicas: listener=${listener_replicas} ocp=${ocp_worker_replicas} summary=${summary_worker_replicas} ros-processor=${ros_processor_replicas} kruize=1"
+    log_info "  expected replicas: listener=${listener_replicas} ocp=${ocp_worker_replicas} summary=${summary_worker_replicas}"
 
     if [[ "${DRY_RUN:-false}" == "true" ]]; then
         log_info "DRY RUN: oc patch cmsc ${release} -n ${namespace} --type merge -p '${patch}'"
         log_info "DRY RUN: would wait up to 600s for CMSC status.observedGeneration == metadata.generation and status.profile == ${profile}"
-        log_info "DRY RUN: would verify replicas: listener=${listener_replicas} ocp=${ocp_worker_replicas} summary=${summary_worker_replicas} ros-processor=${ros_processor_replicas} kruize=1"
+        log_info "DRY RUN: would verify replicas: listener=${listener_replicas} ocp=${ocp_worker_replicas} summary=${summary_worker_replicas}"
         return 0
     fi
 
@@ -139,9 +127,6 @@ apply_perf_profile_config() {
         if ! perf_deployment_exists "${deploy}"; then
             if [[ "${required}" == "true" ]]; then
                 log_error "  rollout skipped — ${deploy} not found"
-                if [[ "${deploy}" == *"-ros-processor" || "${deploy}" == *"-kruize" ]]; then
-                    log_error "  ROS workloads require spec.ros.enabled=true on CMSC ${namespace}/${release}"
-                fi
                 rollout_ok=false
             fi
             return
@@ -155,8 +140,6 @@ apply_perf_profile_config() {
     _wait_rollout "${release}-koku-listener"          true
     _wait_rollout "${release}-celery-worker-ocp"      true
     _wait_rollout "${release}-celery-worker-summary"  true
-    _wait_rollout "${release}-ros-processor"          "${ros_workloads_required}"
-    _wait_rollout "${release}-kruize"                 "${ros_workloads_required}"
     [[ "${rollout_ok}" == "true" ]] && log_success "Rollouts complete" || log_warning "Some rollouts timed out"
 
     # Verify replica counts
@@ -185,8 +168,6 @@ apply_perf_profile_config() {
     _verify_replicas "${release}-koku-listener"          "${listener_replicas}"          true
     _verify_replicas "${release}-celery-worker-ocp"      "${ocp_worker_replicas}"        true
     _verify_replicas "${release}-celery-worker-summary"  "${summary_worker_replicas}"    true
-    _verify_replicas "${release}-ros-processor"          "${ros_processor_replicas}"     "${ros_workloads_required}"
-    _verify_replicas "${release}-kruize"                 "1"                             "${ros_workloads_required}"
 
     if [[ "${verified}" == "true" ]]; then
         log_success "All replica counts verified for ${profile} profile"
@@ -194,49 +175,6 @@ apply_perf_profile_config() {
         log_warning "Some replica counts did not match — tests may not reflect expected scaling"
     fi
 
-    # Verify Kruize pod actually has the expected CPU limit (catches scheduling
-    # failures where the old ReplicaSet's pod keeps running with default resources)
-    local actual_kruize_cpu_lim
-    if ! perf_deployment_exists "${release}-kruize"; then
-        log_verbose "  skipping Kruize CPU verification (not deployed)"
-        return 0
-    fi
-
-    actual_kruize_cpu_lim=$(perf_kubectl get pods -n "${namespace}" -l app.kubernetes.io/component=ros-optimization \
-        --field-selector=status.phase=Running -o jsonpath='{.items[0].spec.containers[0].resources.limits.cpu}' 2>/dev/null)
-    if [[ -n "${actual_kruize_cpu_lim}" ]]; then
-        log_info "  Kruize running pod CPU limit: ${actual_kruize_cpu_lim} (expected: ${kruize_cpu_lim})"
-        # Normalize both values to millicores for comparison (K8s returns "2" for "2000m")
-        local actual_m expected_m
-        if [[ "${actual_kruize_cpu_lim}" =~ ^[0-9]+$ ]]; then
-            actual_m=$(( actual_kruize_cpu_lim * 1000 ))
-        else
-            actual_m="${actual_kruize_cpu_lim%m}"
-        fi
-        if [[ "${kruize_cpu_lim}" =~ ^[0-9]+$ ]]; then
-            expected_m=$(( kruize_cpu_lim * 1000 ))
-        else
-            expected_m="${kruize_cpu_lim%m}"
-        fi
-        if [[ "${actual_m}" != "${expected_m}" ]]; then
-            log_warning "  Kruize pod has stale CPU limit — cleaning up stuck ReplicaSet"
-            # Delete any Pending Kruize pods (from failed scheduling)
-            perf_kubectl delete pods -n "${namespace}" -l app.kubernetes.io/component=ros-optimization \
-                --field-selector=status.phase=Pending --grace-period=0 2>/dev/null || true
-            # Scale stale ReplicaSets to 0
-            for rs in $(perf_kubectl get rs -n "${namespace}" -l app.kubernetes.io/component=ros-optimization \
-                -o jsonpath='{range .items[?(@.status.readyReplicas==0)]}{.metadata.name}{"\n"}{end}' 2>/dev/null); do
-                perf_kubectl scale rs "${rs}" -n "${namespace}" --replicas=0 2>/dev/null || true
-            done
-            # Restart the deployment to pick up new resources
-            perf_kubectl rollout restart deployment "${release}-kruize" -n "${namespace}" 2>/dev/null || true
-            if perf_kubectl rollout status deployment "${release}-kruize" -n "${namespace}" --timeout=3m 2>/dev/null; then
-                log_success "  Kruize restarted with correct CPU limit"
-            else
-                log_warning "  Kruize restart timed out — ROS tests may be slower than expected"
-            fi
-        fi
-    fi
 }
 
 ################################################################################
@@ -333,15 +271,14 @@ run_performance_tests() {
         # "all" runs every suite EXCEPT stress and soak tests (which can
         # take hours to days). Request those explicitly when needed.
         # NOTE: When adding a new perf suite, add it here too.
-        perf_args+=("--perf-api" "--perf-ros" "--perf-ingestion" "--perf-scale"
+        perf_args+=("--perf-api" "--perf-ingestion" "--perf-scale"
                     "--perf-valkey" "--perf-db" "--perf-kafka"
-                    "--perf-celery" "--perf-rbac")
+                    "--perf-celery")
     else
         IFS=',' read -ra suites <<< "${PERF_SUITE}"
         for suite in "${suites[@]}"; do
             case "${suite}" in
                 api)              perf_args+=("--perf-api") ;;
-                ros)              perf_args+=("--perf-ros") ;;
                 ingestion)        perf_args+=("--perf-ingestion") ;;
                 scale)            perf_args+=("--perf-scale") ;;
                 soak)             perf_args+=("--perf-soak") ;;
@@ -352,7 +289,6 @@ run_performance_tests() {
                 stress)           perf_args+=("--perf-stress") ;;
                 stress_ramp)      perf_args+=("--perf-stress-ramp") ;;
                 stress_recovery)  perf_args+=("--perf-stress-recovery") ;;
-                rbac)             perf_args+=("--perf-rbac") ;;
             esac
         done
     fi

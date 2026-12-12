@@ -7,8 +7,8 @@ using native cryptography rather than the ticket's originally prescribed
 CGO/OpenSSL backend. The ticket's implementation-specific acceptance criteria
 need to reflect this decision. The operator image's evidence does not establish
 compliance of Envoy, Keycloak, Koku, or other managed applications. `rbac-mini`
-is the embedded Go RBAC backend ([COST-8610](https://redhat.atlassian.net/browse/COST-8610));
-see [rbac-backend-go.md](rbac-backend-go.md).
+is the operator-managed RBAC service ([COST-8610](https://redhat.atlassian.net/browse/COST-8610));
+see [rbac-mini.md](rbac-mini.md).
 
 ## Build contract
 

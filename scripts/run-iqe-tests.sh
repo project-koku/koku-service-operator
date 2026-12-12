@@ -323,7 +323,6 @@ S3_SECRET_KEY=$(kubectl get secret "$S3_SECRET_NAME" -n "$NAMESPACE" -o jsonpath
 # Get S3 endpoint and bucket names from MASU pod
 S3_ENDPOINT=$(kubectl exec -n "$NAMESPACE" "deploy/${HELM_RELEASE_NAME}-koku-masu" -c masu -- printenv S3_ENDPOINT 2>/dev/null || echo "")
 S3_BUCKET_NAME=$(kubectl exec -n "$NAMESPACE" "deploy/${HELM_RELEASE_NAME}-koku-masu" -c masu -- printenv S3_BUCKET_NAME 2>/dev/null || echo "koku-data")
-S3_ROS_BUCKET=$(kubectl exec -n "$NAMESPACE" "deploy/${HELM_RELEASE_NAME}-koku-masu" -c masu -- printenv REQUESTED_ROS_BUCKET 2>/dev/null || echo "ros-data")
 
 # Determine S3 port and SSL from endpoint
 if [[ "$S3_ENDPOINT" =~ :([0-9]+)$ ]]; then
@@ -499,7 +498,7 @@ echo "  Koku API (route): ${KOKU_HOSTNAME}"
 echo "  MASU (in-cluster): ${MASU_HOSTNAME}:${MASU_PORT}"
 echo "  S3 Endpoint: ${S3_ENDPOINT}"
 echo "  S3 Port: ${S3_PORT} (SSL: ${S3_USE_SSL})"
-echo "  S3 Buckets: koku=${S3_BUCKET_NAME}, ros=${S3_ROS_BUCKET}"
+echo "  S3 Bucket: ${S3_BUCKET_NAME}"
 echo "  Kafka: ${KAFKA_BOOTSTRAP}"
 echo "  OAuth URL: ${OAUTH_URL}"
 echo "  Keycloak Client ID: ${KEYCLOAK_CLIENT_ID}"
@@ -821,64 +820,24 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-# Grant RBAC roles to the IQE service account principal.
+# Bootstrap the IQE service account in rbac-mini.
 # -----------------------------------------------------------------------------
 # IQE authenticates via client_credentials as ${KEYCLOAK_CLIENT_ID}; koku sees
 # the principal as "cost-mgmt-operator" (the operator client's hardcoded
 # preferred_username mapper) with is_org_admin=false. Without explicit RBAC it
-# cannot create sources or write cost data, so the ingest smoke tests fail.
-# Grants Cost Administrator (cost-management:*:*) + Sources administrator
-# (sources:*:*); the latter is required for source-create writes. Mirrors the
-# e2e-pytest _rbac_bootstrap fixture (test/pytest/conftest.py). Idempotent.
+# cannot create sources. rbac-mini bootstrap binds Sources administrator and
+# records these gateway usernames as service accounts so Keycloak sync does
+# not prune them. Idempotent. The older Django RBAC bootstrap also granted
+# Cost Administrator; verify whether any IQE cases still require that role.
 echo ""
-echo "Granting RBAC roles to IQE service account (org_id=${ORG_ID})..."
-RBAC_BOOTSTRAP_SCRIPT="$(cat <<PYEOF
-from api.models import Tenant
-from management.models import Group, Policy, Role, Principal
-from django.core.cache import cache
-
-sa_usernames = ["cost-mgmt-operator", "service-account-${KEYCLOAK_CLIENT_ID}", "admin"]
-org_id = "${ORG_ID}"
-acct_number = "${ACCOUNT_NUMBER}"
-
-public_tenant = Tenant.objects.get(tenant_name="public")
-role_names = ["Cost Administrator", "Sources administrator"]
-roles = [Role.objects.filter(name=n, tenant=public_tenant).first() for n in role_names]
-roles = [r for r in roles if r]
-if not roles:
-    print("RBAC bootstrap: no target roles found; skipping")
-else:
-    tenant, created = Tenant.objects.get_or_create(
-        org_id=org_id, defaults={"tenant_name": "acct" + acct_number, "ready": True})
-    grp, _ = Group.objects.get_or_create(
-        name="CI Test Admin", tenant=tenant,
-        defaults={"admin_default": False, "system": True,
-                  "description": "CI service account admin access"})
-    policy, _ = Policy.objects.get_or_create(
-        name="CI Test Admin Policy", tenant=tenant, group=grp)
-    for r in roles:
-        policy.roles.add(r)
-    for sa_name in sa_usernames:
-        principal, _ = Principal.objects.get_or_create(
-            username=sa_name, tenant=tenant, defaults={"type": "user"})
-        grp.principals.add(principal)
-    cache.clear()
-    print(f"RBAC bootstrap: granted {[r.name for r in roles]} to {sa_usernames} for org_id={org_id}")
-PYEOF
-)"
-if kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_NAME}-rbac-api" -- \
-        python /opt/rbac/rbac/manage.py shell -c "${RBAC_BOOTSTRAP_SCRIPT}"; then
-    echo "✓ RBAC roles granted"
+IQE_RBAC_USERS="cost-mgmt-operator,service-account-${KEYCLOAK_CLIENT_ID},admin"
+if kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_NAME}-rbac-api" -c rbac-api -- \
+        /usr/local/bin/rbac-mini bootstrap --org "${ORG_ID}" --account "${ACCOUNT_NUMBER}" --users "${IQE_RBAC_USERS}"; then
+    echo "✓ rbac-mini bootstrapped Sources administrator for IQE principals"
 else
-    echo "⚠ ERROR: RBAC role grant failed. Source-create and ingest tests will fail; aborting."
+    echo "⚠ ERROR: rbac-mini bootstrap failed. Source-create tests will fail; aborting."
     exit 1
 fi
-
-# RBAC V2 tenant bootstrap (TenantMapping, workspaces, role bindings). Without
-# this RBAC can return 400 on /access/ queries. Mirrors e2e-pytest.
-kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_NAME}-rbac-api" -- \
-    python /opt/rbac/rbac/manage.py bootstrap_tenants --org-id "${ORG_ID}" --force \
-    || { echo "⚠ ERROR: RBAC V2 bootstrap_tenants failed; /access/ queries will 400; aborting."; exit 1; }
 
 echo ""
 echo "Creating IQE test pod..."
@@ -1099,10 +1058,7 @@ spec:
       value: "${S3_SECRET_NAME}"
     - name: S3_KOKU_BUCKET
       value: "${S3_BUCKET_NAME}"
-    - name: S3_ROS_BUCKET
-      value: "${S3_ROS_BUCKET}"
-
-    # Kafka Configuration (for MQ plugin - ROS Kafka tests)
+    # Kafka Configuration for the cost_onprem IQE environment
     # DYNACONF reads these env vars to configure the broker for cost_onprem environment
     # Note: lowercase after DYNACONF_BROKER__ preserves case in the config dict
     - name: DYNACONF_BROKER__hostname

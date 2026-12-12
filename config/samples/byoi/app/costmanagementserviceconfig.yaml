@@ -11,17 +11,14 @@ metadata:
 spec:
   global:
     clusterDomain: "apps.cluster.example.com"
-    storageClass: ""
 
   database:
-    deploy: false
     host: "postgresql.cost-byoi-infra.svc.cluster.local"
     port: 5432
     sslMode: "disable"
     secretName: "byoi-db-credentials"
 
   cache:
-    deploy: false
     host: "valkey.cost-byoi-infra.svc.cluster.local"
     port: 6379
     auth:
@@ -43,7 +40,6 @@ spec:
     buckets:
       koku: "koku-bucket"
       ingress: "koku-upload-bucket"
-      ros: "ros-data"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -81,19 +77,8 @@ spec:
           replicas: 1
         costModel:
           replicas: 1
-
-  # Beta: ROS and Kruize are out of scope. Keep enabled: false (also the CRD
-  # default). Set enabled: true and fill ros.image / kruize.image only when opting in.
-  ros:
-    enabled: false
-
   rbac:
-    image:
-      repository: quay.io/project-koku/insights-rbac
-      tag: "34e25ed"
     api:
-      replicas: 1
-    worker:
       replicas: 1
 
   ingress:

@@ -1,4 +1,8 @@
-# Performance Test Matrix
+# Historical Helm Chart Performance Test Matrix
+
+> This matrix records chart-era scenarios and is not the current operator test
+> inventory. ROS/Kruize performance tests were removed when those workloads
+> were removed from the operator.
 
 This document provides a high-level view of all performance test permutations.
 
@@ -9,10 +13,9 @@ This document provides a high-level view of all performance test permutations.
 | [**Ingestion**](#ingestion-tests-perf-ing) | 6 | profiles, concurrency, burst days, file sizes | 14 |
 | [**API Latency**](#api-latency-tests-perf-api) | 6 | iterations, users, pages, groups, tags | 16 |
 | [**Scale**](#scale-tests-perf-scale) | 5 | sources, queries, date ranges | 9 |
-| [**ROS**](#roskruize-tests-perf-ros) | 4 | Kruize/recommendation performance | 4 |
 | [**Soak**](#soakstability-tests-perf-soak) | 4 | Long-running stability (memory, disk, queues) | 4 |
 | [**Listener CPU Sizing**](#listener-cpu-sizing-scenarios) | cross-cutting | listener CPU × load profile | 20 |
-| **Total** | **25+** | | **67+** |
+| **Total** | **21+** | | **63+** |
 
 ---
 
@@ -30,13 +33,13 @@ Worker node VM resources used for each profile. These are the `WORKER_CPU` and
 `WORKER_MEMORY` settings for the auto-toolbox deployment. Master CPU can be lowered
 to 8 vCPU (actual usage <2 cores) to free headroom for workers.
 
-| Profile | Workers | WORKER_CPU | WORKER_MEMORY | Replicas (proc/listener/ocp/summary) | Notes |
+| Profile | Workers | WORKER_CPU | WORKER_MEMORY | Replicas (listener/ocp/summary) | Notes |
 |---------|---------|------------|---------------|--------------------------------------|-------|
-| `baseline` | 3 | 12 | 48000 | 1/1/1/1 | Listener CPU boosted to node max |
-| `small` | 3 | 12 | 48000 | 1/2/2/2 | Listener + workers scaled for drain |
-| `medium` | 3 | 12 | 64000 | 2/2/2/2 | Memory bump needed for ROS/listener |
-| `large` | 3 | 16 | 64000 | 3/3/3/3 | CPU bump needed for extra pods |
-| `xlarge` | 3 | 18 | 64000 | 3/3/3/3 | **Validated** — 42/42 pass, 123 min |
+| `baseline` | 3 | 12 | 48000 | 1/1/1 | Listener CPU boosted to node max |
+| `small` | 3 | 12 | 48000 | 2/2/2 | Listener + workers scaled for drain |
+| `medium` | 3 | 12 | 64000 | 2/2/2 | Memory bump needed for listener |
+| `large` | 3 | 16 | 64000 | 3/3/3 | CPU bump needed for extra pods |
+| `xlarge` | 3 | 18 | 64000 | 3/3/3 | **Validated** — 42/42 pass, 123 min |
 
 Hypervisor constraint: 80 threads total. With 3 masters at 10 vCPU (30 total),
 max `WORKER_CPU` is 16 (48 + 30 = 78/80). Trimming masters to 8 vCPU allows
@@ -148,23 +151,6 @@ Tests multi-cluster and source management at scale.
 
 ---
 
-## ROS/Kruize Tests (PERF-ROS-*)
-
-Tests Resource Optimization Service performance.
-
-| Test ID | Description | Prerequisites |
-|---------|-------------|---------------|
-| **ROS-001** | Recommendation baseline | Data with ROS metrics |
-| **ROS-002** | Multi-workload scale | Multiple namespaces |
-| **ROS-003** | Recommendation refresh | Existing experiments |
-| **ROS-004** | Kruize memory pressure | Extended run |
-
-### ROS Test Requirements
-
-- Kruize must be deployed and healthy
-- Data must include resource metrics (CPU/memory requests/limits)
-- Kafka must be configured for ROS events
-
 ---
 
 ## Soak/Stability Tests (PERF-SOAK-*)
@@ -217,7 +203,7 @@ S3_ENDPOINT="<your-teams-s3-endpoint>" \
 |----------------|--------|
 | `--skip-deploy` | Skip Helm install, use existing deployment |
 | `--perf-only` | Run only performance tests (skip E2E/IQE) |
-| `--perf-profile small` | Use `small` profile: ING-002, ING-004, ING-005, ING-006, extended SCALE/ROS tests |
+| `--perf-profile small` | Use `small` profile: ING-002, ING-004, ING-005, ING-006, extended SCALE tests |
 | `--collect-metrics` | Capture Prometheus snapshots during tests |
 | `--upload-metrics` | Sync results to S3 after tests complete |
 | `S3_BUCKET` | Target bucket for uploads |
@@ -226,8 +212,8 @@ S3_ENDPOINT="<your-teams-s3-endpoint>" \
 
 | Profile | Tests Run | Skipped | Duration |
 |---------|-----------|---------|----------|
-| `baseline` | ING-001, API-*, SCALE-001[5], ROS-001/003 | ING-002/004/005/006, SOAK-* | ~30-50 min |
-| `small` | Above + ING-002/004/005/006, extended SCALE/ROS | SOAK-* | ~2 hours |
+| `baseline` | ING-001, API-*, SCALE-001[5] | ING-002/004/005/006, SOAK-* | ~30-50 min |
+| `small` | Above + ING-002/004/005/006, extended SCALE | SOAK-* | ~2 hours |
 | `small` + `SOAK_TESTS=true` | Above + SOAK-001/002/003/004 | — | ~6 hours |
 
 ---
@@ -306,14 +292,13 @@ Timeouts automatically scale based on profile:
 
 For tests requiring pre-existing data, use `setup-test-data.sh`:
 
-| Scenario | Clusters | Nodes | Days | ROS | Upload Time | Processing |
-|----------|----------|-------|------|-----|-------------|------------|
-| `minimal` | 1 | 1 | 1 | No | <30s | <2min |
-| `baseline` | 1 | 2 | 7 | Yes | <2min | <10min |
-| `perf-small` | 1 | 15 | 30 | Yes | <5min | <30min |
-| `perf-medium` | 2 | 49 | 30 | Yes | <15min | <60min |
-| `perf-large` | 7 | 133 | 30 | Yes | <45min | <3hr |
-| `ros` | 1 | 3 | 7 | Yes | <2min | <15min |
+| Scenario | Clusters | Nodes | Days | Upload Time | Processing |
+|----------|----------|-------|------|-------------|------------|
+| `minimal` | 1 | 1 | 1 | <30s | <2min |
+| `baseline` | 1 | 2 | 7 | <2min | <10min |
+| `perf-small` | 1 | 15 | 30 | <5min | <30min |
+| `perf-medium` | 2 | 49 | 30 | <15min | <60min |
+| `perf-large` | 7 | 133 | 30 | <45min | <3hr |
 
 ```bash
 # Setup for E2E tests
@@ -349,7 +334,7 @@ undersized. These scenarios answer: *"what CPU do I need to meet my SLA?"*
 ### Listener CPU × Load Profile Matrix
 
 Primary focus: ingestion tests (ING-001, ING-003, ING-004, ING-006) since those
-are directly CPU-bound on the listener. API and ROS tests are largely unaffected.
+are directly CPU-bound on the listener. API tests are largely unaffected.
 
 | CPU Config | baseline (~30-50 min) | small (~2-3 hr) | medium (~4-6 hr) | large | Primary Metric |
 |------------|-----------------------|-----------------|-----------------|-------|----------------|

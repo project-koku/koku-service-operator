@@ -15,7 +15,7 @@ def get_celery_queue_depths(namespace: str) -> dict:
     if not valkey_pod:
         return {}
 
-    queues = ["celery", "priority", "summary", "ocp", "cost_model", "download", "ros"]
+    queues = ["celery", "priority", "summary", "ocp", "cost_model", "download"]
     depths = {}
     for q in queues:
         result = run_oc_command(

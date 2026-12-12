@@ -1,14 +1,12 @@
 # Quickstart
 
-Apply a minimal `CostManagementServiceConfig` and wait until core Cost
-Management is `Available`. This walkthrough is for **beta** (`ros.enabled` off)
-and assumes [prerequisites](prerequisites.md) are already met.
+Apply a minimal `CostManagementServiceConfig` and wait until Cost Management
+is `Available`. This walkthrough assumes
+[prerequisites](prerequisites.md) are already met.
 
 **Time:** under 30 minutes after the operator is running and Secrets/buckets
 exist. Provisioning Postgres, Kafka, S3, and Keycloak is **not** part of this
 clock.
-
-**Beta.** Do not set `spec.ros.enabled: true`.
 
 ## Install the operator
 
@@ -86,9 +84,7 @@ Replace at least:
   Route (UI oauth2-proxy needs the ingress CA — see [keycloak.md](keycloak.md))
 - Image `repository` / `tag` values for your environment
 
-Leave `spec.database.deploy` and `spec.cache.deploy` **false**. Leave
-monitoring off for this pass (`monitoring.enabled: false` in the sample). Do
-not add a `ros` block; the CRD default is `enabled: false`.
+Leave monitoring off for this pass (`monitoring.enabled: false` in the sample).
 
 Example shape (hosts are placeholders):
 
@@ -102,13 +98,11 @@ spec:
   global:
     clusterDomain: "apps.cluster.example.com"
   database:
-    deploy: false
     host: "postgresql.databases.svc.cluster.local"
     port: 5432
     sslMode: "require"
     secretName: "my-db-credentials"
   cache:
-    deploy: false
     host: "redis.cache.svc.cluster.local"
     port: 6379
     auth:
@@ -159,7 +153,6 @@ oc -n "$NAMESPACE" describe cmsc cost-management-minimal
 | `RBACReady`, `IngressReady`, `GatewayReady` | True |
 | `CoreServicesReady` | True (`CoreServicesAvailable`) — core Deployments up; checkpoint only |
 | `Available` | True (`AllComponentsReady`) — **success for this quickstart**; set only after workers, gateway and UI are ready |
-| `ROSEnabled` | False |
 | `AuthenticationReady` | True once JWKS is reachable at `spec.auth.keycloak.url` |
 | `UIReady` | True once the UI OAuth Secret is valid, the UI Route is admitted and the UI Deployment is Ready (see [keycloak.md](keycloak.md#ui-login-troubleshooting)) |
 
@@ -191,9 +184,9 @@ ConsoleLink when the UI Route exists.
 
 | Symptom | Typical cause |
 |---------|----------------|
-| `DatabaseSecretInvalid` / `CacheSecretInvalid` | Wrong Secret keys — see [prerequisites](prerequisites.md) (`redis-password`; `koku-*` and `rbac-*`, plus `ros-*` / `kruize-*` only if ROS is on) |
+| `DatabaseSecretInvalid` / `CacheSecretInvalid` | Wrong Secret keys — see [prerequisites](prerequisites.md) (`redis-password`; `koku-*` and `rbac-*`) |
 | `DatabaseUnreachable` | Host/port not reachable from the operator pod (NetworkPolicy, wrong Service DNS) |
-| `SchemaUpToDate` never True | Migration Job failed. List Jobs, then logs for the failed one: `oc -n "$NAMESPACE" get jobs` then `oc -n "$NAMESPACE" logs job/<cr>-koku-migrate` (beta Cost-only; RBAC is `{cr}-rbac-migrate`) |
+| `SchemaUpToDate` never True | Migration Job failed. List Jobs, then logs for the failed one: `oc -n "$NAMESPACE" get jobs` then `oc -n "$NAMESPACE" logs job/<cr>-koku-migrate` (RBAC is `{cr}-rbac-migrate`) |
 | `UIReady` False, reason `OAuthClientSecretMissing` | Missing `{cr}-ui-oauth-client` with `client-id` / `client-secret` |
 | `UIReady` False, reason `WaitingForUI` | UI pod not Ready — usually an oauth-proxy TLS/OIDC failure, often a missing `auth.keycloak.tls.caCertSecretName` when `issuerURL` is a public Route ([keycloak.md](keycloak.md#ui-login-troubleshooting)) |
 | `StorageReady` False | Missing `access-key` / `secret-key`, or bucket does not exist |

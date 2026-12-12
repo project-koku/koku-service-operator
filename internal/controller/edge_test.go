@@ -448,7 +448,7 @@ func mustIsolationNetworkPolicies(t *testing.T, c client.Client, cfg *costv1alph
 	t.Helper()
 	for _, suffix := range []string{
 		"-gateway", "-ingress", "-rbac-api", "-koku-api",
-		"-ui", "-listener", "-masu", "-cache", "-database",
+		"-ui", "-listener", "-masu",
 	} {
 		mustExist(t, c, testNamespace, cfg.Name+suffix, &networkingv1.NetworkPolicy{})
 	}

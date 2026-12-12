@@ -27,10 +27,7 @@ const (
 	kafkaSASLUsernameKey = "username"
 	kafkaSASLPasswordKey = "password"
 
-	kafkaTopicUpload             = "platform.upload.announce"
-	kafkaTopicROSEvents          = "hccm.ros.events"
-	kafkaTopicROSRecommendations = "rosocp.kruize.recommendations"
-	kafkaTopicSourcesEventStream = "platform.sources.event-stream"
+	kafkaTopicUpload = "platform.upload.announce"
 )
 
 var kafkaMetadataProbe = defaultKafkaMetadataProbe
@@ -64,7 +61,7 @@ func (r *CostManagementServiceConfigReconciler) validateKafka(ctx context.Contex
 		return
 	}
 
-	requiredTopics := requiredKafkaTopics(cfg)
+	requiredTopics := requiredKafkaTopics()
 	if err := kafkaMetadataProbe(ctx, bootstrapServers, dialer, requiredTopics); err != nil {
 		var topicErr *missingKafkaTopicsError
 		var authErr *kafkaAuthError
@@ -86,16 +83,8 @@ func (r *CostManagementServiceConfigReconciler) validateKafka(ctx context.Contex
 		"KafkaContractValid", strings.Join(requiredTopics, ", "))
 }
 
-func requiredKafkaTopics(cfg *costv1alpha1.CostManagementServiceConfig) []string {
-	topics := []string{kafkaTopicUpload}
-	if costv1alpha1.BoolVal(cfg.Spec.ROS.Enabled, false) {
-		topics = append(topics,
-			kafkaTopicROSEvents,
-			kafkaTopicROSRecommendations,
-			kafkaTopicSourcesEventStream,
-		)
-	}
-	return topics
+func requiredKafkaTopics() []string {
+	return []string{kafkaTopicUpload}
 }
 
 func (r *CostManagementServiceConfigReconciler) kafkaDialer(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (*kafka.Dialer, string, error) {

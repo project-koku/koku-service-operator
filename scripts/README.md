@@ -12,8 +12,7 @@ Automation scripts for deploying, configuring, and testing the Cost Management O
 | `install-cmsc.sh` | Deploy the Cost Management Service configuration | OpenShift |
 | `deploy-rhbk.sh` | Deploy Red Hat Build of Keycloak | OpenShift |
 | `setup-cost-mgmt-tls.sh` | Configure TLS certificates | OpenShift |
-| `query-kruize.sh` | Query Kruize database | All environments |
-| `flush-rbac-cache.sh` | Flush insights-rbac + Koku RBAC caches after permission changes | OpenShift |
+| `flush-rbac-cache.sh` | Flush the RBAC response cache in Valkey/Redis | OpenShift |
 | `deploy-byoi.sh` | Deploy BYOI infrastructure, Keycloak, and application Secrets | OpenShift |
 | `deploy-dev.sh` | Install CRDs and development RBAC for a local or lab namespace | OpenShift |
 | `deploy-incluster.sh` | Deploy the operator in-cluster with webhook TLS | OpenShift |
@@ -321,12 +320,11 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 - `--auth` - JWT authentication tests
 - `--infrastructure` - Infrastructure health tests (DB, S3, Kafka)
 - `--cost-management` - Cost Management (Koku) pipeline tests
-- `--ros` - ROS/Kruize recommendation tests
 - `--e2e` - End-to-end data flow tests
 
 **Filter options:**
 - `--smoke` - Quick smoke tests only
-- `--extended` - Run E2E tests INCLUDING extended (summary tables, Kruize)
+- `--extended` - Run E2E tests including extended Koku processing checks
 - `--all` - Run ALL tests including extended
 
 **Test type markers:**
@@ -343,7 +341,7 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 ./run-pytest.sh --auth
 ./run-pytest.sh --e2e
 
-# Run E2E with extended tests (summary tables, Kruize)
+# Run E2E with extended Koku processing checks
 ./run-pytest.sh --extended
 
 # Run ALL tests including extended
@@ -370,53 +368,8 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 
 ---
 
-### `query-kruize.sh`
-Query Kruize database for experiments and recommendations.
-
-**What it does:**
-- Connects to Kruize PostgreSQL database directly
-- Lists experiments and their status
-- Shows generated recommendations
-- Supports custom SQL queries
-- Displays database schema
-
-**Usage:**
-```bash
-# List all experiments
-./query-kruize.sh --experiments
-
-# List all recommendations
-./query-kruize.sh --recommendations
-
-# Find experiments by pattern
-./query-kruize.sh --experiment "test-cluster"
-
-# Query by cluster ID
-./query-kruize.sh --cluster "757b6bf6-9e91-486a-8a99-6d3e6d0f485c"
-
-# Get detailed recommendation info
-./query-kruize.sh --detail 5
-
-# Run custom SQL query
-./query-kruize.sh --query "SELECT COUNT(*) FROM kruize_experiments WHERE status='IN_PROGRESS';"
-
-# Show database schema
-./query-kruize.sh --schema
-
-# Custom namespace
-./query-kruize.sh --namespace cost-onprem --experiments
-```
-
-**Requirements:**
-- Kruize deployed and running
-- Database pod accessible via `oc exec`
-
-**Best for:** Debugging, validating data flow, checking recommendation generation status
-
----
-
 ### `flush-rbac-cache.sh`
-Flush insights-rbac Django cache and Koku RBAC response cache after permission changes.
+Flush the Cost Management RBAC response cache after permission changes.
 
 **Usage:**
 ```bash
@@ -473,8 +426,7 @@ The pytest test suite validates:
 - ✅ Keycloak connectivity and JWT token generation
 - ✅ JWT authentication on ingress and backend APIs
 - ✅ Data upload with JWT authentication
-- ✅ Full data flow (ingress → processor → Kruize)
-- ✅ Recommendation generation
+- ✅ Full data flow (ingress → processor → Koku API)
 
 **Test output:** JUnit XML report at `tests/reports/junit.xml`
 

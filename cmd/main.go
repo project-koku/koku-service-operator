@@ -195,10 +195,12 @@ func main() {
 	}
 
 	if err = (&controller.CostManagementServiceConfigReconciler{
-		Client:        mgr.GetClient(),
-		APIReader:     mgr.GetAPIReader(),
-		Scheme:        mgr.GetScheme(),
-		Recorder:      mgr.GetEventRecorderFor("koku-service-operator"),
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Scheme:    mgr.GetScheme(),
+		// GetEventRecorder (events.k8s.io API) has a different Eventf
+		// signature; moving the reconciler to it is a follow-up.
+		Recorder:      mgr.GetEventRecorderFor("koku-service-operator"), //nolint:staticcheck // SA1019, see above
 		ReleaseImages: map[string]string(releaseImages),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "CostManagementServiceConfig")

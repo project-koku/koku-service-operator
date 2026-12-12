@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -56,37 +57,21 @@ func TestReconcileMigration_ImageNotSet_ClearsStaleAvailable(t *testing.T) {
 	assertMigrationBlockedStatus(t, cfg, "ImageNotSet")
 }
 
-func TestReconcileMigration_EmptyRBACImage_DegradedNoJob(t *testing.T) {
+func TestReconcileMigration_EmptyOperatorImage_DegradedNoJob(t *testing.T) {
 	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{}
+	oldOperatorImage := resources.OperatorImage
+	t.Cleanup(func() { resources.OperatorImage = oldOperatorImage })
+	resources.OperatorImage = ""
 
 	result, err := r.reconcileMigration(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("reconcileMigration: %v", err)
 	}
 	if !result.Stop {
-		t.Fatal("expected Stop=true when RBAC image is unset")
+		t.Fatal("expected Stop=true when operator image is unset")
 	}
 	if jobExists(c, testNamespace, resources.NameKokuMigration(cfg)) {
-		t.Fatal("must not create any migration Job when a required image is unset")
-	}
-	assertMigrationBlockedStatus(t, cfg, "ImageNotSet")
-}
-
-func TestReconcileMigration_ROSEnabledEmptyImage_DegradedNoJob(t *testing.T) {
-	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.ROS.Enabled = new(true)
-	cfg.Spec.ROS.Image = costv1alpha1.ImageSpec{}
-
-	result, err := r.reconcileMigration(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("reconcileMigration: %v", err)
-	}
-	if !result.Stop {
-		t.Fatal("expected Stop=true when ROS is enabled without an image")
-	}
-	if jobExists(c, testNamespace, resources.NameKokuMigration(cfg)) || jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("must not create migration Jobs when ROS image is unset")
+		t.Fatal("must not create any migration Job when the operator image is unset")
 	}
 	assertMigrationBlockedStatus(t, cfg, "ImageNotSet")
 }
@@ -111,14 +96,9 @@ func TestReconcileMigration_FirstReconcileCreatesKokuJob(t *testing.T) {
 	}
 
 	// RBAC Job should NOT exist yet (sequential: always after Koku)
-	// ROS Job should NOT exist yet (defaults to disabled via spec.ros.enabled=false)
 	if jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
 		t.Fatal("expected RBAC Job to NOT exist on first pass (sequential)")
 	}
-	if jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("expected ROS Job to NOT exist on first pass (sequential)")
-	}
-
 	cond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionSchemaUpToDate)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "MigrationRunning" {
 		t.Fatalf("expected SchemaUpToDate=False MigrationRunning, got %+v", cond)
@@ -127,7 +107,6 @@ func TestReconcileMigration_FirstReconcileCreatesKokuJob(t *testing.T) {
 
 func TestReconcileMigration_KokuComplete_CreatesRBACJob(t *testing.T) {
 	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.RBAC.Image.Tag = "rbac-tag"
 
 	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
 		t.Fatalf("first pass: %v", err)
@@ -147,7 +126,7 @@ func TestReconcileMigration_KokuComplete_CreatesRBACJob(t *testing.T) {
 	if !jobExists(c, testNamespace, rbacJobName) {
 		t.Fatalf("expected RBAC migration Job %q to exist", rbacJobName)
 	}
-	if getJobAnnotation(t, c, testNamespace, rbacJobName, resources.MigrationImageTagAnnotation) != "rbac-tag-cmseed2" {
+	if getJobAnnotation(t, c, testNamespace, rbacJobName, resources.MigrationImageTagAnnotation) != resources.OperatorImage+"-cmseed2" {
 		t.Errorf("RBAC Job image-tag should include cmseed2 suffix")
 	}
 
@@ -305,72 +284,6 @@ func TestReconcileMigration_ImageTagChange_RecreatesJob(t *testing.T) {
 	}
 }
 
-func TestReconcileMigration_ROSDisabled_SkipsROSMigration(t *testing.T) {
-	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.ROS.Enabled = new(false)
-
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("koku: %v", err)
-	}
-	markJobComplete(t, c, testNamespace, resources.NameKokuMigration(cfg))
-
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("rbac: %v", err)
-	}
-
-	if jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("expected no ROS MigrationJob when ROS disabled")
-	}
-
-	if countJobs(c, testNamespace) != 2 {
-		t.Errorf("expected 2 jobs (Koku + RBAC), got %d", countJobs(c, testNamespace))
-	}
-}
-
-func TestReconcileMigration_ROSEnabled_IncludesROSMigration(t *testing.T) {
-	r, cfg, c := newMigrationTestReconciler(t)
-	cfg.Spec.ROS.Enabled = new(true)
-	cfg.Spec.ROS.Image = costv1alpha1.ImageSpec{
-		Repository: "quay.io/test/ros",
-		Tag:        "v1",
-	}
-
-	// Step 1: Koku Job created
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("koku: %v", err)
-	}
-	if !jobExists(c, testNamespace, resources.NameKokuMigration(cfg)) {
-		t.Fatal("expected Koku Job on first pass")
-	}
-	if jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("ROS Job should not exist yet")
-	}
-	if jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
-		t.Fatal("RBAC Job should not exist yet (gated behind ROS)")
-	}
-
-	// Step 2: Complete Koku → ROS Job created
-	markJobComplete(t, c, testNamespace, resources.NameKokuMigration(cfg))
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("ros: %v", err)
-	}
-	if !jobExists(c, testNamespace, resources.NameROSMigration(cfg)) {
-		t.Fatal("expected ROS MigrationJob after Koku complete")
-	}
-	if jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
-		t.Fatal("RBAC Job should not exist yet (gated behind ROS)")
-	}
-
-	// Step 3: Complete ROS → RBAC Job created
-	markJobComplete(t, c, testNamespace, resources.NameROSMigration(cfg))
-	if _, err := r.reconcileMigration(context.Background(), cfg); err != nil {
-		t.Fatalf("rbac: %v", err)
-	}
-	if !jobExists(c, testNamespace, resources.NameRBACMigration(cfg)) {
-		t.Fatal("expected RBAC MigrationJob after ROS complete")
-	}
-}
-
 func markJobComplete(t *testing.T, c client.Client, ns, name string) {
 	t.Helper()
 	ctx := context.Background()
@@ -461,29 +374,26 @@ func assertMigrationBlockedStatus(t *testing.T, cfg *costv1alpha1.CostManagement
 	}
 }
 
-// newMigrationTestReconciler returns a reconciler and CR with bundled DB/Cache
-// (so Job builders resolve in-cluster endpoints) and a noopRecorder.
+// newMigrationTestReconciler returns a reconciler and CR with external DB/cache endpoints
+// (so Job builders use the configured dependency endpoints) and a noopRecorder.
 // Tests call reconcileMigration directly; Validation is not run.
 func newMigrationTestReconciler(t *testing.T) (*CostManagementServiceConfigReconciler, *costv1alpha1.CostManagementServiceConfig, client.Client) {
 	t.Helper()
+	oldOperatorImage := resources.OperatorImage
+	resources.OperatorImage = "quay.io/test/koku-service-operator:test"
+	t.Cleanup(func() { resources.OperatorImage = oldOperatorImage })
 	scheme := ownershipScheme(t)
 	cfg := minimalCR(testCRName, testNamespace)
-	cfg.Spec.Database.Deploy = new(true)
-	cfg.Spec.Cache.Deploy = new(true)
 	cfg.Spec.CostManagement.API.Image = costv1alpha1.ImageSpec{
 		Repository: "quay.io/test/koku",
 		Tag:        "v1",
 	}
-	cfg.Spec.RBAC.Image = costv1alpha1.ImageSpec{
-		Repository: "quay.io/test/rbac",
-		Tag:        "v1",
-	}
-
 	c := fakeClientWithApplySupport(scheme)
 	r := &CostManagementServiceConfigReconciler{
-		Client:   c,
-		Scheme:   scheme,
-		Recorder: &noopRecorder{},
+		Client:          c,
+		Scheme:          scheme,
+		Recorder:        &noopRecorder{},
+		dependencyProbe: func(string, time.Duration) error { return nil },
 	}
 	return r, cfg, c
 }

@@ -200,20 +200,5 @@ func IngressService(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Servi
 
 func ingressVolumes(cfg *costv1alpha1.CostManagementServiceConfig) ([]corev1.Volume, []corev1.VolumeMount) {
 	// CACombineInitContainer needs ca-scripts / ca-source / combined-ca-bundle.
-	vols := KokuVolumes(cfg)
-	mounts := KokuVolumeMounts(cfg)
-	if v, m := kafkaTLSVolumeAndMount(cfg); v != nil {
-		found := false
-		for _, existing := range vols {
-			if existing.Name == v.Name {
-				found = true
-				break
-			}
-		}
-		if !found {
-			vols = append(vols, *v)
-			mounts = append(mounts, *m)
-		}
-	}
-	return vols, mounts
+	return KokuVolumes(cfg), KokuVolumeMounts(cfg)
 }

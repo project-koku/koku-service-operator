@@ -25,7 +25,6 @@ patch_operator_dockerfile() {
 # Optional workload image overrides (used by `demo-preprod.sh --crc` for arm64;
 # unset on the amd64/clusterbot path, so the rendered CR is byte-identical there):
 #   DEMO_KOKU_IMAGE / DEMO_KOKU_TAG              koku api + masu
-#   DEMO_RBAC_IMAGE / DEMO_RBAC_TAG              insights-rbac
 #   DEMO_INGRESS_IMAGE / DEMO_INGRESS_TAG        ingress
 #   DEMO_UI_IMAGE / DEMO_UI_TAG                  koku-ui-onprem
 
@@ -73,8 +72,6 @@ text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer
 _overrides = [
     ("DEMO_KOKU_IMAGE",       "repository: quay.io/project-koku/koku"),
     ("DEMO_KOKU_TAG",         'tag: "422f758"'),
-    ("DEMO_RBAC_IMAGE",       "repository: quay.io/project-koku/insights-rbac"),
-    ("DEMO_RBAC_TAG",         'tag: "34e25ed"'),
     ("DEMO_INGRESS_IMAGE",    "repository: quay.io/iop/ingress"),
     ("DEMO_INGRESS_TAG",      'tag: "sha-6dde23d"'),
     ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
@@ -554,9 +551,8 @@ build_operator_image() {
 
 # Print a pass/fail table of the CMSC conditions and exit non-zero when any
 # expected condition is unhealthy. Positive conditions pass on True;
-# Progressing/Degraded pass on False (their healthy state); ROSEnabled is
-# informational (False is expected while ROS is disabled). Absent conditions
-# are reported as MISSING and count as failures.
+# Progressing/Degraded pass on False. Absent required conditions count as
+# failures.
 verify_conditions() {
   local kubectl="${1:?kubectl/oc binary}"
   local namespace="${2:?namespace required}"
@@ -597,10 +593,8 @@ for t in negative:
         row(t, "PASS", "False (%s)" % c.get("reason", ""))
     else:
         row(t, "FAIL", "%s (%s)" % (c.get("status"), c.get("reason", ""))); fails += 1
-# Informational conditions: present in status but explicitly non-gating
-# (RBACWorkerReady per the CRD docs) or contextual (ROSEnabled while ROS is
-# off, CoreServicesReady is a roll-up) — printed, never fatal.
-for _info in ("ROSEnabled", "RBACWorkerReady", "CoreServicesReady"):
+# Informational conditions are non-gating and are printed when present.
+for _info in ("CoreServicesReady",):
     c = conds.get(_info)
     if c is not None:
         row(_info, "INFO", "%s (%s)" % (c.get("status"), c.get("reason", "")))
@@ -737,71 +731,76 @@ sys.exit(0 if d.get("meta", {}).get("count", 0) > 0 else 1)' 2>/dev/null; then
 # (CRD deletion hangs on CR finalizers), and namespaces before anything that
 # lives inside them. All deletes are --ignore-not-found and safe to re-run.
 
-# Remove the CMSC CRD and the operator's admission webhooks. Both install
-# paths can leave these: OLM (CSV-owned) and the local path (deploy-dev.sh
-# applies the CRD; the webhooks come from the CSV or a kustomize apply).
-# Deletes use --wait=false: `oc delete crd` blocks until every CR is
-# garbage-collected, which is an unbounded hang when one is still present
-# (observed live). The bounded wait below then confirms the CRD is really
-# gone — a lingering deleting-CRD breaks the next install's apply.
-# Review: deleting the CRD destroys CMSC custom resources in EVERY namespace,
-# so refuse when a foreign CMSC exists outside our own namespace.
-delete_koku_crd() {
-  local kubectl="${1:?kubectl/oc binary}"
-  local namespace="${2:?namespace required}"
-  local crd=costmanagementserviceconfigs.service.costmanagement.openshift.io
-  local foreign
-  foreign="$("$kubectl" get cmsc -A -o json 2>/dev/null | python3 -c '
+# Verify the exact namespace before doing anything to its contents. An
+# absent namespace is safe on a retry. API and ownership failures are fatal.
+demo_namespace_owned() {
+  local kubectl="$1" ns="$2" owner="$3" record
+  record="$("$kubectl" get namespace "$ns" --ignore-not-found -o json)" || return 1
+  [[ -n "$record" ]] || return 0
+  if ! printf '%s\n' "$record" | python3 -c '
 import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
-for it in d.get("items", []):
-    ns = it.get("metadata", {}).get("namespace", "")
-    if ns != sys.argv[1]:
-        print("%s/%s" % (ns, it["metadata"]["name"]))
-' "$namespace" 2>/dev/null || true)"
-  if [[ -n "$foreign" ]]; then
-    echo "error: refusing to delete the CMSC CRD — CostManagementServiceConfig objects exist" >&2
-    echo "  outside ${namespace} (deleting the CRD would destroy them):" >&2
-    printf '    %s\n' $foreign >&2
-    echo "  Remove them first, or uninstall on the cluster that owns them." >&2
+meta = json.load(sys.stdin)["metadata"]
+sys.exit(meta["name"] != sys.argv[1] or
+         meta.get("annotations", {}).get("service.costmanagement.openshift.io/demo-owner") != sys.argv[2])
+' "$ns" "$owner"; then
+    echo "error: namespace ${ns} is not owned by demo ${owner}; use the manual uninstall procedure" >&2
     return 1
   fi
-  echo "  removing CMSC CRD and admission webhooks…"
-  "$kubectl" delete crd "$crd" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  "$kubectl" delete mutatingwebhookconfiguration koku-service-operator-mutating-webhook-configuration \
-    --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  "$kubectl" delete validatingwebhookconfiguration koku-service-operator-validating-webhook-configuration \
-    --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  # The CRD completes deletion once its CRs are gone (the caller guarantees
-  # the CMSC CR was deleted first).
-  local tries=0
-  while (( tries < 12 )); do
-    "$kubectl" get crd "$crd" >/dev/null 2>&1 || return 0
-    sleep 5
-    tries=$((tries + 1))
-  done
-  echo "error: CMSC CRD still present after 60s — a leftover CR may be blocking it:" >&2
-  echo "  ${kubectl} get costmanagementserviceconfigs -A" >&2
-  return 1
 }
 
-# Remove the local-path operator RBAC applied by scripts/deploy-dev.sh:
-# ClusterRoleBindings (cluster-scoped, fixed names) and the ClusterRoles they
-# reference. The leader-election RoleBinding is namespaced and dies with the
-# app namespace. OLM-installed roles carry CSV-hash names and are untouched.
-delete_operator_rbac() {
+# Remove the demo's Keycloak CRs while the RHBK operator is still running.
+# API discovery lets uninstall remain idempotent when Keycloak was never
+# installed or its CRDs have already been removed.
+delete_demo_keycloak_crs() {
   local kubectl="${1:?kubectl/oc binary}"
   local ns="${2:?namespace required}"
-  echo "  removing operator RBAC (deploy-dev bindings)…"
-  "$kubectl" delete clusterrolebinding koku-operator-dev koku-operator-dev-cluster \
-    --ignore-not-found >/dev/null 2>&1 || true
-  "$kubectl" delete rolebinding koku-operator-dev-leader-election -n "$ns" \
-    --ignore-not-found >/dev/null 2>&1 || true
-  "$kubectl" delete clusterrole manager-role manager-cluster-role \
-    --ignore-not-found >/dev/null 2>&1 || true
+  local resources resource name remaining
+  resources="$("$kubectl" api-resources --api-group=k8s.keycloak.org -o name)" || return 1
+  for resource in keycloakrealmimports.k8s.keycloak.org keycloaks.k8s.keycloak.org; do
+    if ! grep -Fxq "$resource" <<<"$resources"; then
+      continue
+    fi
+    case "$resource" in
+      keycloakrealmimports.k8s.keycloak.org) name=kubernetes-realm ;;
+      keycloaks.k8s.keycloak.org) name=keycloak ;;
+    esac
+    "$kubectl" -n "$ns" delete "$resource" "$name" --ignore-not-found --wait=true --timeout=180s || return 1
+    if ! remaining="$("$kubectl" -n "$ns" get "$resource" "$name" --ignore-not-found -o name)"; then
+      echo "error: could not verify ${resource}/${name} deletion in ${ns}" >&2
+      return 1
+    fi
+    if [[ -n "$remaining" ]]; then
+      echo "error: ${resource}/${name} still exists in ${ns}; teardown stopped" >&2
+      return 1
+    fi
+  done
+}
+
+# The demo destroys its application namespace and stops its AllNamespaces
+# operator. A second CMSC anywhere, including in that namespace, blocks this.
+demo_cmsc_for_teardown() {
+  local kubectl="$1" ns="$2" name="$3"
+  local group=service.costmanagement.openshift.io
+  local resource=costmanagementserviceconfigs.service.costmanagement.openshift.io resources records
+  resources="$("$kubectl" api-resources --api-group="$group" -o name)" || return 1
+  if ! grep -Fxq "$resource" <<<"$resources"; then
+    return 0
+  fi
+  records="$("$kubectl" get "$resource" -A -o json)" || return 1
+  printf '%s\n' "$records" | python3 -c '
+import json, sys
+items = json.load(sys.stdin)["items"]
+if not isinstance(items, list):
+    sys.exit("error: CMSC list has no items array")
+expected = tuple(sys.argv[1:])
+for item in items:
+    metadata = item["metadata"]
+    instance = metadata["namespace"], metadata["name"]
+    if instance != expected:
+        sys.exit("error: refusing teardown while CMSC %s/%s exists" % instance)
+if items:
+    print("/".join(expected))
+' "$ns" "$name"
 }
 
 # Drop and recreate the Cost Management databases in the RETAINED postgres
@@ -820,7 +819,7 @@ recreate_demo_databases() {
   local kubectl="${1:?kubectl/oc binary}"
   local secret_ns="${2:?credentials namespace required}"
   local db_ns="${3:?database namespace required}"
-  local user koku_role rbac_role ros_role kruize_role
+  local user koku_role rbac_role
   user="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.postgres-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   if [[ -z "$user" ]]; then
     # Strict (fork #40): missing credentials are only a clean skip when there
@@ -846,10 +845,8 @@ recreate_demo_databases() {
   fi
   koku_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.koku-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   rbac_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.rbac-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
-  ros_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.ros-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
-  kruize_role="$("$kubectl" get secret byoi-db-credentials -n "$secret_ns" -o jsonpath='{.data.kruize-user}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   local role
-  for role in "$user" "$koku_role" "$rbac_role" "$ros_role" "$kruize_role"; do
+  for role in "$user" "$koku_role" "$rbac_role"; do
     if [[ ! "$role" =~ ^[a-zA-Z0-9_]+$ ]]; then
       echo "error: unexpected role name in byoi-db-credentials — refusing to run SQL" >&2
       return 1
@@ -877,8 +874,10 @@ recreate_demo_databases() {
 \\c costonprem_koku
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 DROP DATABASE IF EXISTS costonprem_rbac WITH (FORCE); CREATE DATABASE costonprem_rbac OWNER ${rbac_role};
-DROP DATABASE IF EXISTS costonprem_ros WITH (FORCE); CREATE DATABASE costonprem_ros OWNER ${ros_role};
-DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE); CREATE DATABASE costonprem_kruize OWNER ${kruize_role};"
+-- Remove databases created by older ROS-enabled operator demos.
+DROP DATABASE IF EXISTS costonprem_ros WITH (FORCE);
+DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE);
+"
   if ! printf '%s\n%s\n' "$pass" "$sql" | "$kubectl" exec -i -n "$db_ns" deploy/postgresql -- \
       sh -c 'read -r pgpass; PGPASSWORD="$pgpass" psql -U "'"$user"'" -d postgres -v ON_ERROR_STOP=1' >/dev/null 2>&1; then
     echo "error: database drop/recreate failed in ${db_ns}/deploy/postgresql" >&2
@@ -927,8 +926,28 @@ delete_keycloak_realm() {
   user="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.username}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   pass="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   host="$("$kubectl" get route keycloak -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null)" || true
+  local remaining_import
+  "$kubectl" -n "$ns" delete keycloakrealmimport kubernetes-realm --ignore-not-found --wait=true --timeout=180s || return 1
+  if ! remaining_import="$("$kubectl" -n "$ns" get keycloakrealmimport kubernetes-realm --ignore-not-found -o name)"; then
+    echo "error: could not verify KeycloakRealmImport deletion in ${ns}" >&2
+    return 1
+  fi
+  if [[ -n "$remaining_import" ]]; then
+    echo "error: KeycloakRealmImport kubernetes-realm still exists in ${ns}" >&2
+    return 1
+  fi
   if [[ -z "$user" || -z "$pass" || -z "$host" ]]; then
-    echo "  skipping realm deletion: keycloak-initial-admin secret or keycloak route not found in ${ns}"
+    local keycloak_ready
+    if ! keycloak_ready="$("$kubectl" -n "$ns" get keycloak keycloak --ignore-not-found \
+        -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)"; then
+      echo "error: could not check Keycloak readiness in ${ns} while admin credentials or route are missing; reset stopped" >&2
+      return 1
+    fi
+    if [[ "$keycloak_ready" == "True" ]]; then
+      echo "error: Keycloak is Ready but its admin secret or route is missing in ${ns}; cannot delete realm '${realm}'" >&2
+      return 1
+    fi
+    echo "  skipping realm deletion: Keycloak is not Ready and admin secret or route is missing in ${ns}"
     return 0
   fi
   echo "  deleting Keycloak realm '${realm}'…"
@@ -997,19 +1016,23 @@ except Exception:
 flush_valkey() {
   local kubectl="${1:?kubectl/oc binary}"
   local ns="${2:?namespace required}"
-  local pass
-  pass="$("$kubectl" get secret valkey-credentials -n "$ns" -o jsonpath='{.data.redis-password}' 2>/dev/null | base64 -d 2>/dev/null)" || true
-  if [[ -z "$pass" ]]; then
-    echo "  skipping Valkey flush: valkey-credentials not found in ${ns}"
+  local deployment pass reply
+  deployment="$("$kubectl" -n "$ns" get deploy valkey --ignore-not-found -o name)" || return 1
+  if [[ -z "$deployment" ]]; then
+    echo "  skipping Valkey flush: deploy/valkey not found in ${ns}"
     return 0
   fi
+  pass="$("$kubectl" get secret valkey-credentials -n "$ns" -o jsonpath='{.data.redis-password}' | base64 -d)" || return 1
+  if [[ -z "$pass" ]]; then
+    echo "error: Valkey credentials are empty in ${ns}" >&2
+    return 1
+  fi
   echo "  flushing Valkey cache…"
-  # Deliberately a warning, not fatal (review, partial accept): Valkey holds
-  # cache only — a failed flush cannot corrupt the next install's data the
-  # way stale Kafka topics or MinIO objects can.
-  printf '%s\n' "$pass" | "$kubectl" exec -i -n "$ns" deploy/valkey -- \
-    sh -c 'read -r vp; redis-cli -a "$vp" --no-auth-warning FLUSHALL' >/dev/null 2>&1 \
-    || echo "  warning: Valkey FLUSHALL failed (continuing — cache only)" >&2
+  if ! reply="$(printf '%s\n' "$pass" | "$kubectl" exec -i -n "$ns" deploy/valkey -- \
+      sh -c 'read -r vp; redis-cli -a "$vp" --no-auth-warning --raw FLUSHALL')" || [[ "$reply" != "OK" ]]; then
+    echo "error: Valkey FLUSHALL failed in ${ns}" >&2
+    return 1
+  fi
 }
 
 # Clear the object-storage buckets (previous install's uploaded payloads).
@@ -1019,11 +1042,16 @@ flush_valkey() {
 clear_minio() {
   local kubectl="${1:?kubectl/oc binary}"
   local ns="${2:?namespace required}"
-  if ! "$kubectl" -n "$ns" get deploy minio >/dev/null 2>&1; then
+  local deployment
+  deployment="$("$kubectl" -n "$ns" get deploy minio --ignore-not-found -o name)" || return 1
+  if [[ -z "$deployment" ]]; then
     echo "  skipping MinIO clear: deploy/minio not found in ${ns}"
     return 0
   fi
   echo "  clearing MinIO buckets…"
+  # A previous run may have left a completed or failed Job with this name.
+  # Wait for its removal before submitting a new wipe.
+  "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s || return 1
   if ! "$kubectl" apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -1058,11 +1086,12 @@ spec:
           command: ["sh", "-c"]
           args:
             - |
-              set -euo pipefail
+              set -eu
               until mc alias set local http://minio:9000 "\$MINIO_ROOT_USER" "\$MINIO_ROOT_PASSWORD"; do sleep 3; done
               for b in koku-bucket koku-upload-bucket ros-data; do
-                mc rb --force "local/\$b" 2>/dev/null || true
                 mc mb --ignore-existing "local/\$b"
+                mc rb --force "local/\$b"
+                mc mb "local/\$b"
               done
               echo "buckets cleared"
 EOF
@@ -1073,95 +1102,10 @@ EOF
   if ! "$kubectl" -n "$ns" wait --for=condition=complete job/minio-clear --timeout=180s >/dev/null 2>&1; then
     echo "error: the minio-clear job did not complete — stale objects may remain, so the" >&2
     echo "  reset will not claim success. Inspect: ${kubectl} -n ${ns} describe job minio-clear" >&2
-    "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found >/dev/null 2>&1 || true
+    "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s >/dev/null 2>&1 || true
     return 1
   fi
-  "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found >/dev/null 2>&1 || true
-}
-
-# --- --uninstall helpers (full teardown; fork issue #38) ---------------------
-
-# Remove the AMQ Streams operator: its Subscription lives in
-# openshift-operators (NOT the kafka namespace), so deleting the namespace
-# leaves it behind — the original --reset gap.
-delete_amq_streams_operator() {
-  local kubectl="${1:?kubectl/oc binary}"
-  echo "  removing AMQ Streams operator (openshift-operators)…"
-  "$kubectl" delete subscription amq-streams -n openshift-operators \
-    --ignore-not-found >/dev/null 2>&1 || true
-  "$kubectl" delete csv -n openshift-operators \
-    -l operators.coreos.com/amq-streams.openshift-operators \
-    --ignore-not-found >/dev/null 2>&1 || true
-}
-
-# Remove the RHBK operator objects (Subscription + OperatorGroup in the
-# keycloak namespace; the namespace deletion usually takes them, this makes
-# it explicit and covers a renamed namespace).
-delete_rhbk_operator() {
-  local kubectl="${1:?kubectl/oc binary}"
-  local ns="${2:?namespace required}"
-  echo "  removing RHBK operator objects…"
-  "$kubectl" delete subscription rhbk-operator -n "$ns" \
-    --ignore-not-found >/dev/null 2>&1 || true
-  "$kubectl" delete operatorgroup rhbk-operator-group -n "$ns" \
-    --ignore-not-found >/dev/null 2>&1 || true
-}
-
-# True when a custom resource of the given kind exists outside the allowed
-# namespaces (prints the offenders). Used by the teardown guards: deleting a
-# CRD destroys its custom resources cluster-wide, so foreign CRs must block
-# the delete (review).
-foreign_crs() {
-  local kubectl="${1:?kubectl/oc binary}"
-  local kind="${2:?kind required}"
-  shift 2
-  local allowed="$*"
-  "$kubectl" get "$kind" -A -o json 2>/dev/null | python3 -c '
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    sys.exit(0)
-allowed = set(sys.argv[2:])
-for it in d.get("items", []):
-    ns = it.get("metadata", {}).get("namespace", "")
-    if ns not in allowed:
-        print("%s/%s" % (ns, it["metadata"]["name"]))
-' "$kind" $allowed 2>/dev/null || true
-}
-
-# Remove the Kafka and Keycloak CRDs (after their CRs and namespaces are
-# gone — CRD deletion hangs on CR finalizers otherwise). Only CRDs from the
-# strimzi (both API groups: kafka.strimzi.io AND core.strimzi.io — the
-# strimzipodsets CRD lives in the latter) and keycloak API groups are
-# touched; everything else is listed and skipped. Review: CRD deletion
-# destroys custom resources in every namespace, so foreign Kafka/Keycloak
-# CRs outside the demo namespaces block the uninstall.
-delete_infra_crds() {
-  local kubectl="${1:?kubectl/oc binary}"
-  shift
-  local allowed_ns="$*"
-  local kind crd offenders=""
-  for kind in kafkatopic kafkanodepool kafka strimzipodset keycloakrealmimport keycloak; do
-    local found
-    found="$(foreign_crs "$kubectl" "$kind" $allowed_ns)"
-    if [[ -n "$found" ]]; then
-      offenders+="$(printf '%s: %s\n' "$kind" "$found")"
-    fi
-  done
-  if [[ -n "$offenders" ]]; then
-    echo "error: refusing to delete the Kafka/Keycloak CRDs — custom resources exist outside" >&2
-    echo "  the demo namespaces ($allowed_ns); deleting the CRDs would destroy them:" >&2
-    printf '    %s\n' "$offenders" >&2
-    echo "  Remove them first, or uninstall on the cluster that owns them." >&2
-    return 1
-  fi
-  echo "  removing Kafka and Keycloak CRDs…"
-  while IFS= read -r crd; do
-    [[ -z "$crd" ]] && continue
-    "$kubectl" delete "$crd" --ignore-not-found >/dev/null 2>&1 || true
-  done < <("$kubectl" get crd -o name 2>/dev/null \
-    | grep -E '\.(kafka\.strimzi\.io|core\.strimzi\.io|k8s\.keycloak\.org)$' || true)
+  "$kubectl" -n "$ns" delete job minio-clear --ignore-not-found --cascade=foreground --timeout=60s >/dev/null || return 1
 }
 
 # Demo/evaluation profile banner: this installer is not for production, and the
@@ -1172,21 +1116,6 @@ Demo/evaluation profile — not for production.
   Insecure settings in use: demo realm user, Kafka PLAINTEXT, sslMode=disable,
   OIDC insecureSkipVerify. For production see docs/install/production.md.
 EOF
-}
-
-# Remove the OLM objects a registry-source install created: Subscription,
-# CSVs (by OLM's package label), OperatorGroup in the app namespace, and the
-# CatalogSource in openshift-marketplace. Called by --reset AFTER the CMSC
-# deletion (the operator must survive long enough to clear its finalizer).
-reset_olm_objects() {
-  local kubectl="${1:?kubectl/oc binary}"
-  local namespace="${2:?namespace required}"
-  local catalog_name="${3:?catalog source name required}"
-  echo "  removing OLM objects (Subscription, CSV, OperatorGroup, CatalogSource)…"
-  "$kubectl" delete subscription koku-service-operator -n "$namespace" --ignore-not-found >/dev/null 2>&1 || true
-  "$kubectl" delete csv -l "operators.coreos.com/koku-service-operator.${namespace}" -n "$namespace" --ignore-not-found >/dev/null 2>&1 || true
-  "$kubectl" delete operatorgroup koku-service-operator-group -n "$namespace" --ignore-not-found >/dev/null 2>&1 || true
-  "$kubectl" delete catalogsource "$catalog_name" -n openshift-marketplace --ignore-not-found >/dev/null 2>&1 || true
 }
 
 # True when the Deployment exists and has at least one available replica.

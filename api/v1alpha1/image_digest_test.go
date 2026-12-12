@@ -32,7 +32,7 @@ func TestImageDigestCRDContract(t *testing.T) {
 			}
 			for _, path := range [][]string{
 				{"spec", "costManagement", "api", "image"}, {"spec", "costManagement", "masu", "image"},
-				{"spec", "rbac", "image"}, {"spec", "ros", "image"}, {"spec", "ui", "app", "image"},
+				{"spec", "ui", "app", "image"},
 				{"spec", "auth", "envoy", "image"}, {"spec", "ingress", "image"},
 			} {
 				image := navigateSchema(t, schema, path...)

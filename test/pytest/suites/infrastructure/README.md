@@ -13,7 +13,6 @@ Validates the AMQ Streams Kafka cluster and Koku listener connectivity.
 | | `test_kafka_broker_accessible` | Verifies we can exec into a Kafka broker pod |
 | `TestKafkaTopics` | `test_can_list_topics` | Verifies we can list Kafka topics |
 | | `test_required_topic_exists[platform.upload.announce]` | Verifies ingress upload topic exists |
-| | `test_required_topic_exists[hccm.ros.events]` | Verifies ROS events topic exists |
 | `TestKafkaListener` | `test_listener_pod_exists` | Verifies Koku listener pod exists |
 | | `test_listener_pod_running` | Verifies listener pod is Running |
 | | `test_listener_container_ready` | Verifies listener container is ready |
@@ -35,7 +34,6 @@ Validates S3 storage infrastructure using Python/boto3 executed inside pods.
 | | `test_s3_credentials_available` | Verifies S3 credentials exist in secrets |
 | `TestS3Connectivity` | `test_s3_reachable_from_cluster` | Verifies S3 is reachable from within the cluster |
 | `TestS3Buckets` | `test_required_bucket_exists[koku-bucket]` | Verifies main cost data bucket exists |
-| | `test_optional_bucket_exists[ros-data]` | Checks if ROS data bucket exists (optional) |
 | `TestS3DataPaths` | `test_can_list_bucket_contents` | Verifies we can list objects in koku-bucket |
 
 **Key Implementation Detail**: Uses Python/boto3 scripts executed via `kubectl exec` in the MASU pod because AWS CLI is not installed in Koku containers. Uses `addressing_style: "path"` for on-prem S3 compatibility.
@@ -88,8 +86,6 @@ Validates database schema, migrations, and FLPATH-3265 hive workaround removal.
 | | `test_hive_database_not_created` | Verifies hive database does NOT exist (FLPATH-3265) |
 | | `test_koku_user_lacks_createrole_privilege` | Verifies koku_user lacks CREATEROLE (FLPATH-3265) |
 | | `test_koku_user_lacks_createdb_privilege` | Verifies koku_user lacks CREATEDB (FLPATH-3265) |
-| `TestKruizeDatabase` | `test_kruize_experiments_table_exists` | Verifies kruize_experiments table exists |
-| | `test_kruize_recommendations_table_exists` | Verifies kruize_recommendations table exists |
 
 **FLPATH-3265 Context**: The hive role and database were previously created as a workaround because Koku migration 0039 tried to create them but koku_user lacked CREATEROLE/CREATEDB privileges. With the fix in [Koku PR #5900](https://github.com/project-koku/koku/pull/5900), migration 0039 is skipped when ONPREM=True, so the workaround was removed in [Chart PR #96](https://github.com/insights-onprem/cost-onprem-chart/pull/96).
 

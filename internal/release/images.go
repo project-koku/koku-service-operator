@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
+	"unicode"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
 	"github.com/project-koku/koku-service-operator/internal/resources"
@@ -17,35 +19,80 @@ import (
 //go:embed images.json
 var shipped []byte
 
-const (
-	kruizeImage = "kruize"
-	rosImage    = "ros"
-)
-
 type Bundle map[string]string
 
+// EnvPrefix follows the OLM convention for operand images: release key
+// oauthProxy is read from RELATED_IMAGE_OAUTH_PROXY. Bundles set these on the
+// manager Deployment so one operator image can ship different operand sets.
+const EnvPrefix = "RELATED_IMAGE_"
+
+const embeddedSource = "embedded images.json"
+
+// Current returns the operand release. When any RELATED_IMAGE_* variable is
+// set, the variables are the complete release; otherwise the embedded
+// images.json applies (make run, kustomize deployments, tests).
 func Current() (Bundle, error) {
-	return parseBundle(shipped)
+	return load(shipped, os.Environ())
+}
+
+func load(embedded []byte, environ []string) (Bundle, error) {
+	fromEnv := Bundle{}
+	for _, entry := range environ {
+		name, value, _ := strings.Cut(entry, "=")
+		if suffix, ok := strings.CutPrefix(name, EnvPrefix); ok && suffix != "" {
+			fromEnv[keyFromEnv(suffix)] = value
+		}
+	}
+	if len(fromEnv) == 0 {
+		return parseBundle(embedded)
+	}
+	return fromEnv, fromEnv.validate(EnvPrefix + "* environment")
+}
+
+// EnvName returns the RELATED_IMAGE_* variable for a release key.
+func EnvName(key string) string {
+	var name strings.Builder
+	for i, r := range key {
+		if i > 0 && unicode.IsUpper(r) {
+			name.WriteByte('_')
+		}
+		name.WriteRune(unicode.ToUpper(r))
+	}
+	return EnvPrefix + name.String()
+}
+
+func keyFromEnv(suffix string) string {
+	parts := strings.Split(strings.ToLower(suffix), "_")
+	for i := 1; i < len(parts); i++ {
+		if parts[i] != "" {
+			parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+		}
+	}
+	return strings.Join(parts, "")
 }
 
 func parseBundle(data []byte) (Bundle, error) {
 	var bundle Bundle
 	if err := json.Unmarshal(data, &bundle); err != nil {
-		return nil, fmt.Errorf("decode embedded images.json: %w", err)
+		return nil, fmt.Errorf("decode %s: %w", embeddedSource, err)
 	}
 	if bundle == nil {
-		return nil, fmt.Errorf("decode embedded images.json: expected an image map")
+		return nil, fmt.Errorf("decode %s: expected an image map", embeddedSource)
 	}
-	for _, key := range []string{"gateway", "ingress", "koku", kruizeImage, "oauthProxy", "rbac", rosImage, "ui"} {
-		ref, ok := bundle[key]
+	return bundle, bundle.validate(embeddedSource)
+}
+
+func (b Bundle) validate(source string) error {
+	for _, key := range []string{"gateway", "ingress", "koku", "oauthProxy", "ui"} {
+		ref, ok := b[key]
 		if !ok {
-			return nil, fmt.Errorf("embedded images.json is missing required image %q", key)
+			return fmt.Errorf("%s is missing required image %q", source, key)
 		}
 		if _, err := ParseImage(ref); err != nil {
-			return nil, fmt.Errorf("embedded images.json image %q: %w", key, err)
+			return fmt.Errorf("%s image %q: %w", source, key, err)
 		}
 	}
-	return bundle, nil
+	return nil
 }
 
 func (b Bundle) ID() string {
@@ -69,9 +116,6 @@ func (b Bundle) Resolve(cfg *costv1alpha1.CostManagementServiceConfig) error {
 			if _, valid := resources.ImageRef(*image); !valid {
 				return fmt.Errorf("%s image override requires a complete repository and tag or digest", key)
 			}
-			continue
-		}
-		if (key == rosImage || key == kruizeImage) && !costv1alpha1.ROSEnabled(cfg) {
 			continue
 		}
 		resolved, err := ParseImage(b[key])
@@ -105,8 +149,7 @@ func ParseImage(ref string) (costv1alpha1.ImageSpec, error) {
 // External infrastructure and development-only database/cache images are separate.
 func ImageFields(cfg *costv1alpha1.CostManagementServiceConfig) map[string]*costv1alpha1.ImageSpec {
 	return map[string]*costv1alpha1.ImageSpec{
-		"koku": &cfg.Spec.CostManagement.API.Image, "rbac": &cfg.Spec.RBAC.Image,
-		rosImage: &cfg.Spec.ROS.Image, kruizeImage: &cfg.Spec.Kruize.Image,
+		"koku":    &cfg.Spec.CostManagement.API.Image,
 		"ingress": &cfg.Spec.Ingress.Image, "gateway": &cfg.Spec.Auth.Envoy.Image,
 		"ui": &cfg.Spec.UI.App.Image, "oauthProxy": &cfg.Spec.UI.OAuthProxy.Image,
 	}
@@ -119,9 +162,6 @@ var compatibleSources []byte
 // pins. A release ID alone must not certify arbitrary explicit overrides.
 func (b Bundle) Matches(cfg *costv1alpha1.CostManagementServiceConfig) bool {
 	for key, image := range ImageFields(cfg) {
-		if (key == rosImage || key == kruizeImage) && !costv1alpha1.ROSEnabled(cfg) {
-			continue
-		}
 		ref, ok := resources.ImageRef(*image)
 		if !ok || ref != b[key] {
 			return false

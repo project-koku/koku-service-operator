@@ -26,16 +26,6 @@ components:
     impact: high
     description: "Core backend — reports, sources, cost models, ingestion"
 
-  ros-ocp-backend:
-    profile: extended
-    impact: low
-    description: "ROS recommendations — tests excluded by smoke filter"
-
-  autotune:
-    profile: extended
-    impact: low
-    description: "ROS recommendation engine (Kruize) — tests excluded by smoke filter"
-
   insights-ingress-go:
     profile: extended
     impact: medium

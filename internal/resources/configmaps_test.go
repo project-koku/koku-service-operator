@@ -5,31 +5,6 @@ import (
 	"testing"
 )
 
-func TestDBInitConfigMap(t *testing.T) {
-	cfg := testCfg()
-	cm := DBInitConfigMap(cfg)
-	if cm.Name != NameDBInitConfigMap(cfg) {
-		t.Errorf("Name = %q", cm.Name)
-	}
-	script, ok := cm.Data["init-databases.sh"]
-	if !ok || script == "" {
-		t.Fatal("missing init-databases.sh")
-	}
-	for _, want := range []string{
-		"costonprem_ros",
-		"costonprem_koku",
-		"costonprem_rbac",
-		"costonprem_kruize",
-		"$ROS_USER",
-		"$KOKU_USER",
-		"pg_stat_statements",
-	} {
-		if !strings.Contains(script, want) {
-			t.Errorf("init script missing %q", want)
-		}
-	}
-}
-
 func TestAWSConfigMap_Defaults(t *testing.T) {
 	cfg := testCfg()
 	cm := AWSConfigMap(cfg)

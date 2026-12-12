@@ -2,23 +2,19 @@ package v1alpha1
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
 // SetupWebhookWithManager registers the mutating and validating webhooks.
 func (c *CostManagementServiceConfig) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).
-		For(c).
+	return ctrl.NewWebhookManagedBy(mgr, c).
 		WithDefaulter(c).
 		WithValidator(c).
 		Complete()
@@ -26,43 +22,31 @@ func (c *CostManagementServiceConfig) SetupWebhookWithManager(mgr ctrl.Manager) 
 
 // +kubebuilder:webhook:path=/mutate-service-costmanagement-openshift-io-v1alpha1-costmanagementserviceconfig,mutating=true,failurePolicy=fail,sideEffects=None,groups=service.costmanagement.openshift.io,resources=costmanagementserviceconfigs,verbs=create;update,versions=v1alpha1,name=mcostmanagementserviceconfig.kb.io,admissionReviewVersions=v1
 
-var _ webhook.CustomDefaulter = &CostManagementServiceConfig{}
+var _ admission.Defaulter[*CostManagementServiceConfig] = &CostManagementServiceConfig{}
 
-// Default implements webhook.CustomDefaulter.
+// Default implements admission.Defaulter.
 // spec.profile and spec.monitoring.enabled are already defaulted via CRD OpenAPI markers.
 // dataRetentionMonths defaulting will be added when COST-7678 G3 (#16) merges.
-func (c *CostManagementServiceConfig) Default(_ context.Context, obj runtime.Object) error {
-	_, ok := obj.(*CostManagementServiceConfig)
-	if !ok {
-		return fmt.Errorf("expected CostManagementServiceConfig, got %T", obj)
-	}
+func (c *CostManagementServiceConfig) Default(context.Context, *CostManagementServiceConfig) error {
 	return nil
 }
 
 // +kubebuilder:webhook:path=/validate-service-costmanagement-openshift-io-v1alpha1-costmanagementserviceconfig,mutating=false,failurePolicy=fail,sideEffects=None,groups=service.costmanagement.openshift.io,resources=costmanagementserviceconfigs,verbs=create;update,versions=v1alpha1,name=vcostmanagementserviceconfig.kb.io,admissionReviewVersions=v1
 
-var _ webhook.CustomValidator = &CostManagementServiceConfig{}
+var _ admission.Validator[*CostManagementServiceConfig] = &CostManagementServiceConfig{}
 
-// ValidateCreate implements webhook.CustomValidator.
-func (c *CostManagementServiceConfig) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	cms, ok := obj.(*CostManagementServiceConfig)
-	if !ok {
-		return nil, fmt.Errorf("expected CostManagementServiceConfig, got %T", obj)
-	}
-	return nil, cms.validateCostManagementServiceConfig()
+// ValidateCreate implements admission.Validator.
+func (c *CostManagementServiceConfig) ValidateCreate(_ context.Context, obj *CostManagementServiceConfig) (admission.Warnings, error) {
+	return nil, obj.validateCostManagementServiceConfig()
 }
 
-// ValidateUpdate implements webhook.CustomValidator.
-func (c *CostManagementServiceConfig) ValidateUpdate(_ context.Context, _, newObj runtime.Object) (admission.Warnings, error) {
-	cms, ok := newObj.(*CostManagementServiceConfig)
-	if !ok {
-		return nil, fmt.Errorf("expected CostManagementServiceConfig, got %T", newObj)
-	}
-	return nil, cms.validateCostManagementServiceConfig()
+// ValidateUpdate implements admission.Validator.
+func (c *CostManagementServiceConfig) ValidateUpdate(_ context.Context, _, newObj *CostManagementServiceConfig) (admission.Warnings, error) {
+	return nil, newObj.validateCostManagementServiceConfig()
 }
 
-// ValidateDelete implements webhook.CustomValidator.
-func (c *CostManagementServiceConfig) ValidateDelete(context.Context, runtime.Object) (admission.Warnings, error) {
+// ValidateDelete implements admission.Validator.
+func (c *CostManagementServiceConfig) ValidateDelete(context.Context, *CostManagementServiceConfig) (admission.Warnings, error) {
 	return nil, nil
 }
 
@@ -73,11 +57,8 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 	spec := &c.Spec
 
 	allErrs = append(allErrs, validateKeycloakURL(specPath.Child("auth", "keycloak", "url"), spec.Auth.Keycloak.URL)...)
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("database", "resources"), spec.Database.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("cache", "resources"), spec.Cache.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("auth", "envoy", "resources"), spec.Auth.Envoy.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("rbac", "api", "resources"), spec.RBAC.API.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("rbac", "worker", "resources"), spec.RBAC.Worker.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("rbac", "keycloakSync", "resources"), spec.RBAC.KeycloakSync.Resources)...)
 
 	cm := specPath.Child("costManagement")
@@ -98,15 +79,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 	allErrs = append(allErrs, validateResourceRequirements(workers.Child("subsExtraction", "resources"), w.SubsExtraction.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(workers.Child("subsTransmission", "resources"), w.SubsTransmission.Resources)...)
 
-	ros := specPath.Child("ros")
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("api", "resources"), spec.ROS.API.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("processor", "resources"), spec.ROS.Processor.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("recommendationPoller", "resources"), spec.ROS.RecommendationPoller.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("housekeeper", "resources"), spec.ROS.Housekeeper.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(ros.Child("housekeeper", "partitionCleaner", "resources"), spec.ROS.Housekeeper.PartitionCleaner.Resources)...)
-
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("kruize", "resources"), spec.Kruize.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("kruize", "partitions", "resources"), spec.Kruize.Partitions.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ingress", "resources"), spec.Ingress.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ui", "oauthProxy", "resources"), spec.UI.OAuthProxy.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ui", "app", "resources"), spec.UI.App.Resources)...)
@@ -133,11 +105,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 		// buckets.ingress is optional: uploads inherit the koku bucket unless
 		// a distinct upload bucket is set.
 	}
-	if ROSEnabled(c) && strings.TrimSpace(spec.ObjectStorage.Buckets.ROS) == "" {
-		allErrs = append(allErrs, field.Required(specPath.Child("objectStorage", "buckets", "ros"),
-			"ros is required when ros.enabled is true"))
-	}
-
 	if len(allErrs) == 0 {
 		return nil
 	}

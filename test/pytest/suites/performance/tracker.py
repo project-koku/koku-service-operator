@@ -52,57 +52,6 @@ class PerfCleanupTracker:
             source_name=source_name,
         ))
 
-    def _wait_for_ros_drain(self, hard_deadline: float = 0.0):
-        """Wait for the ROS processor Kafka consumer lag to reach zero.
-
-        The ros-processor is a Go-based Kafka consumer on ``hccm.ros.events``.
-        If we delete sources before it has consumed the corresponding events,
-        it hits FK constraint errors that poison the queue.  We must wait for
-        the queue to fully drain before deleting any sources.
-
-        The timeout scales with the number of tracked resources — more sources
-        means more ROS events to process (~3s per workload via Kruize API).
-        We also track whether lag is making progress; if lag stalls completely
-        for ``stall_timeout`` seconds we give up (processor may be stuck on
-        an unrelated error).
-
-        Args:
-            hard_deadline: Unix timestamp after which we must stop regardless
-                of lag status.  If 0 (default) the internal max_timeout alone
-                governs.  Pass the overall cleanup deadline minus a guard so
-                the drain cannot consume the entire cleanup budget.
-        """
-        try:
-            from suites.performance.test_ros import get_ros_queue_depth
-        except ImportError:
-            return
-
-        num_resources = len(self.resources)
-        max_timeout = max(120, num_resources * 60)
-        stall_timeout = 90
-
-        start = time.time()
-        prev_lag = None
-        last_progress_time = start
-        while time.time() - start < max_timeout:
-            if hard_deadline and time.time() >= hard_deadline:
-                print("  [ros-drain] stopping early — cleanup deadline approaching")
-                return
-            lag = get_ros_queue_depth(self.namespace)
-            if lag is not None and lag == 0:
-                return
-            if lag is not None:
-                if lag != prev_lag:
-                    print(f"  [ros-drain] lag={lag}, waiting…")
-                    if prev_lag is not None and lag < prev_lag:
-                        last_progress_time = time.time()
-                    prev_lag = lag
-                elif time.time() - last_progress_time > stall_timeout:
-                    print(f"  [ros-drain] lag stalled at {lag} for {stall_timeout}s, giving up")
-                    return
-            time.sleep(5)
-        print(f"  [ros-drain] drained to lag={prev_lag} (timeout {max_timeout}s)")
-
     def _get_s3_config(self) -> Optional[Dict[str, str]]:
         """Get S3 configuration from the cluster."""
         try:
@@ -233,22 +182,6 @@ class PerfCleanupTracker:
         total = len(self.resources)
         print(f"\n[PERF CLEANUP] Cleaning {total} tracked resources "
               f"(timeout: {self.CLEANUP_TIMEOUT_S}s)...")
-
-        # Wait for the ROS processor to consume any pending Kafka events
-        # before deleting sources (PERF-FINDING-013).
-        # Reserve at least half the budget for actual deletion; cap the drain
-        # at the remaining time minus a 30-second guard so we always have
-        # room to attempt at least a few deletes even if drain is slow.
-        drain_deadline = min(deadline - 30, time.time() + self.CLEANUP_TIMEOUT_S // 2)
-        self._wait_for_ros_drain(hard_deadline=drain_deadline)
-
-        if time.time() >= deadline:
-            msg = (f"Cleanup timeout ({self.CLEANUP_TIMEOUT_S}s) exhausted during "
-                   f"ros-drain — skipping {total} resource deletion(s)")
-            print(f"[PERF CLEANUP] {msg}")
-            self.resources.clear()
-            warnings.warn(msg, RuntimeWarning, stacklevel=2)
-            return
 
         ingress_pod = get_pod_by_label(self.namespace, "app.kubernetes.io/component=ingress")
         db_pod = get_pod_by_label(self.namespace, "app.kubernetes.io/component=database")

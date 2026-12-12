@@ -1121,7 +1121,7 @@ spec:
     roles:
       realm:
         - name: org-admin
-          description: "Grants is_org_admin=true in the X-Rh-Identity header, triggering insights-rbac admin_default role assignment (Cost Administrator)."
+          description: "Grants is_org_admin=true in the X-Rh-Identity header, enabling the RBAC API to include admin_default grants."
     defaultDefaultClientScopes:
       - openid
       - api.console

@@ -30,14 +30,14 @@ type migrationContainerInput struct {
 	VolumeMounts []corev1.VolumeMount   `json:"volumeMounts,omitempty"`
 }
 
-// migrationRuntimeOnlyEnv lists settings that `manage.py migrate` and the RBAC
+// migrationRuntimeOnlyEnv lists settings that the Koku migration and rbac-mini
 // seed do not read: object storage, cache, Kafka, RBAC service wiring, report
 // scheduling, retention, logging and cache tuning. Changing them must not stop
 // every application writer for a no-op migration. Anything not listed still
 // identifies the execution, so unknown or new inputs conservatively rerun.
 var migrationRuntimeOnlyEnv = map[string]bool{
 	"S3_ENDPOINT": true, "S3_REGION": true, "S3_ACCESS_KEY": true, "S3_SECRET": true,
-	"REQUESTED_BUCKET": true, "REQUESTED_ROS_BUCKET": true,
+	"REQUESTED_BUCKET":  true,
 	"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_CONFIG_FILE": true,
 	"AWS_CA_BUNDLE": true, "REQUESTS_CA_BUNDLE": true,
 	"REDIS_HOST": true, "REDIS_PORT": true, "REDIS_USERNAME": true, "REDIS_PASSWORD": true,

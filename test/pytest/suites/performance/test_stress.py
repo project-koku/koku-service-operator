@@ -88,8 +88,6 @@ COMPONENT_LABELS = [
     "app.kubernetes.io/component=cost-worker",
     "app.kubernetes.io/component=cost-processor",
     "app.kubernetes.io/component=database",
-    "app.kubernetes.io/component=ros-processor",
-    "app.kubernetes.io/component=ros-optimization",
     "app.kubernetes.io/component=cache",
     "app.kubernetes.io/component=ingress",
 ]

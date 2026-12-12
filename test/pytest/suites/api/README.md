@@ -20,7 +20,6 @@ These tests verify:
 | `test_cost_models.py` | 6 | Cost model CRUD and rate configuration |
 | `test_tagging.py` | 7 | Tag-based filtering and grouping |
 
-**Note**: ROS/recommendations tests are in `suites/ros/test_recommendations.py`.
 
 ## Running Tests
 
@@ -67,11 +66,11 @@ pytest -m api -v
 └────────┬────────┘
          │
     ┌────┴────┐
-    ▼         ▼
-┌───────┐ ┌───────┐
-│ Koku  │ │  ROS  │
-│  API  │ │  API  │
-└───────┘ └───────┘
+    ▼
+┌───────┐
+│ Koku  │
+│  API  │
+└───────┘
 ```
 
 ## Notes

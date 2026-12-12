@@ -43,14 +43,11 @@ The operator does **not** create S3/MinIO/NooBaa/ODF buckets. It only stores
 connection details and env vars (`REQUESTED_BUCKET`, `INGRESS_STAGEBUCKET`, …).
 
 This fixture's MinIO init Job (`job/minio-init`) creates `koku-bucket`,
-`koku-upload-bucket` (the app samples set `buckets.ingress` to it), and
-`ros-data`. In production, create the primary Cost bucket
+`koku-upload-bucket` (the app samples set `buckets.ingress` to it). In production, create the primary Cost bucket
 (`spec.objectStorage.buckets.koku`) in MinIO/ODF/NooBaa **before** uploads.
 
 The Ingress upload bucket uses the same name as the Cost bucket unless
 `spec.objectStorage.buckets.ingress` is set; that bucket must exist too.
-
-When `ros.enabled: true`, also create `spec.objectStorage.buckets.ros`.
 
 ## Prerequisites
 
@@ -147,9 +144,7 @@ Override the Secret name with `spec.ui.oauthClientSecretRef.name` if needed.
 Cookie session Secret (`{cr}-ui-cookie-secret`) is still created by the operator.
 
 Set `spec.ui.app.image` and `spec.ui.oauthProxy.image` (repository and tag).
-Empty values yield `InvalidImageName`. **`ros.enabled` defaults to `false`**
-(beta: Cost-only); samples keep it false so ROS/Kruize are skipped — suitable
-for UI smoke without ROS images. Set `enabled: true` only when opting in.
+Empty values yield `InvalidImageName`.
 
 ## Apply
 

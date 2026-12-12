@@ -4,11 +4,9 @@ What must exist **before** you apply a `CostManagementServiceConfig`. The
 operator does not provision production PostgreSQL, Kafka, object storage, or
 OIDC. It connects to services you already run.
 
-**Beta.** Leave `spec.ros.enabled: false`. ROS and Kruize workloads are not
-supported. Cost-only application databases are `costonprem_koku` and
-`costonprem_rbac`. Do not create a database named `postgres` for Cost
-Management. External DB Secrets need `koku-*` and `rbac-*` keys; `ros-*` and
-`kruize-*` are required only when `ros.enabled` is true.
+The operator requires the `costonprem_koku` and `costonprem_rbac` application
+databases. Do not use PostgreSQL's maintenance database `postgres` for Cost
+Management.
 
 Companion guides: [quickstart](quickstart.md), [production](production.md),
 [Keycloak](keycloak.md), [CMMO](cmmo.md).
@@ -17,7 +15,7 @@ Companion guides: [quickstart](quickstart.md), [production](production.md),
 
 | Dependency | Who owns it | Operator role |
 |------------|-------------|----------------|
-| OpenShift cluster | You | Discovers cluster domain and default StorageClass |
+| OpenShift cluster | You | Discovers cluster domain |
 | PostgreSQL | You | TCP probe + credentials; runs schema Jobs |
 | Redis-compatible cache (Valkey/Redis) | You | TCP probe + credentials |
 | Kafka (AMQ Streams recommended) | You | TCP probe; Listener consumes `platform.upload.announce` |
@@ -25,8 +23,7 @@ Companion guides: [quickstart](quickstart.md), [production](production.md),
 | OIDC (Keycloak / RHBK) | You | JWKS probe; Envoy + UI oauth2-proxy |
 | This operator | You | Deploys Cost Management application services (AllNamespaces) |
 
-`spec.database.deploy: true` and `spec.cache.deploy: true` are for local
-development and CI only. Do not use them in production. Kafka is never bundled.
+PostgreSQL and Valkey are always external dependencies managed by you. Kafka is also external.
 
 ## OpenShift
 
@@ -34,9 +31,6 @@ development and CI only. Do not use them in production. Kafka is never bundled.
   namespace
 - Ability to pull application images (`registry.redhat.io`, Quay) via the
   cluster pull secret
-- A default StorageClass is only required if you later enable bundled
-  Postgres/Valkey (dev). Production BYOI does not need it for Cost Management
-  itself
 
 This operator is installed via OLM (CatalogSource on OLMv0 / ClusterExtension
 on OLMv1). Runtime is AllNamespaces even though a published OperatorHub catalog
@@ -45,25 +39,18 @@ is not available yet. See [quickstart.md](quickstart.md#install-the-operator).
 ## PostgreSQL
 
 The operator connects to a single host (`spec.database.host`, default port
-`5432`). `spec.database.deploy` defaults to `false`. Application workloads use
+`5432`). Application workloads use
 **named databases** with **separate application users**. They do **not** use
 PostgreSQL's maintenance database `postgres`.
 
 | Database | User Secret keys | Used when |
 |----------|------------------|-----------|
-| `costonprem_koku` | `koku-user`, `koku-password` | Always (API, Masu, Listener, Celery, koku migrate) |
-| `costonprem_rbac` | `rbac-user`, `rbac-password` | Always (RBAC API, worker, rbac migrate) |
-| `costonprem_ros` | `ros-user`, `ros-password` | Only if `ros.enabled: true` |
-| `costonprem_kruize` | `kruize-user`, `kruize-password` | Only if `ros.enabled: true` |
+| `costonprem_koku` | `koku-user`, `koku-password` | API, Masu, Listener, Celery, Koku migration |
+| `costonprem_rbac` | `rbac-user`, `rbac-password` | RBAC API and RBAC migration |
 
-Beta (`ros.enabled: false`) needs only the koku and rbac databases. Do not
-create `postgres`, `costonprem_ros`, or `costonprem_kruize` as Cost Management
-application databases.
+Do not create `postgres` as a Cost Management application database.
 
-`postgres-user` / `postgres-password` are an admin/bootstrap pair for bundled
-DB init and Kruize partition init — not a fifth database. They are not
-required on an external `spec.database.secretName` Secret. Schema migration
-Jobs use the application users (`koku-user`, `rbac-user`).
+Schema migration Jobs use the application users (`koku-user`, `rbac-user`).
 
 `spec.database.sslMode` is one of `disable`, `require`, `verify-ca`,
 `verify-full` (CRD default `disable`). Use `require` or stricter in production.
@@ -76,14 +63,10 @@ migrations.
 
 | Key | Purpose | Required |
 |-----|---------|----------|
-| `koku-user` | Owner of `costonprem_koku` | Always |
-| `koku-password` | | Always |
-| `rbac-user` | Owner of `costonprem_rbac` | Always |
-| `rbac-password` | | Always |
-| `ros-user` | Owner of `costonprem_ros` | Only if `ros.enabled: true` |
-| `ros-password` | | Only if `ros.enabled: true` |
-| `kruize-user` | Owner of `costonprem_kruize` | Only if `ros.enabled: true` |
-| `kruize-password` | | Only if `ros.enabled: true` |
+| `koku-user` | Owner of `costonprem_koku` |
+| `koku-password` | |
+| `rbac-user` | Owner of `costonprem_rbac` |
+| `rbac-password` | |
 
 ```bash
 kubectl -n "$NAMESPACE" create secret generic my-db-credentials \
@@ -93,9 +76,7 @@ kubectl -n "$NAMESPACE" create secret generic my-db-credentials \
   --from-literal=rbac-password='<password>'
 ```
 
-When `ros.enabled: true`, also add `ros-user` / `ros-password` and
-`kruize-user` / `kruize-password`. Extra keys (including unused
-`postgres-*`) are ignored.
+Extra keys (including unused `postgres-*`) are ignored.
 
 ## Cache (Valkey / Redis)
 
@@ -132,10 +113,8 @@ CRD default). Set it to the AMQ Streams bootstrap (for example
 Ingress publishes upload announcements here; the Listener consumes it. Create
 the topic before applying the CR. The operator does not create KafkaTopic CRs.
 
-Additional topics used only on the ROS-enabled operator path
-(`hccm.ros.events`, `rosocp.kruize.recommendations`), plus the
-Sources-listener topic `platform.sources.event-stream`, are unused on the
-Cost-only path. `platform.payload-status` is also unused there.
+The operator validates `platform.upload.announce`. It does not provision Kafka
+topics; create this topic before applying the CR.
 
 `spec.kafka.securityProtocol` is one of `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT`,
 `SASL_SSL` (default `PLAINTEXT`).
@@ -174,7 +153,6 @@ required.
 |--------|------------|------|
 | Cost / Koku | `spec.objectStorage.buckets.koku` | Required |
 | Ingress uploads | `spec.objectStorage.buckets.ingress` | Optional — inherits `buckets.koku` when unset; set only to route uploads to a distinct bucket |
-| ROS | `spec.objectStorage.buckets.ros` | Required only if `ros.enabled: true` |
 
 ### Secret: `spec.objectStorage.secretName`
 
@@ -344,9 +322,8 @@ Do **not** commit the token to git, tickets, or public PR text.
 ## CR name length
 
 The operator derives child resource names from the CR `metadata.name`. The CRD
-rejects names longer than **33 characters** (**27** when `spec.ros.enabled` is
-true) because the longest generated CronJob names would exceed the Kubernetes
-52-character limit.
+rejects names longer than **33 characters** because the longest generated
+CronJob names would exceed the Kubernetes 52-character limit.
 
 Route hosts default to `{cr-name}-gateway-{namespace}.{apps-domain}` and
 `{cr-name}-ui-{namespace}.{apps-domain}`. The first DNS label of each must stay

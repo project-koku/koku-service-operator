@@ -501,81 +501,6 @@ dto_ensure_perf_listener_resources() {
   dto_log_success "Listener resources applied via CMSC (${listener_deploy})"
 }
 
-dto_ensure_ros_for_perf() {
-  local namespace="${NAMESPACE:-cost-onprem}"
-  local cr_name="${CR_NAME:-${CMSC_NAME:-${HELM_RELEASE_NAME:-cost-onprem}}}"
-
-  if [[ "${DRY_RUN:-false}" == "true" ]]; then
-    dto_log_info "DRY RUN: would enable spec.ros.enabled=true on CMSC ${namespace}/${cr_name} and wait for ${cr_name}-kruize"
-    return 0
-  fi
-
-  if ! dto_kubectl get cmsc "${cr_name}" -n "${namespace}" >/dev/null 2>&1; then
-    dto_log_error "CMSC ${namespace}/${cr_name} not found — cannot enable ROS for performance tests"
-    exit 1
-  fi
-
-  local enabled
-  enabled="$(dto_kubectl get cmsc "${cr_name}" -n "${namespace}" -o jsonpath='{.spec.ros.enabled}' 2>/dev/null || true)"
-  if [[ "$enabled" == "true" ]]; then
-    dto_log_info "ROS already enabled on CMSC ${namespace}/${cr_name}"
-  else
-    dto_log_step "Enabling ROS on CMSC for performance tests (${namespace}/${cr_name})"
-    dto_kubectl_mutate patch cmsc "${cr_name}" -n "${namespace}" --type merge -p '{"spec":{"ros":{"enabled":true}}}'
-  fi
-
-  local deploy="${cr_name}-kruize"
-  local deadline=$(( $(date +%s) + 600 ))
-  local cond=""
-  while (( $(date +%s) < deadline )); do
-    cond="$(dto_kubectl get cmsc "${cr_name}" -n "${namespace}" -o jsonpath='{.status.conditions[?(@.type=="ROSEnabled")].status}' 2>/dev/null || true)"
-    if [[ "$cond" == "True" ]]; then
-      dto_log_success "ROSEnabled condition is True"
-      break
-    fi
-    sleep 10
-  done
-
-  if [[ "$cond" != "True" ]]; then
-    dto_log_error "ROSEnabled condition did not become True within 10 minutes — check RBAC escalation or operator logs"
-    dto_kubectl get cmsc "${cr_name}" -n "${namespace}" \
-      -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}' 2>/dev/null || true
-    exit 1
-  fi
-
-  if ! dto_kubectl rollout status deployment "${deploy}" -n "${namespace}" --timeout=600s 2>/dev/null; then
-    dto_log_error "Kruize deployment ${namespace}/${deploy} not ready — ROS performance tests require Kruize"
-    dto_kubectl get deployment "${deploy}" -n "${namespace}" 2>/dev/null || true
-    dto_kubectl get pods -n "${namespace}" -l app.kubernetes.io/component=ros-optimization 2>/dev/null || true
-    dto_kubectl describe cmsc "${cr_name}" -n "${namespace}" 2>/dev/null | tail -40 || true
-    exit 1
-  fi
-
-  if ! dto_kubectl get pods -n "${namespace}" -l app.kubernetes.io/component=ros-optimization \
-      --field-selector=status.phase=Running --no-headers 2>/dev/null | grep -q .; then
-    dto_log_error "No Running Kruize pod found after ${deploy} rollout"
-    dto_kubectl get pods -n "${namespace}" -l app.kubernetes.io/component=ros-optimization 2>/dev/null || true
-    exit 1
-  fi
-
-  # Kruize is reconciled in core-services; ROS API/processor in workers stage.
-  local ros_deploy
-  for ros_deploy in "${cr_name}-ros-api" "${cr_name}-ros-processor"; do
-    dto_log_step "Waiting for ROS deployment ${namespace}/${ros_deploy}"
-    if ! dto_wait_deploy_ready "${ros_deploy}" 600; then
-      dto_log_error "ROS deployment ${namespace}/${ros_deploy} not ready — operator reconcile may be stuck"
-      dto_kubectl get cmsc "${cr_name}" -n "${namespace}" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}' 2>/dev/null || true
-      dto_kubectl get deployment -n "${namespace}" 2>/dev/null | grep -E 'ros|kruize' || true
-      dto_kubectl get pods -n "${namespace}" -l 'app.kubernetes.io/component in (ros-api,ros-processor)' 2>/dev/null || true
-      exit 1
-    fi
-    dto_log_success "ROS deployment ready (${ros_deploy})"
-  done
-
-  export ROS_ENABLED=true
-  dto_log_success "ROS stack ready for performance tests (Kruize + ros-api + ros-processor)"
-}
-
 dto_run_pytest() {
   export NAMESPACE KEYCLOAK_NAMESPACE
   export CMSC_NAME="${CR_NAME:-${HELM_RELEASE_NAME:-cost-onprem}}"
@@ -589,6 +514,10 @@ dto_run_pytest() {
   # CPU tuning, suite→flag mapping, and result upload.  Mirrors the entrypoint
   # used by the legacy chart orchestrator --perf-only path.
   if [[ "${PERF_ONLY:-false}" == "true" ]]; then
+    if [[ "${PERF_SUITE:-all}" == "all" ]]; then
+      PERF_SUITE="api,ingestion,scale,soak,valkey,db,kafka,celery,stress,stress_ramp,stress_recovery"
+      export PERF_SUITE
+    fi
     dto_log_step "Running performance tests (profile: ${PERF_PROFILE:-baseline}, suite: ${PERF_SUITE:-all})"
     dto_setup_perf_lib
     if ! declare -F run_performance_tests >/dev/null; then
@@ -603,17 +532,10 @@ dto_run_pytest() {
       dto_log_info "  PERF_SUITE=${PERF_SUITE:-all}"
       dto_log_info "  LISTENER_CPU_LIMIT=${LISTENER_CPU_LIMIT:-<auto>}"
       dto_log_info "  SKIP_PROFILE_CONFIG=${SKIP_PROFILE_CONFIG:-false}"
-      if perf_suite_needs_ros; then
-        dto_ensure_ros_for_perf
-      fi
       return 0
     fi
 
     dto_ensure_perf_listener_resources
-
-    if perf_suite_needs_ros; then
-      dto_ensure_ros_for_perf
-    fi
 
     # Homebrew Python sets REQUESTS_CA_BUNDLE; scope the unset to the subprocess
     # so it doesn't bleed into subsequent shell operations.

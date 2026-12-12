@@ -3,7 +3,7 @@ S3/Storage Infrastructure Validation Tests.
 
 These tests validate the S3 storage infrastructure required for Cost Management:
 1. S3 endpoint reachability
-2. Bucket existence (koku-bucket, ros-data)
+2. Bucket existence (koku-bucket)
 3. S3 credentials validity
 4. Basic S3 operations
 
@@ -398,46 +398,6 @@ class TestS3Buckets:
             pytest.fail(
                 f"Bucket '{bucket}' exists but is not accessible: {status.get('error')}"
             )
-
-    def test_optional_bucket_exists(self, cluster_config):
-        """Check if the ROS data bucket exists (informational)."""
-        masu_pod = get_pod_by_label(
-            cluster_config.namespace,
-            "app.kubernetes.io/component=cost-processor"
-        )
-
-        if not masu_pod:
-            pytest.skip("MASU/cost-processor pod not found for bucket check")
-
-        endpoint = get_s3_endpoint_from_cluster(cluster_config.namespace)
-        if not endpoint:
-            pytest.skip("S3 endpoint not discoverable")
-
-        bucket = _resolve_bucket_name(
-            cluster_config.namespace,
-            cluster_config.helm_release_name,
-            "koku-api",
-            "REQUESTED_ROS_BUCKET",
-            "ros-data",
-        )
-
-        status = check_bucket_exists_via_pod(
-            cluster_config.namespace,
-            masu_pod,
-            bucket,
-            endpoint,
-        )
-
-        if not status.get("exists"):
-            pytest.skip(
-                f"Optional bucket '{bucket}' not found (this may be expected): "
-                f"{status.get('error', 'unknown')}"
-            )
-
-        assert status.get("accessible", True), (
-            f"Optional bucket '{bucket}' exists but is not accessible"
-        )
-
 
 @pytest.mark.infrastructure
 @pytest.mark.component

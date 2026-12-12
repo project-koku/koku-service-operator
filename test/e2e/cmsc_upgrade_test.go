@@ -118,38 +118,4 @@ var _ = Describe("CMSC upgrade sequencing", Label("cmsc", "upgrade"), func() {
 		Expect(deploymentContainerImage(depName, "koku-api")).NotTo(ContainSubstring(downgradeTag))
 	})
 
-	// OP-E2E-006 — RBAC migrate Job sequencing.
-	It("OP-E2E-006: RBAC migration before RBAC API rollout", func() {
-		upgradeTag := os.Getenv("E2E_RBAC_UPGRADE_TAG")
-		if upgradeTag == "" {
-			Skip("set E2E_RBAC_UPGRADE_TAG to a newer lab image tag to run RBAC upgrade sequencing")
-		}
-
-		cfg := getCMSC()
-		currentTag := cfg.Spec.RBAC.Image.Tag
-		if currentTag == upgradeTag {
-			Skip("E2E_RBAC_UPGRADE_TAG must differ from current CMSC tag")
-		}
-		repo := cfg.Spec.RBAC.Image.Repository
-		depName := cmscName + "-rbac-api"
-		if !deploymentExists(depName) {
-			Skip("rbac-api Deployment not found")
-		}
-		oldImage := deploymentContainerImage(depName, "rbac-api")
-
-		defer restoreRBACImageTag(repo, currentTag)
-
-		By("patching CMSC RBAC image tag")
-		patchCMSCImageRBAC(repo, upgradeTag)
-
-		waitMigrationJobStarted(rbacMigrationJobName(), rbacMigrationJobImageTag(upgradeTag))
-		assertRolloutBlockedDuringMigration(rbacMigrationJobName(), rbacMigrationJobImageTag(upgradeTag), depName, "rbac-api", oldImage)
-
-		Eventually(migrationJobCompleteForTag, cmscMigrationWait, 15*time.Second).
-			WithArguments(rbacMigrationJobName(), rbacMigrationJobImageTag(upgradeTag)).Should(BeTrue())
-
-		Eventually(func(g Gomega) {
-			g.Expect(deploymentContainerImage(depName, "rbac-api")).To(ContainSubstring(upgradeTag))
-		}, cmscMigrationWait, 15*time.Second).Should(Succeed())
-	})
 })

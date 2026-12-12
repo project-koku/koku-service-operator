@@ -26,7 +26,6 @@ tests/
     ├── auth/                # JWT authentication
     ├── infrastructure/      # Infrastructure health (DB, S3, Kafka) → [README](suites/infrastructure/README.md)
     ├── cost_management/     # Koku pipeline validation → [README](suites/cost_management/README.md)
-    ├── ros/                 # ROS/Kruize component health
     └── e2e/                 # Complete end-to-end pipeline → [README](suites/e2e/README.md)
 ```
 
@@ -48,8 +47,7 @@ Each suite has its own README with detailed test descriptions:
 | **auth** | Authentication | Keycloak, JWT ingress/backend auth |
 | **infrastructure** | Infrastructure health | Database, S3, Kafka connectivity |
 | **cost_management** | Koku health | Sources API, Listener, MASU health |
-| **ros** | ROS health | Kruize, ROS Processor, API health |
-| **e2e** | Complete pipeline | **Full flow: Data → Ingress → Koku → ROS** |
+| **e2e** | Complete pipeline | **Full flow: Data → Ingress → Koku** |
 
 ### Test Type Markers
 
@@ -98,14 +96,6 @@ The `e2e` suite validates the **complete production data flow**:
 │     └── Manifest/file status tracked in DB                             │
 │     └── Summary tables populated                                        │
 │                                                                         │
-│  4. ROS Pipeline                                                        │
-│     └── Koku emits events to hccm.ros.events                           │
-│     └── ROS Processor sends to Kruize                                  │
-│                                                                         │
-│  5. Recommendations                                                     │
-│     └── Kruize generates recommendations                               │
-│     └── Accessible via JWT-authenticated API                           │
-│                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -121,7 +111,7 @@ The `e2e` suite validates the **complete production data flow**:
 # Run the complete E2E pipeline test
 ./scripts/run-pytest.sh --e2e
 
-# Run E2E with extended tests (summary tables, Kruize)
+# Run E2E with extended Koku processing checks
 ./scripts/run-pytest.sh --extended
 
 # Run ALL tests including extended
@@ -132,7 +122,6 @@ The `e2e` suite validates the **complete production data flow**:
 ./scripts/run-pytest.sh --auth
 ./scripts/run-pytest.sh --infrastructure
 ./scripts/run-pytest.sh --cost-management
-./scripts/run-pytest.sh --ros
 
 # Run specific test files directly
 pytest tests/suites/infrastructure/test_kafka.py -v      # Kafka validation
@@ -192,11 +181,9 @@ sample). BYOI (Kafka, Keycloak, S4) may live in other namespaces.
 ./scripts/run-pytest.sh --auth
 ./scripts/run-pytest.sh --infrastructure
 ./scripts/run-pytest.sh --cost-management
-./scripts/run-pytest.sh --ros
 ./scripts/run-pytest.sh --e2e
 
 # Multiple suites
-./scripts/run-pytest.sh --auth --ros
 
 # Smoke tests across all suites
 ./scripts/run-pytest.sh --smoke
@@ -280,7 +267,6 @@ pytest -x
 | `auth` | JWT authentication tests |
 | `infrastructure` | Infrastructure health tests |
 | `cost_management` | Koku component tests |
-| `ros` | ROS/Kruize tests |
 | `e2e` | End-to-end pipeline tests |
 
 ### Type Markers
@@ -377,15 +363,15 @@ it does not issue raw provider-row deletes. If the database or storage
 configuration cannot be discovered, the command reports that cleanup was
 incomplete instead of claiming success.
 
-The downstream steps (`test_02`, `test_04`–`test_09`) verify processing by
-querying the Koku **database pod** directly and `skip` when the database is
-external (BYOI) — masu still processes the upload off Kafka either way.
+The downstream steps verify processing by querying the Koku database pod when
+it is discoverable. They skip when the database pod cannot be located; MASU
+still processes the upload from Kafka.
 
 ### NISE Data Generation (Default)
 Uses [koku-nise](https://github.com/project-koku/nise) to generate realistic OCP cost data:
 - Generates pod-level metrics for Koku processing
-- Generates container-level metrics for ROS processing (via `--ros-ocp-info`)
-- Creates proper manifest with `files` and `resource_optimization_files` sections
+- Generates pod-level metrics and label files for Koku processing
+- Creates a manifest with the Koku input files
 
 ```bash
 # E2E tests use NISE by default
@@ -488,7 +474,6 @@ Tests automatically generate JUnit XML reports at `tests/reports/junit.xml`.
 
 **E2E tests timeout:**
 - Koku processing can take several minutes
-- Kruize recommendations require multiple data points
 
 ### Debug Mode
 
@@ -505,10 +490,9 @@ pytest -s
 
 ## Extended Tests
 
-Extended tests (`test_06_summary_tables_populated`, `test_07_kruize_experiments_created`, `test_08_recommendations_generated`) are **skipped by default** in CI because they:
+Extended tests (`test_06_summary_tables_populated`) are **skipped by default** in CI because they:
 - Require longer processing times (5-15 minutes)
-- Depend on asynchronous Koku/Kruize processing
-- May require multiple data uploads for Kruize recommendations
+- Depend on asynchronous Koku processing
 
 ### Running Extended Tests
 
@@ -528,5 +512,3 @@ pytest -m extended
 ### Known Issues with Extended Tests
 
 1. **Summary tables**: Require `start`/`end` dates in manifest (fixed in `tests/utils.py`)
-2. **Kruize experiments**: Require `ros-ocp-backend` fixes for S3 URL encoding
-3. **Recommendations**: May require multiple data uploads over time

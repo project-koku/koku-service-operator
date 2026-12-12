@@ -16,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
-	"github.com/project-koku/koku-service-operator/internal/resources"
 )
 
 // ownershipScheme registers all types needed for ownership tests.
@@ -37,7 +36,6 @@ func ownershipScheme(t *testing.T) *runtime.Scheme {
 
 // minimalCR returns the smallest valid CostManagementServiceConfig with a fixed UID.
 func minimalCR(name, ns string) *costv1alpha1.CostManagementServiceConfig {
-	deploy := true
 	return &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
@@ -45,8 +43,8 @@ func minimalCR(name, ns string) *costv1alpha1.CostManagementServiceConfig {
 			UID:       "test-uid-1234",
 		},
 		Spec: costv1alpha1.CostManagementServiceConfigSpec{
-			Database: costv1alpha1.DatabaseConfig{Deploy: &deploy},
-			Cache:    costv1alpha1.CacheConfig{Deploy: &deploy},
+			Database: costv1alpha1.DatabaseConfig{},
+			Cache:    costv1alpha1.CacheConfig{},
 			Auth: costv1alpha1.AuthConfig{
 				Keycloak: costv1alpha1.KeycloakSpec{
 					URL: "https://keycloak.keycloak.svc.cluster.local",
@@ -139,23 +137,12 @@ func TestReconcileDelete_RemovesClusterScopedResourcesAndFinalizer(t *testing.T)
 	cr := minimalCR(testCRName, testNamespace)
 	controllerutil.AddFinalizer(cr, finalizerName)
 
-	// Pre-create the ClusterRole and ClusterRoleBinding that Kruize creates.
-	// Use resources.NameKruizeClusterRole so the test follows the real naming
-	// function (which includes a namespace hash since the F1 fix).
-	kruizeName := resources.NameKruizeClusterRole(cr)
-	kruizeCR := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: kruizeName},
-	}
-	kruizeCRB := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: kruizeName},
-	}
-
 	now := metav1.Now()
 	cr.DeletionTimestamp = &now
 
 	c := fake.NewClientBuilder().
 		WithScheme(ownershipScheme(t)).
-		WithObjects(cr, kruizeCR, kruizeCRB).
+		WithObjects(cr).
 		Build()
 
 	r := &CostManagementServiceConfigReconciler{Client: c, Scheme: ownershipScheme(t)}
@@ -179,15 +166,6 @@ func TestReconcileDelete_RemovesClusterScopedResourcesAndFinalizer(t *testing.T)
 	}
 	// err == NotFound is also acceptable (fake client deleted it after last finalizer removed).
 
-	// ClusterRole should be gone.
-	if err := c.Get(context.Background(), types.NamespacedName{Name: kruizeName}, &rbacv1.ClusterRole{}); err == nil {
-		t.Error("KruizeClusterRole should have been deleted")
-	}
-
-	// ClusterRoleBinding should be gone.
-	if err := c.Get(context.Background(), types.NamespacedName{Name: kruizeName}, &rbacv1.ClusterRoleBinding{}); err == nil {
-		t.Error("KruizeClusterRoleBinding should have been deleted")
-	}
 }
 
 func TestReconcileDelete_ToleratesMissingResources(t *testing.T) {

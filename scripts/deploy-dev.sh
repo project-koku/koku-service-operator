@@ -123,10 +123,7 @@ subjects:
   namespace: $NS
 EOF
 
-# Grant anyuid SCC so bundled PostgreSQL/Valkey pods can run with their
-# required UIDs (postgres=999, valkey=999). Skip if not on OpenShift.
-echo "[3/4] Granting anyuid SCC (bundled DB/Cache mode)..."
-oc adm policy add-scc-to-user anyuid -z default -n "$NS" 2>/dev/null || true
+echo "[3/4] No in-operator database or cache workloads to configure."
 
 echo "[4/4] Ready."
 echo ""
@@ -141,7 +138,7 @@ echo "  ./scripts/push-image-crc.sh ${OPERATOR_IMG}"
 echo ""
 echo "Next — pick ONE run mode:"
 echo ""
-echo "  # Laptop / CRC only (BYOI *.svc hosts are NOT resolvable from a laptop):"
+echo "  # Laptop / CRC only (use endpoints reachable from the host for DB/cache probes):"
 echo "  NAMESPACE=$NS IMG=${OPERATOR_IMG} make run"
 echo "  # or: NAMESPACE=$NS go run ./cmd/main.go --dev --operator-image=\$IMG"
 echo ""
@@ -151,8 +148,10 @@ echo ""
 echo "Then apply a sample CR:"
 echo "  # Minimal koku-only dev (no UI/Kafka/Keycloak):"
 echo "  oc apply -n $NS -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_crc_minimal.yaml"
-echo "  # Full bundled sample:"
+echo "  # Full external-infrastructure sample (after PostgreSQL/Valkey setup):"
 echo "  oc apply -n $NS -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml"
+echo "  # Provision external PostgreSQL/Valkey first:"
+echo "  BYOI_NAMESPACE=byoi-infra COST_NAMESPACE=$NS ./scripts/deploy-byoi-infra.sh"
 echo "  # BYOI smoke:"
 echo "  oc apply -n $NS -f config/samples/byoi/app/costmanagementserviceconfig-smoke.yaml"
 echo ""

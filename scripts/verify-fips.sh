@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the crypto mode of both shipped binaries without a cluster.
+# Exercise the crypto mode of each shipped binary without a cluster.
 set -euo pipefail
 
 image=${1:?usage: verify-fips.sh IMAGE}

@@ -45,7 +45,7 @@ func newUpgradeReconcileFixture(t *testing.T) *upgradeReconcileFixture {
 		objs = append(objs, &secrets.Items[i])
 	}
 	c := fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(objs...).
-		WithStatusSubresource(cfg, &appsv1.Deployment{}, &appsv1.StatefulSet{}, &batchv1.Job{}).
+		WithStatusSubresource(cfg, &appsv1.Deployment{}, &batchv1.Job{}).
 		WithInterceptorFuncs(interceptor.Funcs{Patch: func(ctx context.Context, inner client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
 			return applyAsCreateOrUpdate(ctx, inner, obj)
 		}}).Build()
@@ -110,13 +110,6 @@ func (l *upgradeReconcileFixture) acknowledge() {
 	for _, d := range deps.Items {
 		markDeploymentReady(l.t, l.c, l.cfg.Namespace, d.Name)
 	}
-	states := &appsv1.StatefulSetList{}
-	if err := l.c.List(l.t.Context(), states); err != nil {
-		l.t.Fatal(err)
-	}
-	for _, s := range states.Items {
-		markStatefulSetReady(l.t, l.c, l.cfg.Namespace, s.Name)
-	}
 	jobs := &batchv1.JobList{}
 	if err := l.c.List(l.t.Context(), jobs); err != nil {
 		l.t.Fatal(err)
@@ -171,10 +164,10 @@ func (l *upgradeReconcileFixture) failedUI() {
 
 func TestRejectedTargetPreservesFailureAcrossReconciles(t *testing.T) {
 	l := newUpgradeReconcileFixture(t)
-	// Valid CMSC edit: unpin Koku while the custom RBAC pin remains. This
-	// fails the release-transition policy, not admission or a test-only helper.
+	// Valid CMSC edit: unpin a custom Koku image. The installed custom image
+	// combination has no declared operator-managed release edge.
 	l.edit(func() { l.cfg.Spec.CostManagement.API.Image = cost.ImageSpec{} })
-	if err := l.step(); err == nil || !strings.Contains(err.Error(), "mix custom pins") {
+	if err := l.step(); err == nil || !strings.Contains(err.Error(), "do not match declared release") {
 		t.Fatalf("expected transition rejection, got %v", err)
 	}
 	since := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))

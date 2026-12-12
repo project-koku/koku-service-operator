@@ -13,12 +13,6 @@ metadata:
           },
           "spec": {
             "auth": {
-              "envoy": {
-                "image": {
-                  "repository": "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9",
-                  "tag": "2.6"
-                }
-              },
               "keycloak": {
                 "url": ""
               }
@@ -28,49 +22,20 @@ metadata:
                 "enabled": true,
                 "secretName": ""
               },
-              "deploy": false,
               "host": "",
               "port": 6379
             },
-            "costManagement": {
-              "api": {
-                "image": {
-                  "repository": "quay.io/project-koku/koku",
-                  "tag": "422f758"
-                }
-              },
-              "masu": {
-                "image": {
-                  "repository": "quay.io/project-koku/koku",
-                  "tag": "422f758"
-                }
-              }
-            },
             "database": {
-              "deploy": false,
               "host": "",
               "port": 5432,
               "secretName": "",
               "sslMode": "require"
             },
             "global": {
-              "clusterDomain": "apps.cluster.local",
-              "storageClass": ""
-            },
-            "ingress": {
-              "image": {
-                "repository": "quay.io/iop/ingress",
-                "tag": "sha-6dde23d"
-              }
+              "clusterDomain": "apps.cluster.local"
             },
             "kafka": {
               "bootstrapServers": ""
-            },
-            "kruize": {
-              "image": {
-                "repository": "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune",
-                "tag": "d1f0140"
-              }
             },
             "monitoring": {
               "enabled": true
@@ -85,157 +50,28 @@ metadata:
               "useSSL": true
             },
             "profile": "small",
-            "rbac": {
-              "image": {
-                "repository": "quay.io/project-koku/insights-rbac",
-                "tag": "73870d8"
-              }
-            },
-            "ros": {
-              "enabled": false,
-              "image": {
-                "repository": "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend",
-                "tag": "ae8c990"
-              }
-            },
-            "ui": {
-              "app": {
-                "image": {
-                  "repository": "quay.io/insights-onprem/koku-ui-onprem",
-                  "tag": "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-                }
-              },
-              "oauthProxy": {
-                "image": {
-                  "repository": "registry.redhat.io/rhceph/oauth2-proxy-rhel9",
-                  "tag": "v7.6.0"
-                }
-              }
-            }
-          }
-        },
-        {
-          "apiVersion": "service.costmanagement.openshift.io/v1alpha1",
-          "kind": "CostManagementServiceConfig",
-          "metadata": {
-            "name": "cost-onprem-community",
-            "namespace": "cost-onprem"
-          },
-          "spec": {
-            "auth": {
-              "envoy": {
-                "image": {
-                  "repository": "docker.io/envoyproxy/envoy",
-                  "tag": "v1.32.13"
-                }
-              },
-              "keycloak": {
-                "audiences": [
-                  "cost-management-operator",
-                  "cost-management-ui"
-                ],
-                "realm": "kubernetes",
-                "url": "http://keycloak-service.keycloak.svc.cluster.local:8080"
-              }
-            },
-            "cache": {
-              "deploy": true,
-              "image": {
-                "repository": "quay.io/sclorg/valkey-8-c10s",
-                "tag": "c10s"
-              },
-              "persistence": {
-                "size": "5Gi"
-              }
-            },
-            "costManagement": {
-              "api": {
-                "image": {
-                  "repository": "quay.io/project-koku/koku",
-                  "tag": "422f758"
-                }
-              },
-              "masu": {
-                "image": {
-                  "repository": "quay.io/project-koku/koku",
-                  "tag": "422f758"
-                }
-              }
-            },
-            "database": {
-              "deploy": true,
-              "image": {
-                "repository": "quay.io/sclorg/postgresql-16-c10s",
-                "tag": "c10s"
-              },
-              "storage": {
-                "size": "30Gi"
-              }
-            },
-            "global": {
-              "clusterDomain": "apps.cluster.local",
-              "storageClass": ""
-            },
-            "ingress": {
-              "image": {
-                "repository": "quay.io/iop/ingress",
-                "tag": "sha-6dde23d"
-              }
-            },
-            "kafka": {
-              "bootstrapServers": "cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
-            },
-            "kruize": {
-              "image": {
-                "repository": "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune",
-                "tag": "d1f0140"
-              }
-            },
-            "monitoring": {
-              "enabled": true
-            },
-            "objectStorage": {
-              "endpoint": "s3.openshift-storage.svc.cluster.local",
-              "port": 443,
-              "useSSL": true
-            },
-            "profile": "small",
-            "rbac": {
-              "image": {
-                "repository": "quay.io/project-koku/insights-rbac",
-                "tag": "34e25ed"
-              }
-            },
-            "ros": {
-              "enabled": false,
-              "image": {
-                "repository": "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend",
-                "tag": "ae8c990"
-              }
-            },
-            "ui": {
-              "app": {
-                "image": {
-                  "repository": "quay.io/insights-onprem/koku-ui-onprem",
-                  "tag": "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-                }
-              },
-              "oauthProxy": {
-                "image": {
-                  "repository": "quay.io/oauth2-proxy/oauth2-proxy",
-                  "tag": "v7.6.0"
-                }
-              }
+            "upgrade": {
+              "imagePolicy": "FollowOperator"
             }
           }
         }
       ]
     capabilities: Basic Install
-    createdAt: "2026-11-10T10:18:45Z"
+    createdAt: "2026-12-04T20:10:29Z"
     description: |
       Kubernetes operator for self-managed (on-premise) Cost Management on OpenShift
       that deploys and manages the Cost Management stack against external infrastructure
       (PostgreSQL, Cache, Kafka, S3, OIDC).
+    features.operators.openshift.io/cnf: "false"
+    features.operators.openshift.io/cni: "false"
+    features.operators.openshift.io/csi: "false"
+    features.operators.openshift.io/disconnected: "true"
+    features.operators.openshift.io/fips-compliant: "true"
+    features.operators.openshift.io/proxy-aware: "true"
+    features.operators.openshift.io/tls-profiles: "false"
+    features.operators.openshift.io/token-auth-aws: "false"
+    features.operators.openshift.io/token-auth-azure: "false"
+    features.operators.openshift.io/token-auth-gcp: "false"
     operatorframework.io/initialization-resource: |-
       {
         "apiVersion": "service.costmanagement.openshift.io/v1alpha1",
@@ -246,12 +82,6 @@ metadata:
         },
         "spec": {
           "auth": {
-            "envoy": {
-              "image": {
-                "repository": "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9",
-                "tag": "2.6"
-              }
-            },
             "keycloak": {
               "url": ""
             }
@@ -261,49 +91,20 @@ metadata:
               "enabled": true,
               "secretName": ""
             },
-            "deploy": false,
             "host": "",
             "port": 6379
           },
-          "costManagement": {
-            "api": {
-              "image": {
-                "repository": "quay.io/project-koku/koku",
-                "tag": "422f758"
-              }
-            },
-            "masu": {
-              "image": {
-                "repository": "quay.io/project-koku/koku",
-                "tag": "422f758"
-              }
-            }
-          },
           "database": {
-            "deploy": false,
             "host": "",
             "port": 5432,
             "secretName": "",
             "sslMode": "require"
           },
           "global": {
-            "clusterDomain": "apps.cluster.local",
-            "storageClass": ""
-          },
-          "ingress": {
-            "image": {
-              "repository": "quay.io/iop/ingress",
-              "tag": "sha-6dde23d"
-            }
+            "clusterDomain": "apps.cluster.local"
           },
           "kafka": {
             "bootstrapServers": ""
-          },
-          "kruize": {
-            "image": {
-              "repository": "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune",
-              "tag": "d1f0140"
-            }
           },
           "monitoring": {
             "enabled": true
@@ -318,32 +119,8 @@ metadata:
             "useSSL": true
           },
           "profile": "small",
-          "rbac": {
-            "image": {
-              "repository": "quay.io/project-koku/insights-rbac",
-              "tag": "73870d8"
-            }
-          },
-          "ros": {
-            "enabled": false,
-            "image": {
-              "repository": "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend",
-              "tag": "ae8c990"
-            }
-          },
-          "ui": {
-            "app": {
-              "image": {
-                "repository": "quay.io/insights-onprem/koku-ui-onprem",
-                "tag": "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-              }
-            },
-            "oauthProxy": {
-              "image": {
-                "repository": "registry.redhat.io/rhceph/oauth2-proxy-rhel9",
-                "tag": "v7.6.0"
-              }
-            }
+          "upgrade": {
+            "imagePolicy": "FollowOperator"
           }
         }
       }
@@ -364,6 +141,7 @@ metadata:
     containerImage: quay.io/project-koku/koku-service-operator@sha256:7a9b1505cbc94ae0005a05b8eeb6feea0124fb9ea2c852eaaff5efc6a9d29fe2
   labels:
     operatorframework.io/arch.amd64: supported
+    operatorframework.io/arch.arm64: supported
     operatorframework.io/os.linux: supported
   name: koku-service-operator.v0.0.1
   namespace: placeholder
@@ -423,28 +201,9 @@ spec:
               verbs:
                 - get
             - apiGroups:
-                - storage.k8s.io
-              resources:
-                - storageclasses
-              verbs:
-                - get
-                - list
-                - watch
-            - apiGroups:
                 - console.openshift.io
               resources:
                 - consolelinks
-              verbs:
-                - create
-                - delete
-                - get
-                - patch
-                - update
-            - apiGroups:
-                - rbac.authorization.k8s.io
-              resources:
-                - clusterroles
-                - clusterrolebindings
               verbs:
                 - create
                 - delete
@@ -463,7 +222,6 @@ spec:
                 - ""
               resources:
                 - configmaps
-                - persistentvolumeclaims
                 - serviceaccounts
                 - services
               verbs:
@@ -503,7 +261,6 @@ spec:
                 - apps
               resources:
                 - deployments
-                - statefulsets
               verbs:
                 - create
                 - delete
@@ -677,6 +434,17 @@ spec:
                       - mountPath: /tmp/k8s-webhook-server/serving-certs
                         name: cert
                         readOnly: true
+                    env:
+                      - name: RELATED_IMAGE_GATEWAY
+                        value: "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9:2.6"
+                      - name: RELATED_IMAGE_INGRESS
+                        value: "quay.io/iop/ingress:sha-6dde23d"
+                      - name: RELATED_IMAGE_KOKU
+                        value: "quay.io/project-koku/koku:422f758"
+                      - name: RELATED_IMAGE_OAUTH_PROXY
+                        value: "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0"
+                      - name: RELATED_IMAGE_UI
+                        value: "quay.io/insights-onprem/koku-ui-onprem:d64d393ede6ab625e53c63202a6bcdb6fa48e718"
                 securityContext:
                   runAsNonRoot: true
                   seccompProfile:
@@ -800,13 +568,7 @@ spec:
       image: "quay.io/iop/ingress:sha-6dde23d"
     - name: "koku"
       image: "quay.io/project-koku/koku:422f758"
-    - name: "kruize"
-      image: "quay.io/redhat-services-prod/kruize-autotune-tenant/autotune:d1f0140"
     - name: "oauthProxy"
       image: "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0"
-    - name: "rbac"
-      image: "quay.io/project-koku/insights-rbac:34e25ed"
-    - name: "ros"
-      image: "quay.io/redhat-services-prod/insights-management-tenant/insights-ocp-resource-optimization/ros-ocp-backend:ae8c990"
     - name: "ui"
       image: "quay.io/insights-onprem/koku-ui-onprem:d64d393ede6ab625e53c63202a6bcdb6fa48e718"

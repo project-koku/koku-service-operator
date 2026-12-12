@@ -16,27 +16,24 @@
 #   --infrastructure    Run infrastructure health tests (DB, S3, Kafka)
 #   --cost-management   Run Cost Management (Koku) pipeline tests
 #   --sources           Run Sources API tests (CRUD, auth, schemas)
-#   --ros               Run ROS/Kruize recommendation tests
 #   --e2e               Run end-to-end tests
 #   --ui                Run UI tests only (Playwright browser automation)
-#   --no-ui             Exclude UI and performance (CI; ROS follows ros.enabled)
+#   --no-ui             Exclude UI and performance (CI)
 #   --performance       Run performance tests (FLPATH-4036)
 #   --perf-ingestion    Run ingestion throughput tests only
 #   --perf-api          Run API latency tests only
 #   --perf-scale        Run scale tests only
-#   --perf-ros          Run ROS/Kruize performance tests only
 #   --perf-soak         Run soak/stability tests only
 #   --perf-valkey       Run Valkey eviction correlation tests only
-#   --perf-db           Run PostgreSQL resource sweep tests only
+#   --perf-db           Observe external PostgreSQL during ingestion
 #   --perf-kafka        Run Kafka throughput/scaling tests only
 #   --perf-stress          Run stress ramp + recovery tests only
 #   --perf-stress-ramp     Run stress ramp-to-failure only (PERF-STR-001)
 #   --perf-stress-recovery Run stress backlog recovery only (PERF-STR-002)
-#   --perf-rbac            Run RBAC authorization performance tests only (COST-7643)
 #
 # Filter Options:
-#   --smoke             Smoke tests excluding ui and performance (ROS follows ros.enabled)
-#   --slow              Include slow tests (processing, recommendations)
+#   --smoke             Smoke tests excluding ui and performance
+#   --slow              Include slow tests (processing and data validation)
 #
 # Setup Options:
 #   --setup-only        Only setup the environment, don't run tests
@@ -51,10 +48,9 @@
 #
 # Examples:
 #   ./run-pytest.sh                         # Run all tests (including UI)
-#   ./run-pytest.sh --no-ui                 # CI: no UI/performance; ROS skipped unless enabled
+#   ./run-pytest.sh --no-ui                 # CI: no UI/performance
 #   ./run-pytest.sh --smoke                 # Smoke (excludes ui/performance)
 #   ./run-pytest.sh --no-ui -m smoke        # Same marker as Prow e2e-pytest smoke step
-#   ./run-pytest.sh --auth --ros            # Run auth and ROS suites
 #   ./run-pytest.sh --e2e --smoke           # Run E2E smoke tests
 #   ./run-pytest.sh --e2e                   # Run full E2E flow
 #   ./run-pytest.sh --ui                    # Run UI tests only
@@ -126,34 +122,30 @@ show_help() {
     echo "  infrastructure    Database, S3, Kafka health checks"
     echo "  cost-management   Upload, Koku processing pipeline"
     echo "  sources           Sources API CRUD, authentication, schemas"
-    echo "  ros               Kruize, recommendations API"
     echo "  e2e               Complete end-to-end data flow"
     echo "  ui                Browser-based UI tests (Playwright)"
     echo "  performance       Performance tests (ingestion, API, scale)"
     echo ""
     echo "Markers:"
     echo "  smoke             Quick validation tests (~1 min)"
-    echo "  slow              Long-running tests (processing, recommendations)"
+    echo "  slow              Long-running tests (processing and data validation)"
     echo ""
     echo "Performance Test Options:"
     echo "  --performance     Run all performance tests"
     echo "  --perf-ingestion  Run ingestion throughput tests (PERF-ING-*)"
     echo "  --perf-api        Run API latency tests (PERF-API-*)"
     echo "  --perf-scale      Run scale tests (PERF-SCALE-*)"
-    echo "  --perf-ros        Run ROS/Kruize performance tests (PERF-ROS-*)"
     echo "  --perf-soak       Run soak/stability tests (PERF-SOAK-*)"
     echo "  --perf-valkey     Run Valkey eviction correlation tests (PERF-VK-*)"
-    echo "  --perf-db         Run PostgreSQL resource sweep tests (PERF-DB-*)"
+    echo "  --perf-db         Observe external PostgreSQL during ingestion (PERF-DB-003)"
     echo "  --perf-kafka      Run Kafka throughput/scaling tests (PERF-KAF-*)"
     echo "  --perf-celery     Run Celery worker scaling tests (PERF-CEL-*)"
     echo "  --perf-stress          Run stress ramp + recovery tests (PERF-STR-*)"
     echo "  --perf-stress-ramp     Run stress ramp-to-failure only (PERF-STR-001)"
     echo "  --perf-stress-recovery Run stress backlog recovery only (PERF-STR-002)"
-    echo "  --perf-rbac            Run RBAC authorization performance tests (PERF-RBAC-*, COST-7643)"
     echo ""
     echo "UI Tests:"
     echo "  UI tests are included by default. Use --no-ui to exclude UI and performance (CI)."
-    echo "  ROS/Kruize tests skip when spec.ros.enabled is false; they run when it is true."
     echo "  Use --ui to run ONLY UI tests."
     exit 0
 }
@@ -347,10 +339,6 @@ main() {
                 pytest_markers+=("sources")
                 shift
                 ;;
-            --ros)
-                pytest_markers+=("ros")
-                shift
-                ;;
             --e2e)
                 pytest_markers+=("e2e")
                 shift
@@ -390,12 +378,6 @@ main() {
                 include_ui=false
                 shift
                 ;;
-            --perf-ros)
-                # Run ROS/Kruize performance tests only (no UI needed)
-                pytest_markers+=("performance and ros_perf")
-                include_ui=false
-                shift
-                ;;
             --perf-soak)
                 # Run soak/stability tests only (no UI needed)
                 pytest_markers+=("performance and soak")
@@ -409,8 +391,8 @@ main() {
                 shift
                 ;;
             --perf-db)
-                # Run PostgreSQL resource sweep tests (COST-7605 DB-1, DB-2)
-                pytest_markers+=("performance and db_sweep")
+                # Observe BYOI database behavior during ingestion; no resource patching.
+                pytest_markers+=("performance and database_load")
                 include_ui=false
                 shift
                 ;;
@@ -439,11 +421,6 @@ main() {
                 ;;
             --perf-stress-recovery)
                 pytest_markers+=("performance and stress_recovery")
-                include_ui=false
-                shift
-                ;;
-            --perf-rbac)
-                pytest_markers+=("performance and rbac_perf")
                 include_ui=false
                 shift
                 ;;
@@ -537,7 +514,6 @@ main() {
         fi
         case "$_m" in
             helm) compose_args+=(--helm) ;;
-            ros) compose_args+=(--ros) ;;
         esac
     done
     if [[ -n "$extra_m" ]]; then

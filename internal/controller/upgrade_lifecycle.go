@@ -123,9 +123,6 @@ func (r *CostManagementServiceConfigReconciler) rejectUpgradeTarget(
 func applicationRevision(cfg *cost.CostManagementServiceConfig, bundle release.Bundle) *cost.ApplicationRevision {
 	images := map[string]string{}
 	for key, image := range release.ImageFields(cfg) {
-		if (key == "ros" || key == "kruize") && !cost.ROSEnabled(cfg) {
-			continue
-		}
 		images[key], _ = resources.ImageRef(*image)
 	}
 	masu, ok := resources.ImageRef(cfg.Spec.CostManagement.Masu.Image)
@@ -150,13 +147,16 @@ func applicationRevision(cfg *cost.CostManagementServiceConfig, bundle release.B
 	}
 }
 
-// migrationJobs is the ordered migration pipeline: Koku, optional ROS, then RBAC.
+// migrationJobs is the ordered migration pipeline: Koku, then RBAC.
 func migrationJobs(cfg *cost.CostManagementServiceConfig) []*batchv1.Job {
-	jobs := []*batchv1.Job{resources.MigrationJob(cfg, cfg.Spec.CostManagement.API.Image.Tag)}
-	if cost.ROSEnabled(cfg) {
-		jobs = append(jobs, resources.ROSMigrationJob(cfg, cfg.Spec.ROS.Image.Tag))
+	jobs := make([]*batchv1.Job, 0, 2)
+	if job := resources.MigrationJob(cfg, cfg.Spec.CostManagement.API.Image.Tag); job != nil {
+		jobs = append(jobs, job)
 	}
-	return append(jobs, resources.RBACMigrationJob(cfg, cfg.Spec.RBAC.Image.Tag))
+	if job := resources.RBACMigrationJob(cfg, resources.OperatorImage); job != nil {
+		jobs = append(jobs, job)
+	}
+	return jobs
 }
 
 type legacyBaselineCheck struct {
@@ -519,7 +519,7 @@ func (r *CostManagementServiceConfigReconciler) safetyReader() client.Reader {
 	return r.Client
 }
 func migrationNames(cfg *cost.CostManagementServiceConfig) []string {
-	return []string{resources.NameKokuMigration(cfg), resources.NameROSMigration(cfg), resources.NameRBACMigration(cfg)}
+	return []string{resources.NameKokuMigration(cfg), resources.NameRBACMigration(cfg)}
 }
 
 func (r *CostManagementServiceConfigReconciler) legacyBaselineMatches(ctx context.Context, cfg *cost.CostManagementServiceConfig) (legacyBaselineCheck, error) {
@@ -628,11 +628,11 @@ func (r *CostManagementServiceConfigReconciler) migrateUpgrade(ctx context.Conte
 	if !quiet {
 		return ctrl.Result{RequeueAfter: requeueFast}, nil
 	}
-	// infrastructurePhases emits InfrastructureReady when a DB/cache outage
+	// dependencyValidationPhases emits InfrastructureReady when a DB/cache outage
 	// ends during the preflight, as it does in the regular pipeline.
 	preflight := append([]PhaseFn{
 		func() (Result, error) { return r.reconcileSharedConfig(ctx, cfg) },
-	}, r.infrastructurePhases(ctx, cfg)...)
+	}, r.dependencyValidationPhases(ctx, cfg)...)
 	for _, phase := range preflight {
 		result, err := phase()
 		if err != nil {

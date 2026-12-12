@@ -933,7 +933,7 @@ class TestIngestionThroughput:
                         ["nise", "report", "ocp",
                          "--static-report-file", yaml_path,
                          "--ocp-cluster-id", cluster_id,
-                         "-w", "--ros-ocp-info"],
+                         "-w"],
                         capture_output=True,
                         text=True,
                         timeout=600,
@@ -946,7 +946,6 @@ class TestIngestionThroughput:
                     # Collect and copy files to a persistent location
                     csv_files = list(Path(nise_output).rglob("*.csv"))
                     pod_usage = [str(f) for f in csv_files if "pod_usage" in f.name.lower()]
-                    ros_usage = [str(f) for f in csv_files if "ros_usage" in f.name.lower()]
                     node_label = [str(f) for f in csv_files if "node_label" in f.name.lower()]
                     namespace_label = [str(f) for f in csv_files if "namespace_label" in f.name.lower()]
                     
@@ -956,7 +955,6 @@ class TestIngestionThroughput:
 
                     pre_generated_data[cluster_id] = {
                         "pod_usage": [(f, _read(f)) for f in pod_usage],
-                        "ros_usage": [(f, _read(f)) for f in ros_usage],
                         "node_label": [(f, _read(f)) for f in node_label],
                         "namespace_label": [(f, _read(f)) for f in namespace_label],
                     }
@@ -981,17 +979,12 @@ class TestIngestionThroughput:
                         if cluster_id in pre_generated_data:
                             with tempfile.TemporaryDirectory() as temp_dir:
                                 # Write pre-generated files
-                                pod_files, ros_files, node_files, ns_files = [], [], [], []
+                                pod_files, node_files, ns_files = [], [], []
                                 for orig_path, content in pre_generated_data[cluster_id]["pod_usage"]:
                                     path = os.path.join(temp_dir, os.path.basename(orig_path))
                                     with open(path, "w") as f:
                                         f.write(content)
                                     pod_files.append(path)
-                                for orig_path, content in pre_generated_data[cluster_id]["ros_usage"]:
-                                    path = os.path.join(temp_dir, os.path.basename(orig_path))
-                                    with open(path, "w") as f:
-                                        f.write(content)
-                                    ros_files.append(path)
                                 for orig_path, content in pre_generated_data[cluster_id]["node_label"]:
                                     path = os.path.join(temp_dir, os.path.basename(orig_path))
                                     with open(path, "w") as f:
@@ -1006,7 +999,6 @@ class TestIngestionThroughput:
                                 # Create upload package
                                 package_path = create_upload_package_from_files(
                                     pod_usage_files=pod_files,
-                                    ros_usage_files=ros_files,
                                     cluster_id=cluster_id,
                                     start_date=data_start,
                                     end_date=data_end,

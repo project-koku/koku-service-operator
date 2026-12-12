@@ -25,11 +25,6 @@ const (
 	MigrationImageTagAnnotation = "koku.costmanagement.io/image-tag"
 )
 
-// NameROSMigration returns the ROS migration Job name.
-func NameROSMigration(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ros-migrate"
-}
-
 // NameRBACMigration returns the RBAC migration Job name.
 func NameRBACMigration(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-rbac-migrate"
@@ -77,7 +72,7 @@ func MigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string
 		[]corev1.Container{
 			CACombineInitContainer(cfg),
 			// DB wait via init container — no /dev/tcp expansion in the script.
-			waitForPostgres(cfg, host, int32String(dbPort)),
+			waitForPostgres(host, int32String(dbPort)),
 		},
 	)
 }
@@ -92,131 +87,31 @@ echo "=== Koku migrations completed ==="`
 }
 
 // -----------------------------------------------------------------------------
-// ROS migration
-// -----------------------------------------------------------------------------
-
-// ROSMigrationJob builds the ROS schema migration Job.
-// Returns nil when spec.ros.image repository or tag is unset.
-func ROSMigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string) *batchv1.Job {
-	image, ok := ImageRef(cfg.Spec.ROS.Image)
-	if !ok {
-		return nil
-	}
-
-	dbSecret := NameDBCredentials(cfg)
-	host := DatabaseHost(cfg)
-	port := cfg.Spec.Database.Port
-	if port == 0 {
-		port = 5432
-	}
-
-	env := []corev1.EnvVar{
-		EnvVal("CLOWDER_ENABLED", "false"),
-		EnvVal("DB_HOST", host),
-		EnvVal("DB_PORT", int32String(port)),
-		EnvVal("DB_NAME", rosDBName),
-		EnvFromSecret("DB_USER", dbSecret, "ros-user"),
-		EnvFromSecret("DB_PASSWORD", dbSecret, "ros-password"),
-		EnvVal("LOG_LEVEL", "INFO"),
-	}
-
-	vols := []corev1.Volume{{
-		Name:         "tmp",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-	}}
-	mounts := []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}}
-
-	return migrationJob(cfg, NameROSMigration(cfg), image, imageTag,
-		"ros-migration", rosMigrationScript(), env, mounts, vols,
-		[]corev1.Container{waitForPostgres(cfg, host, int32String(port))},
-	)
-}
-
-func rosMigrationScript() string {
-	// DB readiness is handled by the waitForPostgres init container.
-	return `set -e
-echo "=== ROS Database Migrations ==="
-./rosocp db migrate up
-echo "=== ROS migrations completed ==="`
-}
-
-// -----------------------------------------------------------------------------
 // RBAC migration + seeding
 // -----------------------------------------------------------------------------
 
-// RBACMigrationJob builds the RBAC schema migration + seeding Job.
-// Mounts embedded rbac-config JSON into insights-rbac seed paths, then runs
-// manage.py seeds (permissions, roles, groups) so Default admin access
-// includes admin_default cost-management/sources roles.
-// Returns nil when the workload image cannot be resolved (missing
-// spec.rbac.image for django, or empty OperatorImage for go).
+// RBACMigrationJob builds the rbac-mini schema migration + seeding Job.
+// The binary is shipped in the operator image and seeds its embedded RBAC data.
+// Returns nil when OperatorImage is empty.
 func RBACMigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string) *batchv1.Job {
-	image, ok := rbacWorkloadImage(cfg)
-	if !ok {
+	if OperatorImage == "" {
 		return nil
 	}
-	if RBACBackendIsGo(cfg) {
-		// Operator image ref is the upgrade key for embedded Mini; ignore CR tag.
+	if imageTag == "" {
 		imageTag = OperatorImage
 	}
-
-	env := rbacMigrationEnv(cfg)
-	script := rbacMigrationScript()
-	if RBACBackendIsGo(cfg) {
-		script = rbacGoMigrationScript()
-	}
-
-	seedVols := rbacSeedVolumes(cfg)
-	vols := make([]corev1.Volume, 0, 1+len(seedVols))
-	vols = append(vols, corev1.Volume{
-		Name:         "tmp",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-	})
-	if !RBACBackendIsGo(cfg) {
-		vols = append(vols, seedVols...)
-	}
-
-	seedMounts := rbacSeedVolumeMounts()
-	mounts := make([]corev1.VolumeMount, 0, 1+len(seedMounts))
-	mounts = append(mounts, corev1.VolumeMount{Name: "tmp", MountPath: "/tmp"})
-	if !RBACBackendIsGo(cfg) {
-		mounts = append(mounts, seedMounts...)
-	}
-
 	host := DatabaseHost(cfg)
 	dbPort := cfg.Spec.Database.Port
 	if dbPort == 0 {
 		dbPort = 5432
 	}
-	return migrationJob(cfg, NameRBACMigration(cfg), image, RBACSeedJobTag(imageTag),
-		"rbac-migration", script, env, mounts, vols,
-		[]corev1.Container{waitForPostgres(cfg, host, int32String(dbPort))},
-	)
-}
-
-func rbacMigrationEnv(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.EnvVar {
-	// Same on-prem env as API/worker so seeds (V2 UUIDs, BOP bypass) succeed.
-	return append(rbacEnv(cfg),
-		EnvVal("PERMISSION_SEEDING_ENABLED", "True"),
-		EnvVal("ROLE_SEEDING_ENABLED", "True"),
-		EnvVal("GROUP_SEEDING_ENABLED", "True"),
+	return migrationJob(cfg, NameRBACMigration(cfg), OperatorImage, RBACSeedJobTag(imageTag),
+		"rbac-migration", rbacMigrationScript(), rbacEnv(cfg), nil, nil,
+		[]corev1.Container{waitForPostgres(host, int32String(dbPort))},
 	)
 }
 
 func rbacMigrationScript() string {
-	return `set -e
-echo "=== insights-rbac migration job ==="
-cd /opt/rbac/rbac
-python manage.py migrate --noinput
-echo "✓ Migrations complete"
-
-echo "Seeding permissions, roles, and groups..."
-python manage.py seeds --skip-notifications
-echo "✓ Seeding complete"
-echo "=== insights-rbac migration job completed ==="`
-}
-
-func rbacGoMigrationScript() string {
 	return `set -e
 echo "=== rbac-mini migration job ==="
 /usr/local/bin/rbac-mini migrate
@@ -304,8 +199,7 @@ func migrationJob(
 }
 
 // migrationServiceAccountName selects the family SA for a migration/bootstrap Job.
-// RBAC jobs share {cr}-rbac; Koku and ROS migrations keep {cr}-koku (ROS SA
-// wiring is COST-8054).
+// RBAC jobs share {cr}-rbac; Koku migrations use {cr}-koku.
 func migrationServiceAccountName(cfg *costv1alpha1.CostManagementServiceConfig, component string) string {
 	if strings.HasPrefix(component, "rbac-") {
 		return NameRBACServiceAccount(cfg)

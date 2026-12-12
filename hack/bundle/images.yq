@@ -1,0 +1,17 @@
+# Writes the operand release into the CSV: relatedImages (operator first) and
+# RELATED_IMAGE_<KEY> variables on the manager container, which the operator
+# reads at startup (oauthProxy -> RELATED_IMAGE_OAUTH_PROXY).
+#
+# Environment:
+#   IMAGES    file with a key -> pullspec operand map
+#   OPERATOR  operator pullspec
+#
+# Used by `make bundle` (internal/release/images.json) and by the Konflux
+# prepare-bundle task (operands from hack/bundle/downstream.yaml).
+load(strenv(IMAGES)) as $images |
+.spec.relatedImages = ([{"name": "koku-service-operator", "image": strenv(OPERATOR)}] +
+  ($images | to_entries | map({"name": .key, "image": .value}))) |
+(.spec.install.spec.deployments[].spec.template.spec.containers[] | select(.name == "manager")).env =
+  ($images | to_entries | map({
+    "name": "RELATED_IMAGE_" + (.key | sub("([a-z0-9])([A-Z])"; "${1}_${2}") | upcase),
+    "value": .value}))

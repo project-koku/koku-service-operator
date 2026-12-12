@@ -35,7 +35,6 @@ pytest -m interpod -v
 |---------|-------|-------------|
 | `test_runner_pod` | session | Dedicated pod for executing commands |
 | `internal_api_url` | session | Internal Koku API URL (ClusterIP) |
-| `internal_ros_api_url` | session | Internal ROS API URL (ClusterIP) |
 | `pod_session` | function | **Recommended** - requests.Session routed through pod |
 | `pod_session_no_auth` | function | Session without X-Rh-Identity header |
 | `internal_curl` | function | *Deprecated* - Use pod_session instead |
@@ -120,7 +119,7 @@ spec:
 ┌─────────────────┐
 │  ClusterIP      │
 │   Services      │
-│ (koku, ros...)  │
+│ (koku, ingress) │
 └─────────────────┘
 ```
 

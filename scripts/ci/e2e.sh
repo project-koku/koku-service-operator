@@ -370,7 +370,7 @@ else
   fi
 fi
 
-echo "[3/4] Apply CMSC ${NAMESPACE}/${CR_NAME} (ros.enabled=false)..."
+echo "[3/4] Apply CMSC ${NAMESPACE}/${CR_NAME}..."
 # Prow e2e-pytest: this script runs in the stack step with SKIP_PYTEST=1.
 # The later smoke pod only runs pytest and never re-applies the CR, so
 # issuerURL must be on the live CMSC before wait-Ready below.

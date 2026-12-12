@@ -12,6 +12,10 @@ This document is a point-in-time record of what was found and how it was
 addressed. Finding statuses are intentionally fixed at the time of discovery
 — Jira tickets track ongoing resolution.
 
+> This point-in-time record includes pre-simplification profile examples with
+> ROS/Kruize fields that no longer exist in the CMSC API. Current sizing values
+> are in [profile-sizing-maps.md](../design/profile-sizing-maps.md).
+
 ---
 
 ## Operator Deployment Gaps

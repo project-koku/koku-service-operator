@@ -165,7 +165,6 @@ The following metrics are scraped by Prometheus and exported to JSON snapshots:
 | **Ingress** | Upload rate, latency, payload sizes, Kafka consumer lag, throughput |
 | **Processing** | Celery queue depths, task throughput/duration/failure rate, worker CPU/memory |
 | **Database** | Connection states, query latency (P50/P95/P99), cache hit rate, row ops, locks |
-| **ROS** | Recommendations generated/failed, CSV download latency, Kruize API latency |
 | **Infrastructure** | Node CPU/memory, disk/network I/O, Valkey memory/operations/hit rate |
 
 ## Enabling pg_stat_statements
@@ -346,10 +345,6 @@ The `metadata.json` file at the test run root provides overall context:
 oc get servicemonitors -n cost-onprem
 
 # Expected output includes:
-# - cost-onprem-ros-api
-# - cost-onprem-ros-processor
-# - cost-onprem-ros-recommendation-poller
-# - cost-onprem-kruize
 # - koku-api
 # - cost-onprem-gateway
 # - postgres-exporter

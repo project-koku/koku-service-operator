@@ -1,5 +1,7 @@
 # Beta Gap Priority Summary
 
+> **Historical audit snapshot:** This analysis predates PR #259, which removed operator-managed database/cache workloads, ROS/Kruize, and the Django insights-rbac backend. Links to removed source files are pinned to upstream main at `705efd775f647bcddb23617bd3814cc1258667be`. For current status, see [implementation tasks](../tasks.md).
+
 **Audited inputs:** [COST-7678](COST-7678.md)–[COST-7692](COST-7692.md) (2026-08-10; COST-7686 refreshed 2026-08-19)
 **Also considered:** [docs/tasks.md](../tasks.md) (COST-7693–7700 — no per-ticket gap docs yet)
 **Beta bar used here:** A beta customer can install the operator, apply a BYOI `CostManagementServiceConfig` with **`ros.enabled: false`**, reach an honest Ready/Available state for the **core Cost** stack (Koku/Masu/Listener, Celery on-prem workers, RBAC, Ingress, Gateway, UI — **not ROS, not Kruize**), and not hit silent false-success or plaintext-secret API footguns. HA polish, full monitoring parity, E2E suites, and day-2 rotation can trail.

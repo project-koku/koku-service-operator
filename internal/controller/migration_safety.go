@@ -25,7 +25,7 @@ const (
 
 // guardMigrationPipeline checks every known step before changing any of them.
 // In particular, a new first-step image cannot race a later-step migration
-// from the previous target, and disabling ROS cannot hide a running ROS Job.
+// from the previous target.
 func (r *CostManagementServiceConfigReconciler) guardMigrationPipeline(
 	ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig,
 ) (Result, error) {

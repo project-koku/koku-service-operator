@@ -12,8 +12,14 @@ PostgreSQL engine.
 - **Pinned** (default): all enabled application images are explicit CMSC pins.
   Operator replacement preserves them and reconciles updated workload templates.
 - **FollowOperator**: omitted application images resolve from the operator's
-  embedded `internal/release/images.json`. Complete explicit pins win. Omitted
-  Masu inherits the effective Koku image; partial overrides fail closed.
+  release. Complete explicit pins win. Omitted Masu inherits the effective Koku
+  image; partial overrides fail closed. The default sample (OperatorHub
+  example) uses this policy and pins no operand images.
+
+The release is the set of `RELATED_IMAGE_*` variables on the operator
+Deployment, written into the CSV by the bundle; without them the embedded
+`internal/release/images.json` applies. One operator image therefore serves
+upstream and Red Hat bundles ([olm-bundle-testing.md](../development/olm-bundle-testing.md#upstream-and-red-hat-bundles)).
 
 References accept a repository plus tag or SHA-256 digest. A digest takes
 precedence over a descriptive tag. The controller resolves defaults in a copy;
@@ -34,6 +40,8 @@ be restored to that checkpoint until the rejected image request is corrected.
 Release authors update the image manifest and supported source IDs together,
 validate the release pair, and regenerate the bundle. OLM `relatedImages`
 contains the same shipped operand references for catalog/mirroring tooling.
+A release ID hashes the effective image map, so upstream and Red Hat releases
+have distinct IDs and each needs its own `compatible-from.json` entries.
 Development database/cache images are outside the application bundle.
 
 ## Persisted upgrade operation
@@ -68,7 +76,7 @@ CronJobs (resumed by the target rollout), scale application Deployments to zero,
 and earlier migration writers to stop. Database/cache infrastructure remains up.
 Target shared configuration is applied after quiescence.
 
-Koku, optional ROS and RBAC migrate/seed Jobs run sequentially. The controller
+Koku and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
 Migration identity includes image, command, database/input references and seed
@@ -160,16 +168,14 @@ stop-before-start behavior beyond rollout percentages alone.
 The listener installs a SIGTERM handler that uses its normal Python interrupt
 shutdown path; Python running as PID 1 would otherwise ignore the default signal.
 
-Readiness uses application endpoints where available, a local process check for
-the RBAC `--pool=solo` worker (a Celery ping can be blocked while it runs a task),
-and the Listener's `/livez` endpoint so Kafka outages do not stall an image
-rollout. `/livez` checks the listener consumer thread after startup but returns
+Readiness uses application endpoints where available and the Listener's
+`/livez` endpoint so Kafka outages do not stall an image rollout. `/livez`
+checks the listener consumer thread after startup but returns
 success before the application reports ready, so it is not a full startup
 readiness signal. A dependency-independent listener startup-readiness endpoint
-and a verified RBAC worker readiness contract remain open application-image
-integration work.
+remains open application-image integration work.
 Completion checks every enabled application Deployment, including UI, workers,
-Beat and optional ROS: target images, intended replica count, observed generation,
+Beat: target images, intended replica count, observed generation,
 updated/ready/available replicas and old ReplicaSet Pod termination. Zero-replica
 queues must have no remaining active Pods. Percentage settings alone do not
 promise zero downtime; schema maintenance deliberately interrupts service.

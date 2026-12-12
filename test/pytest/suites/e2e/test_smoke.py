@@ -18,14 +18,9 @@ from utils import check_pod_ready, run_oc_command
 class TestE2ESmoke:
     """Quick smoke tests for E2E validation."""
 
-    def test_all_critical_pods_running(
-        self, cluster_config, database_deployed, ros_enabled
-    ):
-        """Verify critical Cost pods are running (ROS/Kruize only when enabled)."""
-        critical_components = critical_smoke_components(
-            database_deployed=database_deployed,
-            ros_enabled=ros_enabled,
-        )
+    def test_all_critical_pods_running(self, cluster_config):
+        """Verify operator-managed critical Cost pods are running."""
+        critical_components = critical_smoke_components()
 
         failures = []
         for name, label in critical_components:

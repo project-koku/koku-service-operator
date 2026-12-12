@@ -27,6 +27,36 @@ For out-of-cluster `go run` / CRC workflows, see
 
 Do **not** set `IMAGE_TAG_BASE` to the `*-bundle` repo name.
 
+## Upstream and Red Hat bundles
+
+`Dockerfile` and `bundle.Dockerfile` are shared by upstream and Red Hat
+(Konflux) builds; only the bundle content differs.
+
+The operator reads its operand images from `RELATED_IMAGE_<KEY>` variables on
+the manager Deployment (`oauthProxy` → `RELATED_IMAGE_OAUTH_PROXY`). With none
+set (`make run`, `make deploy`) it uses the embedded
+`internal/release/images.json`; with any set they are the complete release,
+and a partial set fails at startup.
+
+`hack/bundle/images.yq` is the only mapping from an operand map (`IMAGES`) and
+operator pullspec (`OPERATOR`) to the CSV's `relatedImages` and
+`RELATED_IMAGE_*` variables.
+
+- **Upstream:** `make bundle` runs it with `images.json`, so the committed
+  `bundle/` is the upstream release. GitHub Actions publishes it to quay.io.
+- **Red Hat:** the `prepare-bundle` task in `.tekton/bundle-build-pipeline.yaml`
+  (pull request and push PipelineRuns) runs it with the operands in
+  `hack/bundle/downstream.yaml`, then sets `containerImage`, the manager image,
+  `--operator-image` and the extra annotations before the image build. It also
+  renames the OLM package (`koku-service-operator` upstream,
+  `costmanagement-service-operator` downstream) in `bundle/metadata`, the
+  `bundle.Dockerfile` label and the CSV name.
+  `TestDownstreamRelease` checks that file in CI. To reproduce, run the task's
+  `SCRIPT` on a scratch copy of the repository (it edits `bundle/` in place).
+
+Changes limited to `hack/bundle/` trigger the bundle build only, not the
+operator build.
+
 ## Build and push (personal Quay)
 
 Use a test version tag so you do not overwrite shared tags. Match the cluster
@@ -151,26 +181,17 @@ Create the target namespace if needed:
 oc new-project cost-onprem || true
 ```
 
-### Bundled sample (dev — operator deploys DB/cache)
+### BYOI sample (external PostgreSQL and cache required)
 
-Best first check after OLM install on CRC when external infra is not present:
-
-```bash
-oc apply -n cost-onprem \
-  -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml
-
-oc get cmsc -n cost-onprem
-oc describe cmsc cost-onprem -n cost-onprem
-```
-
-Still requires external Kafka / OIDC / object storage for a full Ready stack.
-See [crc-testing.md](crc-testing.md).
-
-### BYOI sample (external infra)
+Use the BYOI sample to check reconciliation after OLM install. The operator
+requires external PostgreSQL and cache services; it does not deploy either.
 
 ```bash
 oc apply -n cost-onprem \
   -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_byoi.yaml
+
+oc get cmsc -n cost-onprem
+oc describe cmsc cost-onprem -n cost-onprem
 ```
 
 Without PostgreSQL, cache, Kafka, S3 credentials, and Keycloak reachable at the
@@ -190,7 +211,7 @@ the operator and leaves the CR finalizer stuck. Full order and recovery:
 [uninstall.md](../install/uninstall.md).
 
 ```bash
-# --all covers both samples in this file (bundled `cost-onprem`, BYOI `cost-management`)
+# --all covers the sample CMSCs in this file
 oc delete cmsc -n cost-onprem --all --timeout=180s --ignore-not-found
 # Fail closed: if the list itself fails (auth, API down), do NOT fall through
 # to bundle-cleanup on an empty-because-errored result.

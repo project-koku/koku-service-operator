@@ -18,7 +18,6 @@ assert_eq() {
 }
 
 # Prow / laptop: --no-ui -m smoke ANDs smoke with UI/perf exclusions.
-# ROS is runtime-gated (ros.enabled), not dropped from -m.
 # A second -m must not replace the exclude expression.
 got="$(compose_pytest_markexpr --no-ui --extra-m smoke)"
 assert_eq "$got" \
@@ -33,12 +32,7 @@ assert_eq "$got" \
 got="$(compose_pytest_markexpr --no-ui)"
 assert_eq "$got" \
   "not ui and not performance and not helm" \
-  "--no-ui full suite (ROS tests collect; skip if ros.enabled=false)"
-
-got="$(compose_pytest_markexpr --no-ui --positive ros)"
-assert_eq "$got" \
-  "(ros) and not ui and not performance and not helm" \
-  "--no-ui --ros keeps ROS tests"
+  "--no-ui full suite"
 
 got="$(compose_pytest_markexpr --positive helm)"
 assert_eq "$got" \
@@ -49,14 +43,6 @@ got="$(compose_pytest_markexpr)"
 assert_eq "$got" \
   "not performance and not helm" \
   "default excludes performance and helm"
-
-# ROS marker must stay selectable so enabled vs disabled is a CR concern.
-case "$(compose_pytest_markexpr --no-ui --extra-m smoke)" in
-  *"not ros"*)
-    echo "FAIL: CI smoke expression must not deselect ROS tests" >&2
-    fail=1
-    ;;
-esac
 
 if [[ "$fail" -ne 0 ]]; then
   echo "pytest_markexpr_test: FAILED" >&2

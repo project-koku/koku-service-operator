@@ -2,7 +2,7 @@
 Complete end-to-end data flow tests.
 
 These tests validate the entire pipeline:
-  Generated Data → Upload via Ingress (JWT) → Koku Processing → ROS/Kruize
+  Generated Data → Upload via Ingress (JWT) → Koku Processing
 
 This is the canonical E2E test that covers the full production data flow.
 
@@ -172,7 +172,6 @@ def generate_nise_ocp_data(
         "--ocp-cluster-id", cluster_id,
         "--write-monthly",
         "--file-row-limit", "10000",
-        "--ros-ocp-info",  # Generate ROS container-level data for resource optimization
         "--static-report-file", static_report_file,
     ]
     
@@ -190,19 +189,14 @@ def generate_nise_ocp_data(
     # Find generated files
     all_csv_files = list(Path(output_dir).rglob("*.csv"))
     pod_usage_files = [f for f in all_csv_files if "pod_usage" in f.name]
-    ros_usage_files = [f for f in all_csv_files if "ros_usage" in f.name and "namespace" not in f.name]
     node_label_files = [f for f in all_csv_files if "node_label" in f.name]
     namespace_label_files = [f for f in all_csv_files if "namespace_label" in f.name]
     manifest_files = list(Path(output_dir).rglob("*manifest.json"))
     
-    # Prioritize pod_usage files (for Koku summary tables), then ROS files
-    csv_files = pod_usage_files + [f for f in all_csv_files if f not in pod_usage_files]
-    
     return {
         "output_dir": output_dir,
-        "csv_files": [str(f) for f in csv_files],
+        "csv_files": [str(f) for f in all_csv_files],
         "pod_usage_files": [str(f) for f in pod_usage_files],
-        "ros_usage_files": [str(f) for f in ros_usage_files],  # Container-level data for ROS
         "node_label_files": [str(f) for f in node_label_files],  # Node labels for summary tables
         "namespace_label_files": [str(f) for f in namespace_label_files],  # Namespace labels
         "manifest_files": [str(f) for f in manifest_files],
@@ -234,7 +228,7 @@ def generate_simple_ocp_data(cluster_id: str) -> dict:
         end = now - timedelta(minutes=60 - (i * 15))
         intervals.append((start, end))
     
-    # CSV header matching OCP ROS format
+    # CSV header matching Koku's OCP usage format
     header = (
         "report_period_start,report_period_end,interval_start,interval_end,"
         "container_name,pod,owner_name,owner_kind,workload,workload_type,"
@@ -321,14 +315,8 @@ class TestCompleteDataFlow:
        - Manifest and file status tracked in database
        - Summary tables populated with aggregated data
     
-    4. ROS Pipeline:
-       - Koku copies ROS data to ros-data bucket
-       - Koku emits events to hccm.ros.events topic
-       - ROS Processor consumes and sends to Kruize
-    
-    5. Recommendations:
-       - Kruize generates optimization recommendations
-       - Recommendations accessible via JWT-authenticated API
+    4. Cleanup:
+       - Delete test sources, providers, and database records
     """
 
     @pytest.fixture(scope="class")
@@ -714,22 +702,19 @@ class TestCompleteDataFlow:
         start_date = e2e_test_data.get("start_date")
         end_date = e2e_test_data.get("end_date")
         
-        # Check if we have NISE-generated files with separate ROS data
+        # Use NISE-generated usage and label files when available.
         pod_usage_files = e2e_test_data.get("pod_usage_files", [])
-        ros_usage_files = e2e_test_data.get("ros_usage_files", [])
         node_label_files = e2e_test_data.get("node_label_files", [])
         namespace_label_files = e2e_test_data.get("namespace_label_files", [])
         
-        if pod_usage_files and ros_usage_files:
-            # Use NISE files with proper separation of cost and ROS data
-            print(f"  📦 Creating package with {len(pod_usage_files)} pod_usage + {len(ros_usage_files)} ros_usage files")
+        if pod_usage_files:
+            print(f"  📦 Creating package with {len(pod_usage_files)} pod_usage files")
             if node_label_files:
                 print(f"     + {len(node_label_files)} node_label files")
             if namespace_label_files:
                 print(f"     + {len(namespace_label_files)} namespace_label files")
             tar_path = create_upload_package_from_files(
                 pod_usage_files,
-                ros_usage_files,
                 cluster_id,
                 start_date=start_date,
                 end_date=end_date,
@@ -1147,246 +1132,3 @@ class TestCompleteDataFlow:
         if summary_stats and summary_stats[0]:
             row_count, cpu_hours, mem_gb_hours = summary_stats[0]
             print(f"  ✅ Summary tables populated: {row_count} rows, {float(cpu_hours):.2f} CPU-hours, {float(mem_gb_hours):.2f} GB-hours")
-
-    @pytest.mark.timeout(300)  # 5 minutes for Kruize experiments
-    def test_07_kruize_experiments_created(
-        self, require_ros_enabled, cluster_config, registered_source, e2e_test_data: dict
-    ):
-        """Step 7: Verify Kruize experiments were created from ROS events.
-        
-        IMPORTANT: Kruize experiment creation requires:
-        1. Summary tables to be populated (test_06 must pass)
-        2. ROS events to be emitted by Koku
-        3. ROS Processor to consume events and send to Kruize
-        4. Proper OCP data format with resource metrics
-        """
-        # Check data format
-        data_generator = e2e_test_data.get("generator", "unknown")
-        if data_generator == "simple":
-            pytest.skip(
-                "Kruize experiments require NISE-generated data with proper resource metrics. "
-                "Simple data format may not contain required fields for ROS processing."
-            )
-        
-        db_pod = get_pod_by_label(
-            cluster_config.namespace,
-            "app.kubernetes.io/component=database"
-        )
-        if not db_pod:
-            pytest.skip("Database pod not found")
-        
-        secret_name = f"{cluster_config.helm_release_name}-db-credentials"
-        kruize_user = get_secret_value(cluster_config.namespace, secret_name, "kruize-user")
-        kruize_password = get_secret_value(cluster_config.namespace, secret_name, "kruize-password")
-        
-        if not kruize_user:
-            pytest.skip("Kruize credentials not found - ROS may not be deployed")
-        
-        cluster_id = registered_source["cluster_id"]
-        
-        def check_experiments():
-            result = execute_db_query(
-                cluster_config.namespace,
-                db_pod,
-                "costonprem_kruize",
-                kruize_user,
-                f"""
-                SELECT COUNT(*) FROM kruize_experiments
-                WHERE cluster_name LIKE '%{cluster_id}%'
-                """,
-                password=kruize_password,
-            )
-            return result is not None and int(result[0][0]) > 0
-        
-        # Kruize processing takes time - ROS events must flow through
-        success = wait_for_condition(
-            check_experiments,
-            timeout=240,  # 4 minutes
-            interval=20,
-            description="Kruize experiment creation",
-        )
-        
-        if not success:
-            # Get diagnostic info
-            ros_events_check = None
-            try:
-                # Check if ROS events topic has messages
-                result = run_oc_command([
-                    "exec", "-n", cluster_config.namespace,
-                    "kafka-cluster-kafka-0", "--",
-                    "bin/kafka-console-consumer.sh",
-                    "--bootstrap-server", "localhost:9092",
-                    "--topic", "hccm.ros.events",
-                    "--from-beginning",
-                    "--max-messages", "1",
-                    "--timeout-ms", "5000",
-                ], check=False)
-                ros_events_check = "ROS events topic has messages" if result.returncode == 0 else "No messages in ROS events topic"
-            except Exception:
-                ros_events_check = "Could not check ROS events topic"
-            
-            assert False, (
-                f"Kruize experiments not created for cluster '{cluster_id}'.\n"
-                f"ROS Events: {ros_events_check}\n"
-                "\nPossible causes:\n"
-                "  1. Summary tables not populated (test_06 must pass first)\n"
-                "  2. ROS events not being emitted by Koku\n"
-                "  3. ROS Processor not consuming events\n"
-                "  4. Kruize not processing ROS data\n"
-                "  5. Data format missing required resource metrics\n"
-                "\nTo debug:\n"
-                "  - Check ROS Processor logs: oc logs -l app.kubernetes.io/component=ros-processor\n"
-                "  - Check Kruize logs: oc logs -l app.kubernetes.io/name=kruize\n"
-                "  - Verify ROS events topic: oc exec kafka-cluster-kafka-0 -- bin/kafka-topics.sh --list --bootstrap-server localhost:9092"
-            )
-
-    @pytest.mark.timeout(300)  # 5 minutes for recommendations
-    def test_08_recommendations_generated(
-        self, require_ros_enabled, cluster_config, registered_source, e2e_test_data: dict
-    ):
-        """Step 8: Verify recommendations were generated by Kruize.
-        
-        IMPORTANT: Recommendation generation requires:
-        1. Kruize experiments to exist (test_07 must pass)
-        2. Sufficient data points for Kruize to generate recommendations
-        3. Proper OCP data format with CPU/memory usage metrics
-        """
-        # Check data format
-        data_generator = e2e_test_data.get("generator", "unknown")
-        if data_generator == "simple":
-            pytest.skip(
-                "Recommendation generation requires NISE-generated data with proper metrics. "
-                "Simple data format may not contain sufficient data for Kruize recommendations."
-            )
-        
-        db_pod = get_pod_by_label(
-            cluster_config.namespace,
-            "app.kubernetes.io/component=database"
-        )
-        if not db_pod:
-            pytest.skip("Database pod not found")
-        
-        secret_name = f"{cluster_config.helm_release_name}-db-credentials"
-        kruize_user = get_secret_value(cluster_config.namespace, secret_name, "kruize-user")
-        kruize_password = get_secret_value(cluster_config.namespace, secret_name, "kruize-password")
-        
-        if not kruize_user:
-            pytest.skip("Kruize credentials not found - ROS may not be deployed")
-        
-        cluster_id = registered_source["cluster_id"]
-        
-        # First check if experiments exist
-        experiment_result = execute_db_query(
-            cluster_config.namespace,
-            db_pod,
-            "costonprem_kruize",
-            kruize_user,
-            f"""
-            SELECT COUNT(*) FROM kruize_experiments
-            WHERE cluster_name LIKE '%{cluster_id}%'
-            """,
-            password=kruize_password,
-        )
-        
-        experiment_count = int(experiment_result[0][0]) if experiment_result else 0
-        if experiment_count == 0:
-            pytest.skip(
-                f"No Kruize experiments found for cluster '{cluster_id}'. "
-                "test_07 must pass before recommendations can be generated."
-            )
-        
-        def check_recommendations():
-            result = execute_db_query(
-                cluster_config.namespace,
-                db_pod,
-                "costonprem_kruize",
-                kruize_user,
-                f"""
-                SELECT COUNT(*) FROM kruize_recommendations
-                WHERE cluster_name LIKE '%{cluster_id}%'
-                """,
-                password=kruize_password,
-            )
-            return result is not None and int(result[0][0]) > 0
-        
-        success = wait_for_condition(
-            check_recommendations,
-            timeout=240,  # 4 minutes
-            interval=20,
-            description="recommendation generation",
-        )
-        
-        if not success:
-            # Get experiment details for diagnostics
-            exp_details = execute_db_query(
-                cluster_config.namespace,
-                db_pod,
-                "costonprem_kruize",
-                kruize_user,
-                f"""
-                SELECT experiment_name, status, created_at
-                FROM kruize_experiments
-                WHERE cluster_name LIKE '%{cluster_id}%'
-                ORDER BY created_at DESC
-                LIMIT 3
-                """,
-                password=kruize_password,
-            )
-            
-            exp_info = ""
-            if exp_details:
-                exp_info = "\n  Experiments found:\n"
-                for row in exp_details:
-                    exp_info += f"    - {row[0]}: status={row[1]}, created={row[2]}\n"
-            
-            assert False, (
-                f"Recommendations not generated for cluster '{cluster_id}'.\n"
-                f"Experiments found: {experiment_count}\n"
-                f"{exp_info}"
-                "\nPossible causes:\n"
-                "  1. Insufficient data points - Kruize needs multiple data uploads\n"
-                "  2. Experiments exist but haven't been processed yet\n"
-                "  3. Data format missing required CPU/memory usage metrics\n"
-                "  4. Kruize recommendation engine not running\n"
-                "\nTo debug:\n"
-                "  - Check Kruize logs: oc logs -l app.kubernetes.io/name=kruize\n"
-                "  - Query experiments: oc exec <db-pod> -- psql -U kruize -d costonprem_kruize -c \"SELECT * FROM kruize_experiments;\"\n"
-                "\nNote: In a single E2E test run, recommendations may not be generated.\n"
-                "Kruize typically requires multiple data uploads over several hours."
-            )
-
-    def test_09_recommendations_accessible_via_api(
-        self,
-        require_ros_enabled,
-        gateway_url: str,
-        keycloak_config,
-        cluster_config,
-        http_session: requests.Session,
-    ):
-        """Step 9: Verify recommendations are accessible via JWT-authenticated API."""
-        from conftest import obtain_user_jwt_token
-
-        try:
-            token = obtain_user_jwt_token(keycloak_config, cluster_config)
-        except Exception as exc:
-            pytest.skip(f"Could not obtain user JWT token: {exc}")
-
-        response = http_session.get(
-            f"{gateway_url}/cost-management/v1/recommendations/openshift",
-            headers={"Authorization": f"Bearer {token.access_token}"},
-            timeout=30,
-        )
-        
-        # 401 may indicate the route requires different auth or isn't configured
-        if response.status_code == 401:
-            pytest.skip("Recommendations API returned 401 - may require different auth configuration")
-        
-        assert response.status_code == 200, (
-            f"Recommendations API failed: {response.status_code}"
-        )
-        
-        data = response.json()
-        
-        # Verify response structure
-        if "data" in data:
-            assert isinstance(data["data"], list), "Invalid response format"

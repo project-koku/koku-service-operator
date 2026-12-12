@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -15,9 +14,7 @@ import (
 )
 
 // TestKeycloakSyncDeletedWhenDisabled verifies that toggling
-// spec.rbac.keycloakSync.enabled from true to false causes the reconciler
-// to delete the CronJob and ConfigMap that were created when the feature
-// was enabled.
+// spec.rbac.keycloakSync.enabled from true to false deletes the CronJob.
 func TestKeycloakSyncDeletedWhenDisabled(t *testing.T) {
 	const ns = "test"
 
@@ -34,11 +31,9 @@ func TestKeycloakSyncDeletedWhenDisabled(t *testing.T) {
 
 	existingCJ := resources.KeycloakSyncCronJob(cfg)
 	existingCJ.Namespace = ns
-	existingCM := resources.KeycloakSyncConfigMap(cfg)
-	existingCM.Namespace = ns
 
 	r := &CostManagementServiceConfigReconciler{
-		Client:   fake.NewClientBuilder().WithScheme(cronJobScheme(t)).WithObjects(cfg, existingCJ, existingCM).Build(),
+		Client:   fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(cfg, existingCJ).Build(),
 		Recorder: &noopRecorder{},
 	}
 
@@ -50,9 +45,4 @@ func TestKeycloakSyncDeletedWhenDisabled(t *testing.T) {
 		t.Errorf("CronJob %q still exists after keycloakSync was disabled", existingCJ.Name)
 	}
 
-	cm := &corev1.ConfigMap{}
-	if err := r.Get(context.Background(),
-		types.NamespacedName{Namespace: ns, Name: existingCM.Name}, cm); err == nil {
-		t.Errorf("ConfigMap %q still exists after keycloakSync was disabled", existingCM.Name)
-	}
 }

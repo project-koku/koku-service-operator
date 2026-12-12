@@ -123,10 +123,6 @@ test-scripts: ## Run no-cluster script tests (pre-prod demos, deploy-test-operat
 	./scripts/deploy-rhbk_test.sh
 	./scripts/perf-testing_test.sh
 
-.PHONY: check-rbac-seed
-check-rbac-seed: ## Verify embedded RBAC seed snapshots match project-kessel/rbac-config at the pinned ref.
-	RBAC_SEED_SKIP_UPSTREAM=0 go test ./internal/resources/rbac_seed/... -run TestEmbeddedMatchesUpstreamRbacConfig -count=1 -timeout 3m
-
 # Statement coverage across internal/controller + internal/resources (coverpkg),
 # not make test's per-package cover.out. Override: make coverage-gate COVERAGE_MIN=84.0
 COVERAGE_PKG ?= ./internal/...
@@ -216,13 +212,13 @@ run: manifests generate fmt vet ## Run a controller from your host (pins cache v
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # Optional path to a local rbac-mini checkout. When set, docker-build stages it
-# into rbac-mini-src/ so the Dockerfile skips git clone of RBAC_MINI_REF.
+# into rbac-mini-src/ for the Dockerfile to build.
 # Example: make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini
-# Leave empty to use the Dockerfile git pin (preferred for release/CRC smoke).
+# Leave empty to use the Dockerfile RBAC_MINI_REF.
 RBAC_MINI_LOCAL_DIR ?=
 
 .PHONY: prepare-rbac-mini-src
-prepare-rbac-mini-src: ## Stage rbac-mini-src/ for Dockerfile (local tree or empty → git clone).
+prepare-rbac-mini-src: ## Stage an optional local Mini checkout for the image build.
 	@mkdir -p rbac-mini-src
 	@# Keep tracked .gitkeep; remove any previously staged Mini sources.
 	@find rbac-mini-src -mindepth 1 ! -name '.gitkeep' -exec rm -rf {} +
@@ -236,7 +232,7 @@ prepare-rbac-mini-src: ## Stage rbac-mini-src/ for Dockerfile (local tree or emp
 			--exclude .git --exclude rbac.db --exclude coverage.out --exclude bin/ \
 			"$(RBAC_MINI_LOCAL_DIR)/" rbac-mini-src/; \
 	else \
-		echo "rbac-mini-src/ empty — Dockerfile will git clone RBAC_MINI_REF"; \
+		echo "Using the Dockerfile RBAC_MINI_REF"; \
 	fi
 
 .PHONY: docker-build
@@ -273,13 +269,10 @@ crc-operator-image: ## Build and push operator image to the CRC internal registr
 PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
 .PHONY: docker-buildx
 docker-buildx: prepare-rbac-mini-src ## Build and push docker image for the manager for cross-platform support
-	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
-	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
 	- $(CONTAINER_TOOL) buildx create --name koku-service-operator-builder
 	$(CONTAINER_TOOL) buildx use koku-service-operator-builder
-	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --tag ${IMG} -f Dockerfile.cross .
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --tag ${IMG} -f Dockerfile .
 	- $(CONTAINER_TOOL) buildx rm koku-service-operator-builder
-	rm Dockerfile.cross
 
 .PHONY: build-installer
 build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
@@ -327,12 +320,12 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.6.0
-CONTROLLER_TOOLS_VERSION ?= v0.18.0
+CONTROLLER_TOOLS_VERSION ?= v0.23.0
 #ENVTEST_VERSION is the version of controller-runtime release branch to fetch the envtest setup script (i.e. release-0.20)
 ENVTEST_VERSION ?= $(shell go list -m -f "{{ .Version }}" sigs.k8s.io/controller-runtime | awk -F'[v.]' '{printf "release-%d.%d", $$2, $$3}')
 #ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31)
 ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
-GOLANGCI_LINT_VERSION ?= v2.12.2
+GOLANGCI_LINT_VERSION ?= v2.15.0
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
@@ -398,7 +391,7 @@ endif
 
 YQ_VERSION ?= v4.53.6
 IMG_BASE = $(shell echo $(IMG) | cut -d: -f1)
-IMAGE_SHA ?= $(IMG)
+IMAGE_SHA := $(or $(IMAGE_SHA),$(IMG))
 OCP_VERSION ?= v4.22
 MIN_KUBE_VERSION = 1.25.0
 
@@ -426,10 +419,11 @@ bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and met
 	$(YQ) -i '(.annotations."com.redhat.openshift.versions" | key) head_comment="OpenShift specific annotations."' bundle/metadata/annotations.yaml
 	$(YQ) -i '.metadata.annotations.containerImage = "$(IMAGE_SHA)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/arch.amd64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+	$(YQ) -i '.metadata.labels["operatorframework.io/arch.arm64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/os.linux"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.spec.minKubeVersion = "$(MIN_KUBE_VERSION)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.spec.description |= load_str("docs/csv-description.md")' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
-	$(YQ) -i '.spec.relatedImages = ([{"name": "koku-service-operator", "image": "$(IMAGE_SHA)"}] + (load("internal/release/images.json") | to_entries | map({"name": .key, "image": .value})))' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+	IMAGES=internal/release/images.json OPERATOR="$(IMAGE_SHA)" $(YQ) -i --from-file hack/bundle/images.yq bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 
 .PHONY: bundle-build
 bundle-build: ## Build the bundle image.
@@ -502,5 +496,5 @@ catalog-push: ## Push a catalog image.
 	$(MAKE) docker-push IMG=$(CATALOG_IMG)
 
 .PHONY: catalog-build-multiplatform
-catalog-build-multiplatform: catalog-render ## Build and push a multiplatform FBC catalog image.
+catalog-build-multiplatform: catalog-render ## Buildx-push a multiplatform FBC catalog image (CI/publish target).
 	$(CONTAINER_TOOL) buildx build --platform linux/amd64,linux/arm64 --push -f $(CATALOG_DIR).Dockerfile -t $(CATALOG_IMG) .
