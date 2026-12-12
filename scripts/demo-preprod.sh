@@ -763,6 +763,11 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
     # provisioning the demo tenant so Settings works without a first source
     # (#223) — is an explicit opt-in: --bootstrap-tenant.
     if [[ "$DEMO_BOOTSTRAP_TENANT" == "1" ]]; then
+      sync_result="$(run_keycloak_sync_once "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || {
+        echo "error: Keycloak principal sync failed — see the log above" >&2
+        exit 1
+      }
+      echo "  Keycloak principal sync: ${sync_result}"
       bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
         echo "error: tenant bootstrap failed — see the log above" >&2
         exit 1
@@ -1469,6 +1474,11 @@ fi
 step "Apply CostManagementServiceConfig"
 if [[ -n "$USER_CR_FILE" ]]; then
   echo "  applying user-provided CR ${USER_CR_FILE}"
+else
+  # The sync client Secret exists only after the BYOI stage, so this runs here
+  # rather than in the early render.
+  keycloak_sync_result="$(add_keycloak_sync "$KUBECTL" "$CR_TO_APPLY" "$NAMESPACE")" || exit 1
+  echo "  Keycloak principal sync: ${keycloak_sync_result}"
 fi
 "$KUBECTL" apply -f "$CR_TO_APPLY"
 if [[ -n "${CR_RENDER_TMP:-}" ]]; then
@@ -1486,6 +1496,13 @@ verify_conditions "$KUBECTL" "$NAMESPACE" "$CR_NAME" || {
 }
 
 step "Bootstrap demo tenant"
+# Realm users become RBAC principals only through the sync; without one, the
+# smoke check below runs as an org admin that RBAC does not know.
+sync_result="$(run_keycloak_sync_once "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || {
+  echo "error: Keycloak principal sync failed — see the log above" >&2
+  exit 1
+}
+echo "  Keycloak principal sync: ${sync_result}"
 echo "  provisioning Customer + org${DEMO_ORG_ID} schema in ${NAMESPACE}"
 echo "  (idempotent; the first run builds the tenant template, a few minutes)"
 if ! bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER"; then
