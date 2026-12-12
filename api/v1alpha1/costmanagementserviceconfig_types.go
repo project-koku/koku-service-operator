@@ -351,6 +351,40 @@ type KeycloakTLSSpec struct {
 type RBACConfig struct {
 	API          RBACComponentSpec `json:"api,omitempty"`
 	KeycloakSync KeycloakSyncSpec  `json:"keycloakSync,omitempty"`
+	// ReportingClients are confidential Keycloak clients that upload reports
+	// with client-credentials tokens (for example the Cost Management Metrics
+	// Operator). For each entry the operator runs `rbac-mini bootstrap`, which
+	// creates the service-account principal `service-account-<clientId>` in the
+	// org and grants it Sources administrator through the system reporting
+	// group. The client's tokens must carry the rh_service_account claim so the
+	// gateway forwards a ServiceAccount identity. Removing an entry does not
+	// delete the principal or its group membership.
+	// +optional
+	// +listType=map
+	// +listMapKey=clientId
+	// +kubebuilder:validation:MaxItems=32
+	ReportingClients []ReportingClientSpec `json:"reportingClients,omitempty"`
+}
+
+// ReportingClientSpec identifies one reporting client and the org its tokens
+// carry. OrgID and AccountNumber must equal the token's org_id and
+// account_number claims.
+type ReportingClientSpec struct {
+	// ClientID is the Keycloak client ID (the token's azp claim).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9._-]+$`
+	ClientID string `json:"clientId"`
+	// OrgID is the org_id claim of the client's tokens.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9._-]+$`
+	OrgID string `json:"orgId"`
+	// AccountNumber is the account_number claim of the client's tokens.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9._-]+$`
+	AccountNumber string `json:"accountNumber"`
 }
 
 type RBACComponentSpec struct {

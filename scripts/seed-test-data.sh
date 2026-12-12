@@ -234,11 +234,16 @@ org_id = org_id_arg or claims.get("org_id") or "1234567"
 acct_number = claims.get("account_number") or "7890123"
 print(f"  org_id={org_id} account_number={acct_number}")
 sa_default = f"service-account-{client_id}"
-sa_usernames = list(dict.fromkeys([
-    claims.get("preferred_username") or claims.get("sub") or sa_default,
-    "cost-mgmt-operator",
-    sa_default,
-]))
+if claims.get("rh_service_account") is True:
+    # The gateway forwards a ServiceAccount identity named after the client.
+    sa_usernames = [sa_default]
+else:
+    # Legacy realm without the mapper: the gateway forwards a User identity.
+    sa_usernames = list(dict.fromkeys([
+        claims.get("preferred_username") or claims.get("sub") or sa_default,
+        "cost-mgmt-operator",
+        sa_default,
+    ]))
 try:
     requests.get(f"{gateway_url}/cost-management/v1/status/",
                  headers={"Authorization": f"Bearer {jwt.access_token}"},
