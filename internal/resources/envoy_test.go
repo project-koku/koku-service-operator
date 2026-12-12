@@ -206,8 +206,8 @@ func TestEnvoyLuaFilterExactJWTClaims(t *testing.T) {
 }
 
 // The reporting identity path is a privilege boundary: a token marked by the
-// rh_service_account mapper must become a ServiceAccount bound to its issuer,
-// subject and client, and must never fall back to the User path, where a
+// rh_service_account mapper must become a ServiceAccount carrying its client,
+// issuer and subject, and must never fall back to the User path, where a
 // realm org-admin role would grant org-admin.
 func TestEnvoyLuaFilterReportingIdentity(t *testing.T) {
 	for _, want := range []string{

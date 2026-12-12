@@ -20,39 +20,57 @@ the operator does not deploy ROS APIs.
 Until that confirmation lands, treat the path as the supported **operator-side**
 upload target, not a CMMO product commitment.
 
-## Register a reporting client in User Access
+## Register a reporting client
 
-This flow requires compatible Koku, RBAC Mini, the operator, and the on-prem
-UI. It applies to a confidential Keycloak client with service accounts enabled
-and interactive and password grants disabled. The client issues normal OAuth
-client-credentials tokens with the deployment's org ID, account number and
-accepted audience.
+A reporting client is a confidential Keycloak client with service accounts
+enabled and the standard and direct-access grants disabled. CMMO uses it to get
+OAuth client-credentials tokens that carry the deployment's org ID, account
+number and an accepted audience.
 
-1. In **User Access → Users**, select **Register Keycloak client**. Enter the
-   realm's issuer URL, the client ID and the service account's stable token
-   subject (the `sub` claim). The client secret belongs in the reporting cluster's
-   CMMO Secret. A new registration has zero reporting grants.
-2. If CMMO will create its own source, create a group with the **Sources
-   administrator** role. Open its **Service accounts** tab and add the
-   registered client. For an already-registered source, skip this grant.
-3. On the Keycloak reporting client, add a **Hardcoded claim** mapper named
-   `rh_service_account`. Set its type to Boolean, its value to `true`, and include
-   it in access tokens only. The gateway reads the verified token's issuer,
-   subject and authorized party (`azp`). Apply the mapper only to confidential
-   reporting clients with interactive grants disabled. For a freshly imported
-   lab realm, `CMMO_TYPED_IDENTITY=1 ./scripts/deploy-rhbk.sh` adds this mapper to
-   the CMMO client.
-4. Configure CMMO with the usual client ID, client secret, token URL, and
-   upload URL. Confirm that source registration and the next upload succeed.
+1. **Keycloak.** Configure the client and its claim mappers as in
+   [keycloak.md](keycloak.md#cmmo-client_credentials). Then add a
+   **Hardcoded claim** mapper named `rh_service_account`: type Boolean, value
+   `true`, included in access tokens only. Add it only to confidential
+   reporting clients whose interactive grants are disabled. For a lab realm,
+   `./scripts/deploy-rhbk.sh` adds the mapper to the CMMO client when
+   `CMMO_TYPED_IDENTITY=1`.
+2. **RBAC principal.** The gateway forwards these tokens as a `ServiceAccount`
+   identity named `service-account-<client-id>`. Create that principal in RBAC
+   Mini and grant it **Sources administrator** through the system group
+   *Cost Management reporting service accounts*:
 
-During an upgrade, deploy the compatible images and register the existing
-client and grant its reporting role before enabling the mapper. Remove any
-old Keycloak org-admin grant from the reporting account. The machine path
-uses the `ServiceAccount` identity and scoped Mini permissions. Removing the
-group assignment or disabling the registration revokes the Sources grant
-after Koku's access-cache TTL. Keycloak client disablement stops issuance of
-new tokens. Existing upload tokens may remain usable until expiry for a
-ready source in the same org.
+   ```bash
+   oc exec -n <namespace> deploy/<cr-name>-rbac-api -c rbac-api -- \
+     /usr/local/bin/rbac-mini bootstrap --org <org_id> --account <account_number> \
+     --users service-account-<client-id>
+   ```
+
+   The command is idempotent. Use the same `org_id` and `account_number` the
+   client's tokens carry.
+3. **Additional roles (optional).** In **User Access → Groups**, open a regular
+   group that carries the roles, select its **Service accounts** tab and add the
+   client. Removing it from that group revokes those roles after Koku's RBAC
+   cache TTL.
+4. **CMMO.** Configure the client ID, client secret, token URL and upload URL.
+   Confirm that source registration and the next upload succeed.
+
+### What identifies the client
+
+Envoy verifies the token's signature, issuer and audience, then builds the
+identity from the verified `azp` (client ID), `iss` and `sub` claims. A token
+with the mapper never carries `is_org_admin`, even if the Keycloak service-account
+user has the `org-admin` realm role. A marked token whose claim is not boolean
+`true`, or that lacks `azp`, `iss` or `sub`, is rejected with `401`.
+
+RBAC Mini identifies the client only by its principal name,
+`service-account-<client-id>`. Koku also uses the issuer and subject, but only to
+keep the client's cached grants separate from every other identity; neither value
+is checked against a stored registration. Any token the gateway accepts with the
+mapper and the same `azp` therefore receives the same grants. That is why the
+mapper belongs only on confidential reporting clients.
+
+To stop a client, disable it in Keycloak. That stops new tokens; tokens already
+issued stay valid until they expire.
 
 ## What CMMO talks to
 
@@ -112,36 +130,10 @@ when issuer is derived from it).
 | Ingress upload (`202 Accepted`) | Valid JWT + identity (`org_id`, `account_number`, matching `aud`). No RBAC role. |
 | Source create (`create_source: true`) | RBAC **Sources administrator** (`sources:*:*`) on the principal the gateway sees |
 
-Use [typed client registration](#register-a-reporting-client-in-user-access)
-for new clients. The steps below describe how legacy, untyped clients are
-resolved during an upgrade.
-
-1. Create the Keycloak CMMO client and claim mappers as in
-   [keycloak.md](keycloak.md#cmmo-client_credentials).
-2. Decode a client-credentials access token and note the username Envoy uses
-   (`preferred_username`, else `sub`). Labs often map this to
-   `cost-mgmt-operator`. Keycloak’s internal user is typically
-   `service-account-<client-id>` — bind the JWT username, not that internal
-   name, unless they match.
-3. If the gateway username is a user in the organization's Keycloak group,
-   enable `spec.rbac.keycloakSync` and let the sync create its principal. Then,
-   as a human org-admin, open User Access (or the RBAC API) and bind that
-   principal to a group with **Sources administrator** only. rbac-mini does
-   not create principals when `/access/` is called, so a gateway-only service
-   account cannot be added through this flow.
-4. If `spec.rbac.keycloakSync` is enabled and the gateway username is not a
-   Keycloak user (common with a `preferred_username` mapper), set
-   `spec.rbac.keycloakSync.pruneOrphans: false`. Sync skips
-   `service-account-*` usernames; with prune left at the default `true` (and
-   the usual ~15-minute schedule), each run can delete the gateway principal
-   and its group membership. Turning prune off keeps the bind, but orphaned
-   Keycloak users for that org are no longer cleaned up automatically.
-
-rbac-mini's group member endpoint rejects unknown usernames, and Keycloak sync
-skips `service-account-*` identities or cannot see a mapped gateway-only
-username. These legacy clients use a username lookup. The earlier bootstrap work is
-tracked under [COST-8231](https://redhat.atlassian.net/browse/COST-8231)
-/ [COST-8648](https://redhat.atlassian.net/browse/COST-8648).
+Register the client as in [Register a reporting client](#register-a-reporting-client).
+A token without the `rh_service_account` mapper reaches the gateway as a `User`
+identity named after its `preferred_username` claim and is not supported as a
+reporting client.
 
 ## CostManagementMetricsConfig
 
