@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -65,9 +66,7 @@ func TestReconcileCoreServices_ReportingClientBootstrapLifecycle(t *testing.T) {
 	if _, ok := bootstrapJob(t, c, cfg); ok {
 		t.Fatal("bootstrap Job created before the RBAC API was ready")
 	}
-	for _, name := range []string{resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg), resources.NameMasu(cfg), resources.NameListener(cfg)} {
-		markDeploymentReady(t, c, testNamespace, name)
-	}
+	markAllDeploymentsReady(t, c, testNamespace)
 
 	// RBAC ready: the Job is created and the pass requeues while it runs,
 	// without holding back core readiness.
@@ -131,5 +130,21 @@ func TestReconcileCoreServices_ReportingClientBootstrapLifecycle(t *testing.T) {
 	reconcile("remove")
 	if _, ok := bootstrapJob(t, c, cfg); ok {
 		t.Fatal("bootstrap Job still present after all reporting clients were removed")
+	}
+}
+
+// markAllDeploymentsReady marks every Deployment the reconcile created as
+// ready, so the test does not depend on which components make up the core set.
+func markAllDeploymentsReady(t *testing.T, c client.Client, ns string) {
+	t.Helper()
+	var list appsv1.DeploymentList
+	if err := c.List(context.Background(), &list, client.InNamespace(ns)); err != nil {
+		t.Fatalf("list deployments: %v", err)
+	}
+	if len(list.Items) == 0 {
+		t.Fatal("expected the reconcile to create core Deployments")
+	}
+	for _, d := range list.Items {
+		markDeploymentReady(t, c, ns, d.Name)
 	}
 }
