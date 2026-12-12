@@ -544,7 +544,7 @@ metadata:
   name: rhbk-operator
   namespace: $NAMESPACE
 spec:
-  channel: stable-v22
+  channel: stable-v26
   installPlanApproval: Automatic
   name: rhbk-operator
   source: redhat-operators
@@ -741,7 +741,7 @@ EOF
 
 # Function to deploy Keycloak instance
 deploy_keycloak() {
-    echo_header "DEPLOYING KEYCLOAK INSTANCE (RHBK v22+)"
+    echo_header "DEPLOYING KEYCLOAK INSTANCE (RHBK stable-v26)"
 
     # Detect the OpenShift apps domain for the route hostname
     local CLUSTER_DOMAIN=$(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null)
@@ -1215,7 +1215,8 @@ spec:
         fullScopeAllowed: false
         protocol: openid-connect
         defaultClientScopes:
-          - openid
+          - roles
+          - kc-admin-api
         optionalClientScopes: []
       - clientId: $COST_MGMT_UI_CLIENT_ID
         name: "Cost Management UI"
@@ -1757,11 +1758,51 @@ assign_sync_client_realm_roles() {
         -H "Content-Type: application/json" \
         -d "$ROLE_PAYLOAD")
 
-    if [ "$HTTP_CODE" = "204" ] || [ "$HTTP_CODE" = "200" ]; then
-        echo_success "✓ Assigned realm-management roles (${ROLES_NEEDED[*]}) to $SA_USERNAME"
-    else
-        echo_warning "Role assignment returned HTTP $HTTP_CODE (may already be assigned)"
+    if [ "$HTTP_CODE" != "204" ] && [ "$HTTP_CODE" != "200" ]; then
+        echo_error "Sync service-account role assignment returned HTTP $HTTP_CODE"
+        return 1
     fi
+
+    # With fullScopeAllowed=false, assigned roles must also be allowed by the
+    # client scope. Repair existing clients as well as new realm imports.
+    local SYNC_CLIENT_RESPONSE SYNC_CLIENT_UUID
+    SYNC_CLIENT_RESPONSE=$(safe_curl -X GET "$KEYCLOAK_URL/admin/realms/$REALM_NAME/clients?clientId=$RBAC_SYNC_CLIENT_ID" \
+        -H "Authorization: Bearer $ACCESS_TOKEN")
+    SYNC_CLIENT_UUID=$(safe_jq '.[0].id // empty' "$SYNC_CLIENT_RESPONSE")
+    if [ -z "$SYNC_CLIENT_UUID" ]; then
+        echo_error "Could not find RBAC sync client '$RBAC_SYNC_CLIENT_ID'"
+        return 1
+    fi
+
+    HTTP_CODE=$(safe_curl -o /dev/null -w "%{http_code}" -X POST \
+        "$KEYCLOAK_URL/admin/realms/$REALM_NAME/clients/$SYNC_CLIENT_UUID/scope-mappings/clients/$RM_CLIENT_UUID" \
+        -H "Authorization: Bearer $ACCESS_TOKEN" \
+        -H "Content-Type: application/json" -d "$ROLE_PAYLOAD")
+    if [ "$HTTP_CODE" != "204" ]; then
+        echo_error "Sync client role-scope assignment returned HTTP $HTTP_CODE"
+        return 1
+    fi
+
+    # roles emits the scoped role claims. Current Keycloak also requires the
+    # built-in kc-admin-api scope and its realm Admin API audience for reads.
+    local SCOPES_RESPONSE SCOPE_UUID scope_name
+    SCOPES_RESPONSE=$(safe_curl -X GET "$KEYCLOAK_URL/admin/realms/$REALM_NAME/client-scopes" \
+        -H "Authorization: Bearer $ACCESS_TOKEN")
+    for scope_name in roles kc-admin-api; do
+        SCOPE_UUID=$(safe_jq --arg name "$scope_name" '.[] | select(.name == $name) | .id' "$SCOPES_RESPONSE")
+        if [ -z "$SCOPE_UUID" ]; then
+            echo_error "Required Keycloak client scope '$scope_name' is missing; use the current RHBK stable-v26 channel"
+            return 1
+        fi
+        HTTP_CODE=$(safe_curl -o /dev/null -w "%{http_code}" -X PUT \
+            "$KEYCLOAK_URL/admin/realms/$REALM_NAME/clients/$SYNC_CLIENT_UUID/default-client-scopes/$SCOPE_UUID" \
+            -H "Authorization: Bearer $ACCESS_TOKEN")
+        if [ "$HTTP_CODE" != "204" ]; then
+            echo_error "Sync client scope '$scope_name' assignment returned HTTP $HTTP_CODE"
+            return 1
+        fi
+    done
+    echo_success "✓ Configured scoped read-only Keycloak Admin API access for $SA_USERNAME"
 }
 
 # Read realm users from values file (jwtAuth.realmUsers) or return default JSON
@@ -2212,7 +2253,7 @@ display_summary() {
     fi
 
     echo_info "Keycloak Deployment Information:"
-    echo_info "  Operator: Red Hat Build of Keycloak (RHBK) v22+"
+    echo_info "  Operator: Red Hat Build of Keycloak (RHBK) stable-v26"
     echo_info "  API Version: k8s.keycloak.org/v2alpha1"
     echo_info "  Namespace: $NAMESPACE"
     echo_info "  Keycloak URL: https://$hostname"
@@ -2343,7 +2384,7 @@ cleanup_deployment() {
 # Main execution function
 main() {
     echo_header "RED HAT BUILD OF KEYCLOAK (RHBK) DEPLOYMENT SCRIPT"
-    echo_info "This script will deploy RHBK v22+ with Cost Management integration"
+    echo_info "This script will deploy RHBK stable-v26 with Cost Management integration"
     echo_info "Using API version: k8s.keycloak.org/v2alpha1"
     echo_info ""
     echo_info "Configuration:"
