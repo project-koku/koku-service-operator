@@ -45,7 +45,7 @@ func RBACSeedJobTag(imageTag string) string {
 // -----------------------------------------------------------------------------
 
 // MigrationJob builds the Koku Django migration Job using the same image as
-// the API/listener (spec.costManagement.api.image). Returns nil when that
+// the API (spec.costManagement.api.image). Returns nil when that
 // image is unset — callers must treat a missing image as an error rather than
 // creating a Job with a hardcoded tag.
 func MigrationJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string) *batchv1.Job {

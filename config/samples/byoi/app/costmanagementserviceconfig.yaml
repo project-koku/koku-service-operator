@@ -1,4 +1,4 @@
-# DEV ONLY — no TLS. sslMode=disable, Kafka PLAINTEXT, useSSL=false.
+# DEV ONLY — no TLS. sslMode=disable, useSSL=false.
 # Not for production. See docs/install/production.md and the _production sample.
 #
 # Separate BYOI CostManagementServiceConfig — deploy:false for DB/cache.
@@ -27,11 +27,6 @@ spec:
     tls:
       enabled: false
 
-  kafka:
-    # AMQ Streams from ./config/samples/byoi/deploy-kafka.sh (default names).
-    bootstrapServers: "cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
-    securityProtocol: "PLAINTEXT"
-
   objectStorage:
     endpoint: "minio.cost-byoi-infra.svc.cluster.local"
     port: 9000
@@ -39,7 +34,6 @@ spec:
     secretName: "byoi-s3-credentials"
     buckets:
       koku: "koku-bucket"
-      ingress: "koku-upload-bucket"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -48,8 +42,8 @@ spec:
     api:
       image:
         # amd64 — suitable for clusterbot / typical OpenShift nodes
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
       replicas: 1
       # Live exchange rates for IQE smoke (applied to all koku containers).
       # Leave unset for airgapped on-prem.
@@ -57,14 +51,12 @@ spec:
         CURRENCY_URL: "https://open.er-api.com/v6/latest/USD"
     masu:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
       replicas: 1
       # Registers masu test-only routes (/enabled_tags/) for IQE. Lab/CI only.
       env:
         IQE_TEST_RUN: "True"
-    listener:
-      replicas: 1
     celery:
       workers:
         default:
@@ -80,11 +72,6 @@ spec:
   rbac:
     api:
       replicas: 1
-
-  ingress:
-    image:
-      repository: quay.io/iop/ingress
-      tag: "sha-6dde23d"
 
   # Envoy JWT gateway requires a reachable Keycloak/RHBK JWKS endpoint.
   # Placeholder URL — replace with a real Keycloak before exercising the /api Route.

@@ -392,9 +392,9 @@ tmp_cr="$(mktemp)"
 render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
   "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
 cr_imgs="$(cr_workload_images "$tmp_cr")"
-assert_contains "$cr_imgs" "quay.io/project-koku/koku:422f758" "CR images include koku"
+assert_contains "$cr_imgs" "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku:2353b161432088ddd109382e944d8d8f05d3fa16" "CR images include koku"
 assert_contains "$cr_imgs" "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0" "CR images include oauth2-proxy"
-assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "6" "CR yields six workload image slots (koku api + masu)"
+assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "5" "CR yields five workload image slots (koku api + masu)"
 rm -f "$tmp_cr"
 
 # installed operator image from the CSV (stub oc)
@@ -521,7 +521,6 @@ cat >"${vdir}/cmsc-alltrue.json" <<'EOF'
  {"type":"DiscoveryComplete","status":"True","reason":"Discovered"},
  {"type":"DatabaseReady","status":"True","reason":"DatabaseReachable"},
  {"type":"CacheReady","status":"True","reason":"CacheReachable"},
- {"type":"KafkaReady","status":"True","reason":"KafkaContractValid"},
  {"type":"StorageReady","status":"True","reason":"StorageBucketsAccessible"},
  {"type":"AuthenticationReady","status":"True","reason":"OIDCReachable"},
  {"type":"SchemaUpToDate","status":"True","reason":"MigrationComplete"},
@@ -536,7 +535,7 @@ cat >"${vdir}/cmsc-bad.json" <<'EOF'
  {"type":"UIReady","status":"True","reason":"OAuthClientSecretReady"},
  {"type":"Progressing","status":"True","reason":"Reconciling"},
  {"type":"Degraded","status":"True","reason":"MigrationFailed"},
- {"type":"KafkaReady","status":"False","reason":"TopicMissing"}
+ {"type":"DatabaseReady","status":"False","reason":"DatabaseUnreachable"}
 ]}}
 EOF
 mk_oc_cmsc() {
@@ -555,12 +554,13 @@ assert_eq "$good_rc" "0" "all-True conditions pass"
 assert_contains "$good_out" "Available" "table lists Available"
 assert_contains "$good_out" "PASS" "table marks passes"
 assert_not_contains "$good_out" "FAIL" "no failures on the healthy fixture"
+assert_not_contains "$good_out" "Kafka" "the table no longer requires the retired KafkaReady condition"
 
 bad_out="$(verify_conditions "${vdir}/oc-bad" cost-demo cost-management)" && bad_rc=0 || bad_rc=$?
 assert_eq "$bad_rc" "1" "failing conditions fail"
 assert_contains "$bad_out" "FAIL" "table marks failures"
-assert_contains "$bad_out" "TopicMissing" "failure row shows the reason"
-assert_contains "$bad_out" "KafkaReady" "failure row names the condition"
+assert_contains "$bad_out" "DatabaseUnreachable" "failure row shows the reason"
+assert_contains "$bad_out" "DatabaseReady" "failure row names the condition"
 assert_contains "$bad_out" "MISSING" "absent conditions are reported"
 rm -rf "${vdir}"
 

@@ -1,7 +1,7 @@
 # Default CostManagementServiceConfig — BYOI (Bring Your Own Infrastructure).
 #
 # This is a production-oriented TEMPLATE, not a ready-to-apply CR. External
-# dependencies (database, cache, Kafka, object storage, Keycloak) are left empty
+# dependencies (database, cache, object storage, Keycloak) are left empty
 # on purpose: the operator never provisions or guesses infrastructure it does
 # not own, so it will not silently point you at endpoints you did not choose.
 # Fill in the empty required fields below for your environment.
@@ -9,7 +9,6 @@
 # Admission intentionally REJECTS this CR until you provide, at minimum:
 #   - database.host + database.secretName
 #   - cache.host + cache.auth.secretName
-#   - kafka.bootstrapServers
 #   - auth.keycloak.url
 #   - objectStorage.endpoint + secretName + buckets.koku
 #     (or leave all three empty to let discovery resolve an in-cluster bucket)
@@ -44,9 +43,6 @@ spec:
       enabled: true
       secretName: ""
 
-  kafka:
-    bootstrapServers: ""
-
   # Object storage is BYOI: the operator never creates buckets. Provide your own
   # S3-compatible endpoint + credentials, or leave endpoint/secretName empty to
   # let discovery resolve an in-cluster ODF/NooBaa bucket (OBC).
@@ -57,8 +53,7 @@ spec:
     secretName: ""
     buckets:
       # Required when objectStorage.secretName is set; otherwise resolved by
-      # discovery. Ingress uploads inherit this bucket unless buckets.ingress is
-
+      # discovery. Koku stores uploaded payloads in this bucket.
       koku: ""
 
   # Envoy JWT gateway requires a reachable Keycloak/RHBK JWKS endpoint.

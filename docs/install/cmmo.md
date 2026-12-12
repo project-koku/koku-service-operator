@@ -23,7 +23,7 @@ upload target, not a CMMO product commitment.
 ## What CMMO talks to
 
 Uploads go through the **Envoy gateway Route**, which only matches path `/api`
-and forwards `/api/ingress/` to insights-ingress-go. Edge TLS on that Route is
+and sends uploads to the Koku API. Edge TLS on that Route is
 documented under [production.md](production.md#tls).
 
 | Piece | Value |
@@ -41,6 +41,17 @@ Find the host:
 oc -n "$NAMESPACE" get route -l app.kubernetes.io/component=gateway \
   -o jsonpath='{.items[0].spec.host}{"\n"}'
 ```
+
+## Upload backend
+
+The Koku API serves uploads directly; there is no separate Ingress service or
+Kafka topic. See the [direct upload design](../design/onprem-direct-upload-spec.md)
+and the [Koku endpoint PR](https://github.com/project-koku/koku/pull/6513).
+
+The Koku API Deployment runs one more replica than the profile default. If
+`IngressReady` reports `WaitingForKokuUpload`, check the Koku API pods' startup
+probe and the selected image. The endpoint returns `409` until the cluster
+source is available to the authenticated org.
 
 ## Keycloak client for CMMO
 
@@ -200,9 +211,9 @@ On the **Cost Management** cluster:
 
 1. **UI** → **Integrations** (or **Sources**) — a new OpenShift source when
    `spec.source.create_source` is true.
-2. Listener / Ingress activity on topic `platform.upload.announce` after a
-   successful cycle (operator logs or your Kafka tooling).
+2. The accepted upload in the Koku API pod logs, then report processing in the
+   Celery worker logs.
 
-Do not rely on a single `grep` in Listener logs before the first CMMO cycle
+Do not rely on a single `grep` in those logs before the first CMMO cycle
 completes — other uploads (for example lab seed data) may use different
 cluster IDs or timestamps.

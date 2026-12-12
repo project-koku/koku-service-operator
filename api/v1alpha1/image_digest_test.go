@@ -33,7 +33,7 @@ func TestImageDigestCRDContract(t *testing.T) {
 			for _, path := range [][]string{
 				{"spec", "costManagement", "api", "image"}, {"spec", "costManagement", "masu", "image"},
 				{"spec", "ui", "app", "image"},
-				{"spec", "auth", "envoy", "image"}, {"spec", "ingress", "image"},
+				{"spec", "auth", "envoy", "image"},
 			} {
 				image := navigateSchema(t, schema, path...)
 				if slices.Contains(image.Required, "tag") {

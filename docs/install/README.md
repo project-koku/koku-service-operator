@@ -2,7 +2,7 @@
 
 Customer-facing guides for the Cost Management service operator. You install
 the operator, apply one `CostManagementServiceConfig` (short name `cmsc`), and
-the operator deploys the application stack against **your** PostgreSQL, Kafka,
+the operator deploys the application stack against **your** PostgreSQL, cache,
 object storage, and OIDC.
 
 The operator manages the Cost Management application stack against your
@@ -64,7 +64,7 @@ need their contents. Do not delete `costonprem_rbac`, which rbac-mini uses.
 
 | Guide | Use when |
 |-------|----------|
-| [Prerequisites](prerequisites.md) | You need the external services, buckets, Kafka topic, and Secret key names |
+| [Prerequisites](prerequisites.md) | You need the external services, buckets, and Secret key names |
 | [Keycloak](keycloak.md) | You need realm, clients, audience mappers, and JWT claims for Envoy |
 | [Quickstart](quickstart.md) | Prerequisites and the operator are ready; you want a working CR in under 30 minutes |
 | [First use](first-use.md) | The stack is `Available` and you need data, cost models, and beta UI expectations |

@@ -22,15 +22,14 @@ const (
 	ConditionDatabaseReady     = "DatabaseReady"
 	ConditionCacheReady        = "CacheReady"
 	ConditionStorageReady      = "StorageReady"
-	ConditionKafkaReady        = "KafkaReady"
 	ConditionAuthReady         = "AuthenticationReady"
 	ConditionSchemaUpToDate    = "SchemaUpToDate"
 	// ConditionUpgradeFailed retains the failing migration until recovery succeeds.
 	ConditionUpgradeFailed = "UpgradeFailed"
 	// ConditionRBACReady reports RBAC API Deployment readiness (not the worker).
 	ConditionRBACReady = "RBACReady"
-	// ConditionCoreServicesReady reports that the RBAC API, Koku API, Masu,
-	// and Listener Deployments are ready. It does
+	// ConditionCoreServicesReady reports that the RBAC API, Koku API and Masu
+	// Deployments are ready. It does
 	// not mean the product is serving: workers and Edge may still be rolling
 	// out. Use Available for that.
 	ConditionCoreServicesReady = "CoreServicesReady"
@@ -38,7 +37,7 @@ const (
 	// ConditionGatewayReady reports Envoy Deployment + API Route readiness.
 	// Distinct from AuthenticationReady, which is the OIDC JWKS probe.
 	ConditionGatewayReady = "GatewayReady"
-	// ConditionIngressReady reports insights-ingress-go Deployment readiness.
+	// ConditionIngressReady reports that the Koku API serves report uploads.
 	ConditionIngressReady = "IngressReady"
 	// ConditionPaused is True when reconciliation is halted via the pause annotation.
 	ConditionPaused = "Paused"
@@ -176,33 +175,6 @@ type CacheTLSSpec struct {
 }
 
 // -----------------------------------------------------------------------------
-// KafkaConfig — connection only; Kafka is managed by AMQ Streams externally
-// -----------------------------------------------------------------------------
-
-type KafkaConfig struct {
-	// Bootstrap servers for the Kafka cluster.
-	BootstrapServers string `json:"bootstrapServers"`
-	// +kubebuilder:default:=PLAINTEXT
-	// +kubebuilder:validation:Enum=PLAINTEXT;SSL;SASL_PLAINTEXT;SASL_SSL
-	SecurityProtocol string        `json:"securityProtocol,omitempty"`
-	SASL             KafkaSASLSpec `json:"sasl,omitempty"`
-	TLS              KafkaTLSSpec  `json:"tls,omitempty"`
-}
-
-type KafkaSASLSpec struct {
-	// +kubebuilder:validation:Enum=PLAIN;SCRAM-SHA-256;SCRAM-SHA-512;""
-	Mechanism string `json:"mechanism,omitempty"`
-	// Name of a Secret with keys: username, password.
-	ExistingSecret string `json:"existingSecret,omitempty"`
-}
-
-type KafkaTLSSpec struct {
-	Enabled bool `json:"enabled,omitempty"`
-	// Name of a Secret with key ca.crt.
-	CACertSecret string `json:"caCertSecret,omitempty"`
-}
-
-// -----------------------------------------------------------------------------
 // ObjectStorageConfig (S3-compatible)
 // -----------------------------------------------------------------------------
 
@@ -247,11 +219,6 @@ type ObjectStorageBucketsSpec struct {
 	// Primary Cost Management bucket (Koku REQUESTED_BUCKET). Required when
 	// objectStorage.secretName is set; otherwise resolved by Discovery.
 	Koku string `json:"koku,omitempty"`
-	// Upload bucket used by the operator-managed ingress pod. Optional:
-	// uploads land in the same bucket Koku reads, so when empty this inherits
-	// buckets.koku (or the discovered bucket). Set only to route uploads to a
-	// distinct bucket.
-	Ingress string `json:"ingress,omitempty"`
 }
 
 type S3Options struct {
@@ -376,26 +343,17 @@ type KeycloakSyncSpec struct {
 }
 
 // -----------------------------------------------------------------------------
-// IngressConfig (insights-ingress-go upload handler)
+// IngressConfig (report uploads served by the Koku API)
 // -----------------------------------------------------------------------------
 
 type IngressConfig struct {
-	Image ImageSpec `json:"image,omitempty"`
-	// Maximum upload size in bytes. Unset uses the sizing profile value.
+	// Maximum compressed upload size in bytes. Unset uses the sizing profile value.
 	// +kubebuilder:validation:Minimum=1
 	MaxUploadSize *int64 `json:"maxUploadSize,omitempty"`
-	// MaxMemory is the in-memory upload buffer in bytes (INGRESS_MAXUPLOADMEM).
-	// Unset uses the sizing profile value.
-	// +kubebuilder:validation:Minimum=1
-	MaxMemory *int64 `json:"maxMemory,omitempty"`
-	// Comma-separated list of valid upload content types.
-	// +kubebuilder:default:="hccm"
-	ValidTypes string                      `json:"validTypes,omitempty"`
-	Resources  corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
-// CostManagementConfig (Koku API, Masu, Celery, Listener)
+// CostManagementConfig (Koku API, Masu, Celery)
 // -----------------------------------------------------------------------------
 
 type CostManagementConfig struct {
@@ -412,7 +370,6 @@ type CostManagementConfig struct {
 
 	API            KokuAPISpec        `json:"api,omitempty"`
 	Masu           MasuSpec           `json:"masu,omitempty"`
-	Listener       ListenerSpec       `json:"listener,omitempty"`
 	Celery         CelerySpec         `json:"celery,omitempty"`
 	ServiceAccount ServiceAccountSpec `json:"serviceAccount,omitempty"`
 }
@@ -433,15 +390,6 @@ type MasuSpec struct {
 	// +kubebuilder:default:=true
 	Enabled *bool     `json:"enabled,omitempty"`
 	Image   ImageSpec `json:"image,omitempty"`
-	// +kubebuilder:validation:Minimum=0
-	Replicas  *int32                      `json:"replicas,omitempty"`
-	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	Env       map[string]string           `json:"env,omitempty"`
-}
-
-type ListenerSpec struct {
-	// +kubebuilder:default:=true
-	Enabled *bool `json:"enabled,omitempty"`
 	// +kubebuilder:validation:Minimum=0
 	Replicas  *int32                      `json:"replicas,omitempty"`
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
@@ -580,7 +528,6 @@ type CostManagementServiceConfigSpec struct {
 	Database DatabaseConfig `json:"database"`
 	// +kubebuilder:validation:Required
 	Cache          CacheConfig          `json:"cache"`
-	Kafka          KafkaConfig          `json:"kafka,omitempty"`
 	ObjectStorage  ObjectStorageConfig  `json:"objectStorage,omitempty"`
 	Auth           AuthConfig           `json:"auth,omitempty"`
 	RBAC           RBACConfig           `json:"rbac,omitempty"`
@@ -647,7 +594,7 @@ type CostManagementServiceConfigStatus struct {
 	// Conditions is the canonical status API.
 	// Standard conditions: Available, Progressing, Degraded.
 	// Component conditions: DatabaseReady, CacheReady, StorageReady,
-	// KafkaReady, AuthenticationReady, SchemaUpToDate, DiscoveryComplete,
+	// AuthenticationReady, SchemaUpToDate, DiscoveryComplete,
 	// GatewayReady, IngressReady, UIReady.
 	// +listType=map
 	// +listMapKey=type

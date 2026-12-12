@@ -1116,80 +1116,6 @@ spec:
                     maximum: 60
                     minimum: 1
                     type: integer
-                  listener:
-                    properties:
-                      enabled:
-                        default: true
-                        type: boolean
-                      env:
-                        additionalProperties:
-                          type: string
-                        type: object
-                      replicas:
-                        format: int32
-                        minimum: 0
-                        type: integer
-                      resources:
-                        description: ResourceRequirements describes the compute resource
-                          requirements.
-                        properties:
-                          claims:
-                            description: |-
-                              Claims lists the names of resources, defined in spec.resourceClaims,
-                              that are used by this container.
-
-                              This field depends on the
-                              DynamicResourceAllocation feature gate.
-
-                              This field is immutable. It can only be set for containers.
-                            items:
-                              description: ResourceClaim references one entry in PodSpec.ResourceClaims.
-                              properties:
-                                name:
-                                  description: |-
-                                    Name must match the name of one entry in pod.spec.resourceClaims of
-                                    the Pod where this field is used. It makes that resource available
-                                    inside a container.
-                                  type: string
-                                request:
-                                  description: |-
-                                    Request is the name chosen for a request in the referenced claim.
-                                    If empty, everything from the claim is made available, otherwise
-                                    only the result of this request.
-                                  type: string
-                              required:
-                              - name
-                              type: object
-                            type: array
-                            x-kubernetes-list-map-keys:
-                            - name
-                            x-kubernetes-list-type: map
-                          limits:
-                            additionalProperties:
-                              anyOf:
-                              - type: integer
-                              - type: string
-                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                              x-kubernetes-int-or-string: true
-                            description: |-
-                              Limits describes the maximum amount of compute resources allowed.
-                              More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-                            type: object
-                          requests:
-                            additionalProperties:
-                              anyOf:
-                              - type: integer
-                              - type: string
-                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                              x-kubernetes-int-or-string: true
-                            description: |-
-                              Requests describes the minimum amount of compute resources required.
-                              If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-                              otherwise to an implementation-defined value. Requests cannot exceed Limits.
-                              More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-                            type: object
-                        type: object
-                    type: object
                   masu:
                     properties:
                       enabled:
@@ -1410,141 +1336,12 @@ spec:
                 type: object
               ingress:
                 properties:
-                  image:
-                    properties:
-                      digest:
-                        description: Digest pins immutable image content. When set,
-                          it takes precedence over Tag.
-                        pattern: ^sha256:[a-f0-9]{64}$
-                        type: string
-                      pullPolicy:
-                        default: IfNotPresent
-                        description: PullPolicy describes a policy for if/when to
-                          pull a container image
-                        type: string
-                      repository:
-                        type: string
-                      tag:
-                        description: Tag selects a legacy tag reference when Digest
-                          is empty.
-                        type: string
-                    required:
-                    - repository
-                    type: object
-                  maxMemory:
-                    description: |-
-                      MaxMemory is the in-memory upload buffer in bytes (INGRESS_MAXUPLOADMEM).
-                      Unset uses the sizing profile value.
-                    format: int64
-                    minimum: 1
-                    type: integer
                   maxUploadSize:
-                    description: Maximum upload size in bytes. Unset uses the sizing
-                      profile value.
+                    description: Maximum compressed upload size in bytes. Unset uses
+                      the sizing profile value.
                     format: int64
                     minimum: 1
                     type: integer
-                  resources:
-                    description: ResourceRequirements describes the compute resource
-                      requirements.
-                    properties:
-                      claims:
-                        description: |-
-                          Claims lists the names of resources, defined in spec.resourceClaims,
-                          that are used by this container.
-
-                          This field depends on the
-                          DynamicResourceAllocation feature gate.
-
-                          This field is immutable. It can only be set for containers.
-                        items:
-                          description: ResourceClaim references one entry in PodSpec.ResourceClaims.
-                          properties:
-                            name:
-                              description: |-
-                                Name must match the name of one entry in pod.spec.resourceClaims of
-                                the Pod where this field is used. It makes that resource available
-                                inside a container.
-                              type: string
-                            request:
-                              description: |-
-                                Request is the name chosen for a request in the referenced claim.
-                                If empty, everything from the claim is made available, otherwise
-                                only the result of this request.
-                              type: string
-                          required:
-                          - name
-                          type: object
-                        type: array
-                        x-kubernetes-list-map-keys:
-                        - name
-                        x-kubernetes-list-type: map
-                      limits:
-                        additionalProperties:
-                          anyOf:
-                          - type: integer
-                          - type: string
-                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                          x-kubernetes-int-or-string: true
-                        description: |-
-                          Limits describes the maximum amount of compute resources allowed.
-                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-                        type: object
-                      requests:
-                        additionalProperties:
-                          anyOf:
-                          - type: integer
-                          - type: string
-                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                          x-kubernetes-int-or-string: true
-                        description: |-
-                          Requests describes the minimum amount of compute resources required.
-                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
-                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
-                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-                        type: object
-                    type: object
-                  validTypes:
-                    default: hccm
-                    description: Comma-separated list of valid upload content types.
-                    type: string
-                type: object
-              kafka:
-                properties:
-                  bootstrapServers:
-                    description: Bootstrap servers for the Kafka cluster.
-                    type: string
-                  sasl:
-                    properties:
-                      existingSecret:
-                        description: 'Name of a Secret with keys: username, password.'
-                        type: string
-                      mechanism:
-                        enum:
-                        - PLAIN
-                        - SCRAM-SHA-256
-                        - SCRAM-SHA-512
-                        - ""
-                        type: string
-                    type: object
-                  securityProtocol:
-                    default: PLAINTEXT
-                    enum:
-                    - PLAINTEXT
-                    - SSL
-                    - SASL_PLAINTEXT
-                    - SASL_SSL
-                    type: string
-                  tls:
-                    properties:
-                      caCertSecret:
-                        description: Name of a Secret with key ca.crt.
-                        type: string
-                      enabled:
-                        type: boolean
-                    type: object
-                required:
-                - bootstrapServers
                 type: object
               monitoring:
                 properties:
@@ -1560,13 +1357,6 @@ spec:
                       storage service. The operator validates and consumes these buckets but
                       does not create them.
                     properties:
-                      ingress:
-                        description: |-
-                          Upload bucket used by the operator-managed ingress pod. Optional:
-                          uploads land in the same bucket Koku reads, so when empty this inherits
-                          buckets.koku (or the discovered bucket). Set only to route uploads to a
-                          distinct bucket.
-                        type: string
                       koku:
                         description: |-
                           Primary Cost Management bucket (Koku REQUESTED_BUCKET). Required when
@@ -2082,7 +1872,7 @@ spec:
                   Conditions is the canonical status API.
                   Standard conditions: Available, Progressing, Degraded.
                   Component conditions: DatabaseReady, CacheReady, StorageReady,
-                  KafkaReady, AuthenticationReady, SchemaUpToDate, DiscoveryComplete,
+                  AuthenticationReady, SchemaUpToDate, DiscoveryComplete,
                   GatewayReady, IngressReady, UIReady.
                 items:
                   description: Condition contains details for one aspect of the current

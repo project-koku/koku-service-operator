@@ -346,12 +346,12 @@ func TestAppServiceMonitor_BetaComponents(t *testing.T) {
 		s, _ := v.(string)
 		got[s] = true
 	}
-	for _, want := range []string{"cost-management-api", "cost-processor", "ingress"} {
+	for _, want := range []string{"cost-management-api", "cost-processor"} {
 		if !got[want] {
 			t.Errorf("missing component %q", want)
 		}
 	}
-	for _, absent := range []string{"listener", "gateway", "celery-worker"} {
+	for _, absent := range []string{"ingress", "listener", "gateway", "celery-worker"} {
 		if got[absent] {
 			t.Errorf("unexpected component %q", absent)
 		}

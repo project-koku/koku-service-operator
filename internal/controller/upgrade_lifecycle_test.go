@@ -599,7 +599,6 @@ func lifecyclePlatform(t *testing.T) (*CostManagementServiceConfigReconciler, *c
 	t.Cleanup(storage.Close)
 	cfg.Spec.ObjectStorage = objectStorageForServer(t, storage, "test-s3")
 	cfg.Spec.ObjectStorage.Buckets.Koku = "test-bucket"
-	cfg.Spec.Kafka.BootstrapServers = "127.0.0.1:1"
 	cfg.Status.Upgrade = cost.UpgradeStatus{}
 	c := fakeClientPreservingStatus(r.Scheme)
 	r.Client = c

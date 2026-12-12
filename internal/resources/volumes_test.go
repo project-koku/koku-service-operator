@@ -9,14 +9,9 @@ import (
 func TestKokuAPIInitMountsUserCAExtra(t *testing.T) {
 	cfg := testCfg()
 	cfg.Spec.ObjectStorage.CACertSecretName = "s3-ca-secret"
-	cfg.Spec.Kafka.TLS.Enabled = true
-	cfg.Spec.Kafka.TLS.CACertSecret = "kafka-ca-secret"
 	dep := KokuAPIDeployment(cfg)
 	if !volumeProjectsSecret(dep.Spec.Template.Spec.Volumes, "s3-ca-secret", "object-storage-ca.crt") {
 		t.Fatal("KokuAPIDeployment missing object storage CA in ca-extra")
-	}
-	if !volumeProjectsSecret(dep.Spec.Template.Spec.Volumes, "kafka-ca-secret", "kafka-ca.crt") {
-		t.Fatal("KokuAPIDeployment missing kafka CA in ca-extra")
 	}
 	init := dep.Spec.Template.Spec.InitContainers[0]
 	if init.Name != "prepare-ca-bundle" {
@@ -48,8 +43,6 @@ func TestUserCAExtraVolume_Empty(t *testing.T) {
 func TestUserCAExtraVolume_AllSources(t *testing.T) {
 	cfg := testCfg()
 	cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ca-secret"
-	cfg.Spec.Kafka.TLS.Enabled = true
-	cfg.Spec.Kafka.TLS.CACertSecret = "kafka-ca-secret"
 	cfg.Spec.Cache.TLS.Enabled = true
 	cfg.Spec.Cache.TLS.CACertSecretName = "cache-ca-secret"
 	cfg.Spec.ObjectStorage.CACertSecretName = "s3-ca-secret"
@@ -67,7 +60,6 @@ func TestUserCAExtraVolume_AllSources(t *testing.T) {
 
 	want := map[string]string{
 		"keycloak-ca.crt":       "keycloak-ca-secret",
-		"kafka-ca.crt":          "kafka-ca-secret",
 		"cache-ca.crt":          "cache-ca-secret",
 		"object-storage-ca.crt": "s3-ca-secret",
 	}
@@ -105,22 +97,18 @@ func TestUserCAExtraVolume_AllSources(t *testing.T) {
 	}
 }
 
-func TestUserCAExtraVolume_TLSDisabledSkipsKafkaAndCache(t *testing.T) {
+func TestUserCAExtraVolume_TLSDisabledSkipsCache(t *testing.T) {
 	cfg := testCfg()
-	cfg.Spec.Kafka.TLS.Enabled = false
-	cfg.Spec.Kafka.TLS.CACertSecret = "kafka-ca-secret"
 	cfg.Spec.Cache.TLS.Enabled = false
 	cfg.Spec.Cache.TLS.CACertSecretName = "cache-ca-secret"
 	if UserCAExtraVolume(cfg) != nil {
-		t.Fatal("kafka/cache CA must not be projected when TLS is disabled")
+		t.Fatal("cache CA must not be projected when TLS is disabled")
 	}
 }
 
 func TestKokuVolumesIncludesUserCAExtra(t *testing.T) {
 	cfg := testCfg()
 	cfg.Spec.ObjectStorage.CACertSecretName = "s3-ca-secret"
-	cfg.Spec.Kafka.TLS.Enabled = true
-	cfg.Spec.Kafka.TLS.CACertSecret = "kafka-ca-secret"
 	cfg.Spec.Cache.TLS.Enabled = true
 	cfg.Spec.Cache.TLS.CACertSecretName = "cache-ca-secret"
 
@@ -128,16 +116,10 @@ func TestKokuVolumesIncludesUserCAExtra(t *testing.T) {
 	if !volumeProjectsSecret(vols, "s3-ca-secret", "object-storage-ca.crt") {
 		t.Error("KokuVolumes missing object storage CA in ca-extra")
 	}
-	if !volumeProjectsSecret(vols, "kafka-ca-secret", "kafka-ca.crt") {
-		t.Error("KokuVolumes missing kafka CA in ca-extra")
-	}
 	if !volumeProjectsSecret(vols, "cache-ca-secret", "cache-ca.crt") {
 		t.Error("KokuVolumes missing cache CA in ca-extra")
 	}
-	// Dedicated mounts remain for app env (KAFKA_SSL_CA_LOCATION / REDIS_SSL_CA_CERTS).
-	if !volumeHasSecret(vols, "kafka-ca-cert", "kafka-ca-secret") {
-		t.Error("dedicated kafka-ca-cert volume must remain")
-	}
+	// The dedicated mount remains for app env (REDIS_SSL_CA_CERTS).
 	if !volumeHasSecret(vols, "redis-tls-ca", "cache-ca-secret") {
 		t.Error("dedicated redis-tls-ca volume must remain")
 	}
@@ -148,25 +130,6 @@ func TestKokuVolumesOmitsCaExtraWhenEmpty(t *testing.T) {
 		if v.Name == caExtraVolumeName {
 			t.Fatal("KokuVolumes must not include ca-extra when no user CAs are set")
 		}
-	}
-}
-
-func TestIngressInitMountsUserCAExtra(t *testing.T) {
-	cfg := ingressCfg()
-	cfg.Spec.ObjectStorage.CACertSecretName = "s3-ca-secret"
-	dep := IngressDeployment(cfg)
-	if !volumeProjectsSecret(dep.Spec.Template.Spec.Volumes, "s3-ca-secret", "object-storage-ca.crt") {
-		t.Fatal("IngressDeployment missing object storage CA in ca-extra")
-	}
-	init := dep.Spec.Template.Spec.InitContainers[0]
-	found := false
-	for _, m := range init.VolumeMounts {
-		if m.MountPath == "/ca-extra" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("ingress prepare-ca-bundle must mount /ca-extra")
 	}
 }
 

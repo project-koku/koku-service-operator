@@ -24,11 +24,6 @@ func GatewayServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) *corev
 	return familyServiceAccount(cfg, NameGatewayServiceAccount(cfg), "gateway")
 }
 
-// IngressServiceAccount is used by the insights-ingress-go upload handler.
-func IngressServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.ServiceAccount {
-	return familyServiceAccount(cfg, NameIngressServiceAccount(cfg), "ingress")
-}
-
 // RBACServiceAccount is shared by RBAC API, worker, and RBAC Jobs/CronJobs.
 func RBACServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.ServiceAccount {
 	return familyServiceAccount(cfg, NameRBACServiceAccount(cfg), "rbac")

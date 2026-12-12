@@ -64,7 +64,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 	cm := specPath.Child("costManagement")
 	allErrs = append(allErrs, validateResourceRequirements(cm.Child("api", "resources"), spec.CostManagement.API.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(cm.Child("masu", "resources"), spec.CostManagement.Masu.Resources)...)
-	allErrs = append(allErrs, validateResourceRequirements(cm.Child("listener", "resources"), spec.CostManagement.Listener.Resources)...)
 
 	workers := cm.Child("celery", "workers")
 	w := spec.CostManagement.Celery.Workers
@@ -79,7 +78,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 	allErrs = append(allErrs, validateResourceRequirements(workers.Child("subsExtraction", "resources"), w.SubsExtraction.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(workers.Child("subsTransmission", "resources"), w.SubsTransmission.Resources)...)
 
-	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ingress", "resources"), spec.Ingress.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ui", "oauthProxy", "resources"), spec.UI.OAuthProxy.Resources)...)
 	allErrs = append(allErrs, validateResourceRequirements(specPath.Child("ui", "app", "resources"), spec.UI.App.Resources)...)
 
@@ -102,8 +100,6 @@ func (c *CostManagementServiceConfig) validateCostManagementServiceConfig() erro
 			allErrs = append(allErrs, field.Required(specPath.Child("objectStorage", "buckets", "koku"),
 				"koku is required when objectStorage.secretName is set"))
 		}
-		// buckets.ingress is optional: uploads inherit the koku bucket unless
-		// a distinct upload bucket is set.
 	}
 	if len(allErrs) == 0 {
 		return nil

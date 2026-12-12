@@ -5,10 +5,10 @@
 #     that drives resources, replicas, upload limits and gateway timeouts for
 #     every operator-managed workload
 #   - monitoring.enabled: true
-#   - one explicit resources override (costManagement.listener.resources) to
-#     show precedence: it keeps large's listener memory and raises CPU for
-#     faster bulk ingestion. An explicit resources block replaces the profile
-#     values whole (no merge), so memory must be restated.
+#   - one explicit resources override (costManagement.masu.resources) to
+#     show precedence: it keeps large's Masu memory and raises CPU. An
+#     explicit resources block replaces the profile values whole (no merge),
+#     so memory must be restated.
 #
 # Everything else (replicas, requests/limits) comes from the profile. Change
 # spec.profile to resize the whole stack; no per-component tuning is needed.
@@ -18,13 +18,6 @@
 #
 #   kubectl create secret generic my-cache-tls \
 #     --from-file=ca.crt=<path-to-cache-ca.pem>
-#
-#   kubectl create secret generic my-kafka-sasl-credentials \
-#     --from-literal=username=<user> \
-#     --from-literal=password=<password>
-#
-#   kubectl create secret generic kafka-cluster-ca-cert \
-#     --from-file=ca.crt=<path-to-kafka-ca.pem>
 #
 #   kubectl create secret generic my-s3-ca \
 #     --from-file=ca.crt=<path-to-s3-ca.pem>
@@ -58,16 +51,6 @@ spec:
       enabled: true
       caCertSecretName: "my-cache-tls"
 
-  kafka:
-    bootstrapServers: "kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
-    securityProtocol: "SASL_SSL"
-    sasl:
-      mechanism: "SCRAM-SHA-512"
-      existingSecret: "my-kafka-sasl-credentials"
-    tls:
-      enabled: true
-      caCertSecret: "kafka-cluster-ca-cert"
-
   objectStorage:
     endpoint: "s3.openshift-storage.svc.cluster.local"
     port: 443
@@ -75,8 +58,6 @@ spec:
     secretName: "my-s3-credentials"
     buckets:
       koku: "koku-bucket"
-      # buckets.ingress is optional and inherits buckets.koku; uploads land in the
-      # same bucket Koku reads. See the _byoi sample to route uploads elsewhere.
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -100,27 +81,20 @@ spec:
   costManagement:
     api:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
     masu:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
-    listener:
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
       # Precedence example: explicit resources override the large profile.
       resources:
         requests:
           cpu: 500m
-          memory: 2Gi
+          memory: 1Gi
         limits:
           cpu: 1000m
-          memory: 4Gi
-
-  ingress:
-    # Pin a release tag for production — master is mutable (dev-only).
-    image:
-      repository: quay.io/iop/ingress
-      tag: "sha-6dde23d"
+          memory: 2Gi
 
   ui:
     app:

@@ -28,4 +28,4 @@ Ensures sensitive data, cluster metrics, and internal workload labels never cros
 
 Enables cost management for organizations that require self-managed infrastructure but need the same visibility available in SaaS deployments.
 
-NOTE: The process of setting up self-managed cost management requires you to bring in several aspects of your own external infrastructure. These infrastructure elements include `PostgreSQL 16`, `cache`, `Kafka`, `S3-compatible object storage`, and `OIDC`.
+NOTE: The process of setting up self-managed cost management requires you to bring in several aspects of your own external infrastructure. These infrastructure elements include `PostgreSQL 16`, `cache`, `S3-compatible object storage`, and `OIDC`.

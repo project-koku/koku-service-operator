@@ -48,7 +48,7 @@ func nameViolations(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 	// apiserver. Container names and Pod labels are DNS-1123 labels (≤63).
 	deployments := append([]*appsv1.Deployment{
 		CeleryBeatDeployment(cfg), EnvoyDeployment(cfg),
-		IngressDeployment(cfg), KokuAPIDeployment(cfg), ListenerDeployment(cfg),
+		KokuAPIDeployment(cfg),
 		MasuDeployment(cfg), RBACAPIDeployment(cfg),
 		UIDeployment(cfg),
 	}, CeleryWorkerDeployments(cfg)...)
@@ -66,7 +66,7 @@ func nameViolations(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 		}
 	}
 	for _, svc := range []string{
-		CeleryWorkersService(cfg).Name, EnvoyService(cfg).Name, IngressService(cfg).Name, KokuAPIService(cfg).Name,
+		CeleryWorkersService(cfg).Name, EnvoyService(cfg).Name, KokuAPIService(cfg).Name,
 		MasuService(cfg).Name, RBACAPIService(cfg).Name, UIService(cfg).Name,
 	} {
 		check("Service", svc, validation.IsDNS1035Label(svc))

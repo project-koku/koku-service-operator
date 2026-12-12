@@ -7,14 +7,14 @@ may live elsewhere.
 
 Customer install/config: [docs/install/](../install/README.md).
 
-For a fuller BYOI → UI walkthrough (AMQ Streams + Keycloak), see
+For a fuller BYOI → UI walkthrough (with Keycloak), see
 [demo-preprod.sh.md](demo-preprod.sh.md). For laptop **CRC** development with external DB/cache fixtures, see
 [crc-testing.md](crc-testing.md).
 
 ## Do not use laptop `make run` / `go run` against Cluster Bot BYOI
 
 BYOI hosts are `*.svc.cluster.local`. A controller running on your laptop
-**cannot** resolve or TCP-probe them — DatabaseReady / CacheReady / KafkaReady
+**cannot** resolve or TCP-probe them — DatabaseReady / CacheReady
 stay False forever.
 
 Use **`./scripts/deploy-incluster.sh`** so the manager runs inside the cluster.
@@ -22,7 +22,7 @@ Use **`./scripts/deploy-incluster.sh`** so the manager runs inside the cluster.
 `make run` is for CRC / local kubeconfig when dependencies are reachable from
 the host.
 
-## Happy path (Redpanda — no AMQ Streams)
+## Happy path
 
 One-shot infra + secrets + smoke CR (does **not** install the operator image):
 
@@ -56,18 +56,16 @@ export NAMESPACE=cost-byoi INFRA_NAMESPACE=cost-byoi-infra
 # 1) CRDs + AllNamespaces RBAC
 ./scripts/deploy-dev.sh "$NAMESPACE"   # alias: ./scripts/deploy-crc.sh
 
-# 2) BYOI infra (Postgres, Valkey, MinIO) + lightweight Redpanda
+# 2) BYOI infra (Postgres, Valkey, MinIO)
 oc get ns "$INFRA_NAMESPACE" >/dev/null 2>&1 || oc create ns "$INFRA_NAMESPACE"
 oc adm policy add-scc-to-user anyuid -z byoi-infra -n "$INFRA_NAMESPACE" 2>/dev/null || true
 kubectl apply -k config/samples/byoi/infra
-kubectl apply -f config/samples/byoi/infra/kafka.yaml
 kubectl -n "$INFRA_NAMESPACE" rollout status deploy/postgresql --timeout=300s
 kubectl -n "$INFRA_NAMESPACE" rollout status deploy/valkey --timeout=180s
 kubectl -n "$INFRA_NAMESPACE" rollout status deploy/minio --timeout=180s
-kubectl -n "$INFRA_NAMESPACE" rollout status deploy/kafka --timeout=180s
 kubectl -n "$INFRA_NAMESPACE" wait --for=condition=complete job/minio-init --timeout=180s
 
-# 3) App Secrets + smoke CR (Redpanda bootstrapServers already set)
+# 3) App Secrets + smoke CR
 kubectl apply -f config/samples/byoi/app/secrets.yaml
 # Patch clusterDomain to your apps.* domain:
 DOMAIN=$(oc get ingress.config.openshift.io cluster -o jsonpath='{.spec.domain}')
@@ -78,14 +76,10 @@ sed "s/apps.cluster.example.com/${DOMAIN}/" \
 IMG="$IMG" ./scripts/deploy-incluster.sh "$NAMESPACE"
 ```
 
-If you already have AMQ Streams Kafka, point
-`spec.kafka.bootstrapServers` at that bootstrap (see the default
-`costmanagementserviceconfig.yaml`) instead of Redpanda.
-
 ## Stage checklist
 
 **Checkpoint (before Keycloak):** `SchemaUpToDate=True` and
-`CoreServicesReady=True` (RBAC API, Koku API, Masu, Listener). This is an
+`CoreServicesReady=True` (RBAC API, Koku API, Masu). This is an
 intermediate signal only: `Available` stays `False`
 (`OAuthClientSecretMissing`, same as `UIReady`) and `status.phase` stays
 **`Progressing`** — `reconcileEdge` requeues until the UI OAuth Secret exists.
@@ -97,11 +91,11 @@ full BYOI→UI flow: [demo-preprod.sh.md](demo-preprod.sh.md)).
 
 | Stage | How to verify | OK if still False? |
 |-------|---------------|--------------------|
-| **Infra Ready** | `oc -n cost-byoi-infra get deploy` — postgresql, valkey, minio, kafka (Redpanda) Ready; minio-init Job Complete | — |
+| **Infra Ready** | `oc -n cost-byoi-infra get deploy` — postgresql, valkey, minio Ready; minio-init Job Complete | — |
 | **CR applied** | `oc -n cost-byoi get cmsc` shows the CR | — |
 | **Operator reconciling** | `deploy/koku-service-operator` 1/1; logs show reconcile; phase usually Progressing | — |
 | **Discovery / storage** | `DiscoveryComplete`, `StorageReady` True | Rarely OK False — fix S3 secret / endpoint |
-| **DB / cache / kafka** | `DatabaseReady`, `CacheReady`, `KafkaReady` True | Must be True for migrations |
+| **DB / cache** | `DatabaseReady`, `CacheReady` True | Must be True for migrations |
 | **Schema** | `SchemaUpToDate` True | Must become True for app Deployments |
 | **Core services** | `CoreServicesReady=True` (`CoreServicesAvailable`) + core Deployments Ready | Checkpoint only — not product-available |
 | **Auth / UI** | `AuthenticationReady`, `UIReady` | Only until Keycloak + OAuth mirror are set up — required for `Available` |
@@ -137,9 +131,9 @@ NAMESPACE=cost-onprem IMG=quay.io/project-koku/koku-service-operator:v0.0.1 make
 | Script | Role |
 |--------|------|
 | `scripts/deploy-dev.sh` | CRDs + AllNamespaces RBAC (+ `deploy-crc.sh` alias) |
-| `scripts/clusterbot-smoke.sh` | Redpanda BYOI infra + secrets + smoke CR |
+| `scripts/clusterbot-smoke.sh` | BYOI infra + secrets + smoke CR |
 | `scripts/deploy-incluster.sh` | In-cluster manager + webhook TLS mount |
-| `scripts/deploy-byoi.sh` | Full lab deps (AMQ Streams + Keycloak) |
+| `scripts/deploy-byoi.sh` | Full lab deps (infra + Keycloak) |
 
 ## Tear down
 
@@ -161,7 +155,6 @@ if [ -n "$remaining" ]; then
   exit 1
 fi
 oc delete ns cost-byoi cost-byoi-infra --ignore-not-found
-# If you used AMQ Streams / Keycloak instead of the smoke path:
-#   ./config/samples/byoi/deploy-kafka.sh cleanup
+# If you deployed Keycloak instead of the smoke path:
 #   ./scripts/deploy-rhbk.sh cleanup
 ```

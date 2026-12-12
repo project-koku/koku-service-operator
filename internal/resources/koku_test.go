@@ -264,26 +264,8 @@ func TestKokuAPIDeployment_ExplicitZeroReplicas(t *testing.T) {
 		t.Errorf("replicas = %v, want 0", d.Spec.Replicas)
 	}
 	cfg.Spec.CostManagement.API.Replicas = nil
-	if d := KokuAPIDeployment(cfg); *d.Spec.Replicas != 1 {
-		t.Errorf("nil replicas = %d, want 1", *d.Spec.Replicas)
-	}
-}
-
-func TestListenerDeployment_ProfileReplicas(t *testing.T) {
-	for _, tc := range []struct {
-		profile  costv1alpha1.Profile
-		explicit *int32
-		want     int32
-	}{
-		{costv1alpha1.ProfileSmall, nil, 2},
-		{costv1alpha1.ProfileLarge, nil, 3},
-		{costv1alpha1.ProfileSmall, ptr.To[int32](5), 5},
-	} {
-		cfg := replicasCfg(tc.profile)
-		cfg.Spec.CostManagement.Listener.Replicas = tc.explicit
-		d := ListenerDeployment(cfg)
-		if *d.Spec.Replicas != tc.want {
-			t.Errorf("profile %q explicit %v: replicas = %d, want %d", tc.profile, tc.explicit, *d.Spec.Replicas, tc.want)
-		}
+	// The profile's one replica plus one for report uploads.
+	if d := KokuAPIDeployment(cfg); *d.Spec.Replicas != 2 {
+		t.Errorf("nil replicas = %d, want 2", *d.Spec.Replicas)
 	}
 }

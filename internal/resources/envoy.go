@@ -243,7 +243,7 @@ func EnvoyDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Depl
 }
 
 // envoyVolumes builds the volume list for the Envoy Deployment.
-// User CA secrets (Keycloak, Kafka, cache, object storage) are projected at
+// User CA secrets (Keycloak, cache, object storage) are projected at
 // /ca-extra so CACombineInitContainer merges them into the bundle Envoy uses
 // for JWKS TLS verification.
 func envoyVolumes(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.Volume {
@@ -376,6 +376,12 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	}
 
 	knobs := ProfileKnobsFor(cfg)
+	timeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout)
+	perTryTimeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressPerTryTimeout, knobs.EnvoyIngressPerTryTimeout)
+	// Uploads use the Koku API cluster with the upload timeouts. The readiness
+	// path reaches the API's probe server.
+	uploadRoute := fmt.Sprintf(kokuUploadEnvoyRoute, kokuUploadPath, timeout, perTryTimeout)
+
 	replacer := strings.NewReplacer(
 		"__HTTP_PORT__", strconv.Itoa(int(envoyHTTPPort)),
 		"__ADMIN_PORT__", strconv.Itoa(int(envoyAdminPort)),
@@ -384,9 +390,9 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 		"__JWKS_URI__", jwks,
 		"__LUA__", indentLua(envoyLuaFilter),
 		"__KOKU_HOST__", serviceFQDN(NameKokuAPI(cfg), ns),
-		"__INGRESS_TIMEOUT__", envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout),
-		"__INGRESS_PER_TRY_TIMEOUT__", envoyDuration(cfg.Spec.Auth.Envoy.IngressPerTryTimeout, knobs.EnvoyIngressPerTryTimeout),
-		"__INGRESS_HOST__", serviceFQDN(NameIngress(cfg), ns),
+		"__KOKU_UPLOAD_ROUTE__", uploadRoute,
+		"__KOKU_HEALTH_PORT__", strconv.Itoa(int(kokuAPIHealthPort)),
+		"__UPLOAD_READY_PATH__", kokuUploadHealthPath,
 		"__RBAC_HOST__", serviceFQDN(NameRBACAPI(cfg), ns),
 		"__KC_HOST__", kcHost,
 		"__KC_PORT__", strconv.Itoa(int(kcPort)),
@@ -394,6 +400,23 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	)
 	return replacer.Replace(envoyYAMLTemplate)
 }
+
+// The route timeout starts only after Envoy has received the request body.
+// max_stream_duration bounds the whole upload, so a slow client cannot hold a
+// shared Koku API thread longer than the upload timeout, and the API pod's
+// termination grace period covers every upload in flight.
+const kokuUploadEnvoyRoute = `              - match:
+                  path: "%[1]s"
+                route:
+                  cluster: koku-api-backend
+                  timeout: %[2]s
+                  max_stream_duration:
+                    max_stream_duration: %[2]s
+                  retry_policy:
+                    retry_on: 5xx,reset,connect-failure,refused-stream
+                    num_retries: 2
+                    per_try_timeout: %[3]s
+`
 
 func indentLua(s string) string {
 	lines := strings.Split(s, "\n")
@@ -458,19 +481,10 @@ const envoyYAMLTemplate = `static_resources:
               - match:
                   path: "/api/ingress/ready"
                 route:
-                  cluster: ingress-backend
+                  cluster: koku-api-health
                   timeout: 10s
-                  prefix_rewrite: "/"
-              - match:
-                  prefix: "/api/ingress/"
-                route:
-                  cluster: ingress-backend
-                  timeout: __INGRESS_TIMEOUT__
-                  retry_policy:
-                    retry_on: 5xx,reset,connect-failure,refused-stream
-                    num_retries: 2
-                    per_try_timeout: __INGRESS_PER_TRY_TIMEOUT__
-          http_filters:
+                  prefix_rewrite: "__UPLOAD_READY_PATH__"
+__KOKU_UPLOAD_ROUTE__          http_filters:
           - name: envoy.filters.http.jwt_authn
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
@@ -514,18 +528,18 @@ __LUA__
               socket_address:
                 address: __KOKU_HOST__
                 port_value: 8000
-  - name: ingress-backend
+  - name: koku-api-health
     connect_timeout: 5s
     type: STRICT_DNS
     load_assignment:
-      cluster_name: ingress-backend
+      cluster_name: koku-api-health
       endpoints:
       - lb_endpoints:
         - endpoint:
             address:
               socket_address:
-                address: __INGRESS_HOST__
-                port_value: 8080
+                address: __KOKU_HOST__
+                port_value: __KOKU_HEALTH_PORT__
   - name: rbac-api-backend
     connect_timeout: 5s
     type: STRICT_DNS

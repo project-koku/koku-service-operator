@@ -25,7 +25,6 @@ patch_operator_dockerfile() {
 # Optional workload image overrides (used by `demo-preprod.sh --crc` for arm64;
 # unset on the amd64/clusterbot path, so the rendered CR is byte-identical there):
 #   DEMO_KOKU_IMAGE / DEMO_KOKU_TAG              koku api + masu
-#   DEMO_INGRESS_IMAGE / DEMO_INGRESS_TAG        ingress
 #   DEMO_UI_IMAGE / DEMO_UI_TAG                  koku-ui-onprem
 
 render_preprod_cr() {
@@ -70,10 +69,8 @@ text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer
 # config/samples/byoi/app/costmanagementserviceconfig.yaml; when the matching
 # env var is empty the line is left untouched (amd64 path renders unchanged).
 _overrides = [
-    ("DEMO_KOKU_IMAGE",       "repository: quay.io/project-koku/koku"),
-    ("DEMO_KOKU_TAG",         'tag: "422f758"'),
-    ("DEMO_INGRESS_IMAGE",    "repository: quay.io/iop/ingress"),
-    ("DEMO_INGRESS_TAG",      'tag: "sha-6dde23d"'),
+    ("DEMO_KOKU_IMAGE",       "repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku"),
+    ("DEMO_KOKU_TAG",         'tag: "2353b161432088ddd109382e944d8d8f05d3fa16"'),
     ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
     ("DEMO_UI_TAG",           'tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"'),
 ]
@@ -568,7 +565,7 @@ import json, sys
 d = json.load(sys.stdin)
 conds = {c["type"]: c for c in d.get("status", {}).get("conditions", [])}
 positive = ["Available", "UIReady", "DiscoveryComplete", "DatabaseReady",
-            "CacheReady", "KafkaReady", "StorageReady", "AuthenticationReady",
+            "CacheReady", "StorageReady", "AuthenticationReady",
             "SchemaUpToDate", "RBACReady", "IngressReady", "GatewayReady"]
 negative = ["Progressing", "Degraded"]
 fails = 0
