@@ -1,15 +1,19 @@
 # Red Hat (Konflux) release of the bundle, applied by the prepare-bundle task
-# in .tekton/bundle-build-pipeline.yaml. Konflux nudges keep the operator
-# digest current. Every pullspec must be registry.redhat.io pinned by digest;
-# operand keys match internal/release/images.json.
+# in .tekton/bundle-build-pipeline.yaml. Operands must be registry.redhat.io
+# pinned by digest; keys match internal/release/images.json.
 # See docs/development/olm-bundle-testing.md.
 # OLM package for the Red Hat catalog (upstream: koku-service-operator).
 package: costmanagement-service-operator
-operator: registry.redhat.io/costmanagement/costmanagement-service-rhel9-operator@sha256:542f98c965c6aedc367e3cc09aa2f1288cb6616e21f20d6e6e62bcfe940329e5
+# Konflux operator build; nudge PRs bump this digest after each operator push,
+# so the bundle ships the operator from the same snapshot.
+operator: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/costmanagement-service-operator@sha256:3f67d20ed6b1aab45810c78fd7114847b61990dc65ee561cd8673b18a3e0953d
+# Release repository for the operator (RPA mapping); the CSV references this
+# repository at the digest above, and the image name label must match it.
+operatorRepository: registry.redhat.io/costmanagement/costmanagement-service-rhel9-operator
 operands:
   gateway: registry.redhat.io/openshift-service-mesh/proxyv2-rhel9@sha256:f342f06f4ebdbad82d5bcd8c287f0edaf627703442dbda7238adde13349bb893
   ingress: registry.redhat.io/costmanagement/costmanagement-ingress-rhel9@sha256:58bcb61c40b0c1b44f613608ec30d857b1d5e4c633b6982a83fdb6064b79d941
-  koku: registry.redhat.io/costmanagement/costmanagement-server-rhel9@sha256:035b462c7b6f5d865b0a0f12be9327af00a5b78b032d2bde1391d515133affc4
+  koku: registry.redhat.io/costmanagement/costmanagement-server-rhel9@sha256:9bf8a93a2a1c8588844ed2befe5d51351bb1b5b247bc07d6f14d2fb0193f751f
   oauthProxy: registry.redhat.io/rhceph/oauth2-proxy-rhel9@sha256:7c8fbbdcaecad706ca8a995b4e90cc8a83c06f39a9077550752a36bfb0c44888
   ui: registry.redhat.io/costmanagement/costmanagement-ui-rhel10@sha256:ca8eb7532c0f628cb68d1d29f62b5b4bdf286a8af4a1ae75e697ab06ead51203
 annotations:
