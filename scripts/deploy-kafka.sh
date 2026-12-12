@@ -8,11 +8,11 @@
 # architecture) with persistent JBOD storage. ZooKeeper is not used — Kafka 4.1
 # operates exclusively in KRaft mode.
 #
-# PREREQUISITE: This script should be run BEFORE install-cmsc.sh
+# Run this script before deploying the operator and its CostManagementServiceConfig.
 #
 # Typical workflow:
 #   1. ./deploy-kafka.sh            # Deploy Kafka infrastructure (this script)
-#   2. ./install-cmsc.sh           # Deploy the Cost Management Service configuration
+#   2. ./deploy-test-operator.sh    # Deploy the operator and the CostManagementServiceConfig
 #
 # Environment Variables:
 #   LOG_LEVEL - Control output verbosity (ERROR|WARN|INFO|DEBUG, default: WARN)
@@ -26,7 +26,7 @@
 
 set -e  # Exit on any error
 
-INSTALL_CMSC_CMD="$(dirname "${BASH_SOURCE[0]}")/install-cmsc.sh"
+DEPLOY_OPERATOR_CMD="$(dirname "${BASH_SOURCE[0]}")/deploy-test-operator.sh"
 
 # Color codes for output
 RED='\033[0;31m'
@@ -573,9 +573,7 @@ create_kafka_topics() {
     echo_info "Creating Kafka topics with replication factor: $replication_factor"
 
     local required_topics=(
-        "hccm.ros.events:3:$replication_factor"
         "platform.sources.event-stream:3:$replication_factor"
-        "rosocp.kruize.recommendations:3:$replication_factor"
         "platform.upload.announce:3:$replication_factor"
         "platform.payload-status:3:$replication_factor"
     )
@@ -746,7 +744,7 @@ display_summary() {
     echo ""
     echo_info "Next Steps:"
     echo_info "  1. (Optional) Verify Kafka cluster: kubectl get kafka $KAFKA_CLUSTER_NAME -n $KAFKA_NAMESPACE"
-    echo_info "  2. Deploy Cost Management Service configuration: ${INSTALL_CMSC_CMD}"
+    echo_info "  2. Deploy the operator and the CostManagementServiceConfig: ${DEPLOY_OPERATOR_CMD}"
     echo ""
 }
 

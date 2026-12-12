@@ -439,8 +439,8 @@ helm upgrade --install cost-onprem ./cost-onprem \
   -f cost-onprem/values-medium.yaml \
   --wait
 
-# Via deploy script
-./scripts/deploy-test-cost-onprem.sh --namespace cost-onprem --sizing-profile medium
+# Operator: set spec.profile on the CostManagementServiceConfig
+oc -n cost-onprem patch cmsc <name> --type merge -p '{"spec":{"profile":"medium"}}'
 ```
 
 **Small validated** with `--skip-profile-config --listener-cpu none` (pure

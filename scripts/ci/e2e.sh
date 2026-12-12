@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Prow / Cluster Bot: BYOI + CMSC Ready + pytest against an already-installed
 # operator. Does NOT install the operator (OLM `install` step or
-# scripts/deploy-incluster.sh must have already run). Does NOT call Helm
-# (scripts/install-cmsc.sh is the chart installer — never use it here).
+# scripts/deploy-incluster.sh must have already run).
 #
 # Usage (from operator repo root, operator already installed):
 #   KUBE_CONTEXT=<context> NAMESPACE=cost-onprem CR_NAME=cost-onprem \
