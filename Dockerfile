@@ -52,9 +52,10 @@ ENV CGO_ENABLED=0 \
 ARG TARGETOS
 ARG TARGETARCH
 ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
-# rbac-mini main after PR #23 (service-account group membership for on-prem
-# User Access and the reporting group bootstrap migration).
-ARG RBAC_MINI_REF=ece93ac38bb2e5d0cff865154a6e2cc48042745b
+# rbac-mini PR #24 head: service-account group membership (PR #23), upstream
+# membership parity, and principal type matching the identity type. Repin to
+# the merged main commit before this change merges.
+ARG RBAC_MINI_REF=00416ea9390be3e1285440a2a928aa9c2429a792
 
 # Makefile always creates rbac-mini-src/ (local tree or .gitkeep placeholder).
 # Local tree has go.mod → build that. Otherwise fetch the exact pin into a fresh directory.

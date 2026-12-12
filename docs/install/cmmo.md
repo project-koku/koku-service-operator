@@ -35,18 +35,26 @@ number and an accepted audience.
    `./scripts/deploy-rhbk.sh` adds the mapper to the CMMO client when
    `CMMO_TYPED_IDENTITY=1`.
 2. **RBAC principal.** The gateway forwards these tokens as a `ServiceAccount`
-   identity named `service-account-<client-id>`. Create that principal in RBAC
-   Mini and grant it **Sources administrator** through the system group
-   *Cost Management reporting service accounts*:
+   identity named `service-account-<client-id>`. List the client under
+   `spec.rbac.reportingClients`, with the `org_id` and `account_number` its
+   tokens carry:
 
-   ```bash
-   oc exec -n <namespace> deploy/<cr-name>-rbac-api -c rbac-api -- \
-     /usr/local/bin/rbac-mini bootstrap --org <org_id> --account <account_number> \
-     --users service-account-<client-id>
+   ```yaml
+   spec:
+     rbac:
+       reportingClients:
+         - clientId: cost-management-operator
+           orgId: "1234567"
+           accountNumber: "7890123"
    ```
 
-   The command is idempotent. Use the same `org_id` and `account_number` the
-   client's tokens carry.
+   The operator runs `rbac-mini bootstrap` in the `<cr-name>-rbac-bootstrap` Job
+   once the RBAC API is ready, and again whenever the list changes. The Job
+   creates the principal and grants it **Sources administrator** through the
+   system group *Cost Management reporting service accounts*. A failed Job sets
+   `RBACReady=False` with reason `ReportingClientBootstrapFailed` and stays in
+   place for its logs; it does not block the rest of the install. Removing an
+   entry does not delete the principal or its group membership.
 3. **Additional roles (optional).** In **User Access → Groups**, open a regular
    group that carries the roles, select its **Service accounts** tab and add the
    client. Removing it from that group revokes those roles after Koku's RBAC
@@ -68,6 +76,10 @@ keep the client's cached grants separate from every other identity; neither valu
 is checked against a stored registration. Any token the gateway accepts with the
 mapper and the same `azp` therefore receives the same grants. That is why the
 mapper belongs only on confidential reporting clients.
+
+RBAC Mini resolves a `ServiceAccount` identity only to a service-account
+principal and a `User` identity only to a user principal, so a person whose
+username matches the client's principal name does not receive its grants.
 
 To stop a client, disable it in Keycloak. That stops new tokens; tokens already
 issued stay valid until they expire.

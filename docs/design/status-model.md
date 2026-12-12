@@ -89,7 +89,7 @@ The table says which stages wait or block, and on what.
 | 2 | `reconcileSharedConfig` | — | API errors only | — |
 | 3 | `dependencyValidationPhases` | `DatabaseReady`, `CacheReady`, `KafkaReady`, `StorageReady`, `AuthenticationReady` (the latter three non-blocking); external DB/cache failures set `Available=False/DependencyNotReady`, `Degraded=True/DependencyUnreachable`, `Phase=Degraded` | external DB/cache unreachable or its Secret invalid; requeue 30 s | `DependencyFailed` (Warning, on the transition to False); `InfrastructureReady` (once DB and cache become ready) |
 | 4 | `reconcileMigration` (skipped by upgrade rollout/rollback) | `SchemaUpToDate`, `UpgradeFailed=False/MigrationComplete`, `RecoveryRequired=False/MigrationComplete`, `Degraded=False/MigrationSucceeded` (preserves `DeploymentNotReady`); first-install failure sets `RecoveryRequired=True/SchemaStateUnknown` | Job running (wait); Job failed or migration image missing (`Stop`, `Phase=Degraded`) | `MigrationStarted`, `MigrationsComplete`, `MigrationFailed` + `UpgradeFailed` (Warning) |
-| 5 | `reconcileCoreServices` | `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu` / `WaitingForListener`, then `WaitingForComponents` | RBAC API or a core Deployment not ready | — |
+| 5 | `reconcileCoreServices` | `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu` / `WaitingForListener`, then `WaitingForComponents`. Once the RBAC API is ready, the reporting-client bootstrap Job runs beside the rollout; a failed Job sets `RBACReady=False/ReportingClientBootstrapFailed` without blocking | RBAC API or a core Deployment not ready | `ReportingClientBootstrapStarted`; `ReportingClientBootstrapFailed` (Warning, once per failure) |
 | 6 | `reconcileWorkers` | `IngressReady`; `Available=False/WaitingForIngress` | Ingress not ready | — |
 | 7 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy or its Route not ready; UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
 | 8 | `reconcileMonitoring` | — | API errors only | — |
@@ -226,7 +226,7 @@ the rejection condition or emitting success Events on each pass.
 | `SchemaUpToDate` | migration, upgrade | `MigrationComplete`, `SourceRestored` | `MigrationPending`, `MigrationRunning`, `MigrationFailed`, `ImageNotSet` |
 | `UpgradeFailed` | migration, upgrade | `MigrationFailed`, `UpgradeFailed` | `MigrationComplete`, `UpgradeComplete` |
 | `RecoveryRequired` | migration, upgrade | `SchemaStateUnknown` (first install), `RecoveryRequired` (upgrade) | `MigrationComplete`, `SourceRestored`, `UpgradeComplete` |
-| `RBACReady` | core | `RBACAvailable` | `WaitingForRBAC` |
+| `RBACReady` | core | `RBACAvailable` | `WaitingForRBAC`, `ReportingClientBootstrapFailed` |
 | `CoreServicesReady` | core | `CoreServicesAvailable` | mirrors the blocking core wait reason, `WaitingForRBAC` |
 | `IngressReady` | workers | `IngressReady` | `WaitingForIngress` |
 | `GatewayReady` | edge | `GatewayReady` | `WaitingForGateway`, `ClusterDomainPending`, `RouteNotAdmitted` |
