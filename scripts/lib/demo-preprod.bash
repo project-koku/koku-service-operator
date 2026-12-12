@@ -1254,6 +1254,93 @@ oauth_mirror_needed() {
   [[ "$keycloak_skipped" != "1" ]]
 }
 
+# Enable spec.rbac.keycloakSync in a rendered CR when deploy-rhbk.sh has
+# mirrored the sync client Secret into the app namespace. Without the sync,
+# realm users (the demo admin included) never become RBAC principals, so even
+# an org admin gets no Cost Management permissions. Leaves a CR that already
+# configures keycloakSync unchanged. Prints one line: "enabled (<secret>)" or
+# "skipped: <reason>".
+add_keycloak_sync() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local cr_file="${2:?CR file}"
+  local namespace="${3:?namespace}"
+  local secret="${4:-keycloak-client-secret-rbac-sync}"
+  if [[ ! "$secret" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]]; then
+    echo "error: invalid Secret name for the Keycloak sync client: ${secret}" >&2
+    return 1
+  fi
+  if ! "$kubectl" -n "$namespace" get secret "$secret" >/dev/null 2>&1; then
+    echo "skipped: no Secret ${namespace}/${secret} (deploy-rhbk.sh creates it)"
+    return 0
+  fi
+  python3 - "$cr_file" "$secret" <<'PY'
+import sys
+from pathlib import Path
+
+path, secret = sys.argv[1:3]
+text = Path(path).read_text()
+if "keycloakSync:" in text:
+    print("skipped: the CR already configures spec.rbac.keycloakSync")
+    sys.exit(0)
+anchor = "\n  rbac:\n"
+if text.count(anchor) != 1:
+    print("error: expected exactly one spec.rbac block in the rendered CR", file=sys.stderr)
+    sys.exit(1)
+block = (
+    "    keycloakSync:\n"
+    "      enabled: true\n"
+    "      clientSecretRef:\n"
+    f"        name: {secret}\n"
+    "        key: CLIENT_SECRET\n"
+)
+Path(path).write_text(text.replace(anchor, anchor + block, 1))
+print(f"enabled ({secret})")
+PY
+}
+
+# Run one Keycloak principal sync now instead of waiting for the CronJob's
+# first scheduled run (up to 15 minutes), so the realm users exist as RBAC
+# principals before the tenant smoke check. Skips when the CronJob is absent
+# (keycloakSync disabled). Prints "completed (<job>)" or "skipped: <reason>";
+# returns 1 when the Job fails or does not finish within the timeout.
+run_keycloak_sync_once() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace}"
+  local cr_name="${3:?CR name}"
+  local timeout="${4:-300}"
+  local cronjob="${cr_name}-rbac-keycloak-sync"
+  local job state deadline
+  if ! "$kubectl" -n "$namespace" get cronjob "$cronjob" >/dev/null 2>&1; then
+    echo "skipped: no CronJob ${namespace}/${cronjob} (spec.rbac.keycloakSync is disabled)"
+    return 0
+  fi
+  # Job names are DNS labels (63 characters); keep room for the suffix.
+  job="${cronjob:0:46}-demo-$(date +%s)"
+  if ! "$kubectl" -n "$namespace" create job "$job" --from="cronjob/${cronjob}" >/dev/null; then
+    echo "error: could not start a Job from CronJob ${namespace}/${cronjob}" >&2
+    return 1
+  fi
+  deadline=$((SECONDS + timeout))
+  while (( SECONDS < deadline )); do
+    state="$("$kubectl" -n "$namespace" get job "$job" \
+      -o jsonpath='{.status.conditions[?(@.status=="True")].type}' 2>/dev/null)" || state=""
+    case " ${state} " in
+      *" Complete "*)
+        echo "completed (${job})"
+        return 0
+        ;;
+      *" Failed "*)
+        echo "error: Keycloak principal sync Job ${namespace}/${job} failed" >&2
+        "$kubectl" -n "$namespace" logs "job/${job}" --all-containers --tail=20 >&2 2>/dev/null || true
+        return 1
+        ;;
+    esac
+    sleep "${DEMO_SYNC_POLL_SECONDS:-5}"
+  done
+  echo "error: Keycloak principal sync Job ${namespace}/${job} did not finish within ${timeout}s" >&2
+  return 1
+}
+
 # List the realm's CMMO client under spec.rbac.reportingClients of a rendered CR,
 # so the operator bootstraps its service-account principal. deploy-rhbk.sh adds
 # the rh_service_account mapper to that client unless CMMO_TYPED_IDENTITY=0, and

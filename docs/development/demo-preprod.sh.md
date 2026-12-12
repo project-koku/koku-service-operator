@@ -158,6 +158,14 @@ later reports `Unauthorized`.
   `DEMO_ACCOUNT_NUMBER` (defaults `1234567` / `7890123`, matching the default
   RHBK realm); set them to the first `orgAdmin` user's values when a custom
   RHBK values file is used.
+- **Keycloak principal sync**: when `deploy-rhbk.sh` has mirrored the sync
+  client Secret (`keycloak-client-secret-rbac-sync`) into the app namespace,
+  the rendered CR enables `spec.rbac.keycloakSync`. Before the tenant
+  bootstrap, the installer runs one sync Job from the CronJob and waits for it,
+  so the realm users, including `admin`, exist as RBAC principals before the
+  smoke check. Without a principal, RBAC grants an org admin no Cost
+  Management permissions and the smoke check fails with 403. A user-supplied
+  CR (`--cr-file`) is applied unchanged.
 - A **reporting client** for the cost management metrics operator (CMMO).
   The realm's `cost-management-operator` client carries the
   `rh_service_account` mapper, so its tokens reach Koku as a `ServiceAccount`

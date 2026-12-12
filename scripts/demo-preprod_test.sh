@@ -1731,6 +1731,100 @@ assert_eq "$db3_rc" "1" "credentials present + foreign postgres refuses the wipe
 assert_contains "$db3" "not demo-owned" "refusal names the ownership mismatch"
 rm -rf "$td2"
 
+# --- Keycloak principal sync: CR wiring and the one-off run --------------------
+ksdir="$(mktemp -d)"
+# Stub oc: a Secret and a CronJob exist when their marker files do; a created
+# Job reports the condition in ${ksdir}/job-state (empty = still running).
+cat >"${ksdir}/oc" <<EOF
+#!/bin/bash
+args="\$*"
+case "\$args" in
+  *"get secret "*) [[ -f "${ksdir}/has-secret" ]]; exit \$? ;;
+  *"get cronjob "*) [[ -f "${ksdir}/has-cronjob" ]]; exit \$? ;;
+  *"create job "*) echo "\$args" >>"${ksdir}/created"; exit 0 ;;
+  *"get job "*) cat "${ksdir}/job-state" 2>/dev/null; exit 0 ;;
+  *" logs "*) echo "sync log line"; exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "${ksdir}/oc"
+cat >"${ksdir}/cr.yaml" <<'EOF'
+spec:
+  rbac:
+    api:
+      replicas: 1
+  ui:
+    enabled: true
+EOF
+cp "${ksdir}/cr.yaml" "${ksdir}/cr.orig"
+
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.yaml" cost-demo)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "0" "missing sync Secret is not an error"
+assert_contains "$ks_out" "skipped: no Secret cost-demo/keycloak-client-secret-rbac-sync" "skip names the Secret"
+assert_eq "$(cat "${ksdir}/cr.yaml")" "$(cat "${ksdir}/cr.orig")" "CR unchanged without the Secret"
+
+touch "${ksdir}/has-secret"
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.yaml" cost-demo)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "0" "sync enabled when the Secret exists"
+assert_eq "$ks_out" "enabled (keycloak-client-secret-rbac-sync)" "reports the enabled Secret"
+expected_cr="$(cat <<'EOF'
+spec:
+  rbac:
+    keycloakSync:
+      enabled: true
+      clientSecretRef:
+        name: keycloak-client-secret-rbac-sync
+        key: CLIENT_SECRET
+    api:
+      replicas: 1
+  ui:
+    enabled: true
+EOF
+)"
+assert_eq "$(cat "${ksdir}/cr.yaml")" "$expected_cr" "keycloakSync block lands under spec.rbac; siblings kept"
+
+cp "${ksdir}/cr.yaml" "${ksdir}/cr.enabled"
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.yaml" cost-demo)"
+assert_contains "$ks_out" "skipped: the CR already configures" "second run is a no-op"
+assert_eq "$(cat "${ksdir}/cr.yaml")" "$(cat "${ksdir}/cr.enabled")" "no duplicate keycloakSync block"
+
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.orig" cost-demo 'bad name;x' 2>&1)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "1" "invalid Secret name rejected"
+assert_contains "$ks_out" "invalid Secret name" "rejection names the problem"
+
+run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "0" "no CronJob is not an error"
+assert_contains "$run_out" "skipped: no CronJob cost-demo/cost-management-rbac-keycloak-sync" "skip names the CronJob"
+assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no Job created without the CronJob"
+
+touch "${ksdir}/has-cronjob"
+echo "Complete" >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 5)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "0" "completed sync Job succeeds"
+assert_contains "$run_out" "completed (cost-management-rbac-keycloak-sync-demo-" "reports the Job"
+assert_contains "$(cat "${ksdir}/created")" "--from=cronjob/cost-management-rbac-keycloak-sync" "Job created from the CronJob"
+
+echo "SuccessCriteriaMet Failed" >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 5 2>&1)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "1" "failed sync Job fails the run"
+assert_contains "$run_out" "failed" "failure is reported"
+assert_contains "$run_out" "sync log line" "failure shows the Job log"
+
+: >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 1 2>&1)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "1" "unfinished sync Job times out"
+assert_contains "$run_out" "did not finish within 1s" "timeout is reported"
+
+long_name="cr-name-that-is-long-enough-to-overflow-a-dns-label"
+: >"${ksdir}/created"; echo "Complete" >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo "$long_name" 5)"
+job_name="${run_out#completed (}"; job_name="${job_name%)}"
+if (( ${#job_name} > 63 )); then
+  echo "FAIL: sync Job name exceeds 63 characters: ${job_name}" >&2
+  fail=1
+fi
+rm -rf "${ksdir}"
+
 
 # --- reporting client: listed in the rendered CR when the CRD supports it ---
 tdrc="$(mktemp -d)"
