@@ -1,0 +1,18 @@
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Release
+metadata:
+  labels:
+    release.appstudio.openshift.io/author: "rh-ee-dnakabaa"
+  namespace: cost-mgmt-dev-tenant
+  name: koku-onprem-20261209-120348-000-prod-1
+spec:
+  releasePlan: koku-onprem-prod
+  snapshot: koku-onprem-20261209-120348-000
+  data:
+    releaseNotes:
+      type: RHEA
+      topic: "Cost Management Backend image koku-onprem-20261209-120348-000 release."
+      references:
+        - https://access.redhat.com/articles/7148128
+        - https://docs.redhat.com/en/documentation/cost_management_service/1-latest/html/getting_started_with_cost_management/steps-to-cost-management
