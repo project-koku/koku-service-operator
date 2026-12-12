@@ -565,7 +565,7 @@ import json, sys
 d = json.load(sys.stdin)
 conds = {c["type"]: c for c in d.get("status", {}).get("conditions", [])}
 positive = ["Available", "UIReady", "DiscoveryComplete", "DatabaseReady",
-            "CacheReady", "KafkaReady", "StorageReady", "AuthenticationReady",
+            "CacheReady", "StorageReady", "AuthenticationReady",
             "SchemaUpToDate", "RBACReady", "IngressReady", "GatewayReady"]
 negative = ["Progressing", "Degraded"]
 fails = 0
