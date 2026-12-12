@@ -912,7 +912,14 @@ delete_keycloak_realm() {
   local user pass host
   user="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.username}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   pass="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null)" || true
-  host="$("$kubectl" get route keycloak -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null)" || true
+  # KEYCLOAK_ADMIN_VIA=port-forward (as in deploy-rhbk.sh) reaches the Admin
+  # API through keycloak-service, for hosts that cannot resolve the apps Route.
+  local via="${KEYCLOAK_ADMIN_VIA:-route}"
+  if [[ "$via" == "port-forward" ]]; then
+    host="keycloak-service"
+  else
+    host="$("$kubectl" get route keycloak -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null)" || true
+  fi
   local remaining_import
   "$kubectl" -n "$ns" delete keycloakrealmimport kubernetes-realm --ignore-not-found --wait=true --timeout=180s || return 1
   if ! remaining_import="$("$kubectl" -n "$ns" get keycloakrealmimport kubernetes-realm --ignore-not-found -o name)"; then
@@ -939,8 +946,23 @@ delete_keycloak_realm() {
   fi
   echo "  deleting Keycloak realm '${realm}'…"
   local tls=(-k)
-  local ca=""
-  if [[ "${RHBK_INSECURE_TLS:-0}" != "1" ]]; then
+  local ca="" base="https://${host}" pf_pid=""
+  if [[ "$via" == "port-forward" ]]; then
+    local port="${KEYCLOAK_ADMIN_LOCAL_PORT:-18080}" waited=0
+    "$kubectl" -n "$ns" port-forward svc/keycloak-service "${port}:8080" >/dev/null 2>&1 &
+    pf_pid=$!
+    until curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/" 2>/dev/null; do
+      if (( waited >= 20 )) || ! kill -0 "$pf_pid" 2>/dev/null; then
+        kill "$pf_pid" 2>/dev/null || true
+        echo "error: port-forward to ${ns}/svc/keycloak-service failed (realm ${realm} NOT deleted)" >&2
+        return 1
+      fi
+      sleep 1
+      waited=$((waited + 1))
+    done
+    base="http://127.0.0.1:${port}"
+    tls=()
+  elif [[ "${RHBK_INSECURE_TLS:-0}" != "1" ]]; then
     ca="$(mktemp "${TMPDIR:-/tmp}/realm-ca-XXXXXX")"
     if "$kubectl" get secret router-ca -n openshift-ingress-operator \
         -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d >"$ca" 2>/dev/null && [[ -s "$ca" ]]; then
@@ -964,26 +986,28 @@ open(path, "w").write(
     + urllib.parse.urlencode({"username": user, "password": pw})
 )
 PY
-  token="$(curl -s --max-time 30 "${tls[@]}" -X POST \
-    "https://${host}/realms/master/protocol/openid-connect/token" \
+  token="$(curl -s --max-time 30 ${tls[@]+"${tls[@]}"} -X POST \
+    "${base}/realms/master/protocol/openid-connect/token" \
     --data "@${body}" 2>/dev/null | python3 -c 'import json,sys
 try:
     print(json.load(sys.stdin).get("access_token", ""))
 except Exception:
-    print("")')"
+    print("")')" || token=""
   rm -f "$body"
   if [[ -z "$token" ]]; then
-    echo "error: could not obtain a Keycloak admin token (realm ${realm} NOT deleted)" >&2
+    echo "error: could not obtain a Keycloak admin token from ${base} (realm ${realm} NOT deleted)" >&2
     [[ -n "$ca" ]] && rm -f "$ca"
+    [[ -n "$pf_pid" ]] && kill "$pf_pid" 2>/dev/null || true
     return 1
   fi
   local hdr
   hdr="$(mktemp "${TMPDIR:-/tmp}/realm-hdr-XXXXXX")"
   printf 'Authorization: Bearer %s\n' "$token" >"$hdr"
-  status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${tls[@]}" -X DELETE \
-    --header "@${hdr}" "https://${host}/admin/realms/${realm}" 2>/dev/null)" || status=000
+  status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 ${tls[@]+"${tls[@]}"} -X DELETE \
+    --header "@${hdr}" "${base}/admin/realms/${realm}" 2>/dev/null)" || status=000
   rm -f "$hdr"
   [[ -n "$ca" ]] && rm -f "$ca"
+  [[ -n "$pf_pid" ]] && kill "$pf_pid" 2>/dev/null || true
   case "$status" in
     2*)
       echo "  realm '${realm}' deleted"
