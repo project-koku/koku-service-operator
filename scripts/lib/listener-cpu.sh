@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # scripts/lib/listener-cpu.sh — Listener CPU management for test runs
 #
+# Helm chart path only. The operator no longer runs a Kafka Listener
+# (COST-8653), so set_listener_cpu refuses the operator path.
+#
 # Requires: log_info, log_success, log_warning, log_error, log_step,
 #           log_verbose (all from parent script)
 # Globals:  NAMESPACE, HELM_RELEASE_NAME, DRY_RUN,
@@ -66,12 +69,8 @@ calculate_max_listener_cpu() {
     fi
 
     local listener_request
-    if perf_operator_path; then
-        listener_request="$(perf_cmsc_listener_cpu_request)"
-    else
-        listener_request=$(perf_kubectl get deploy "${listener_deploy}" -n "${NAMESPACE}" \
-            -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}' 2>/dev/null || echo "")
-    fi
+    listener_request=$(perf_kubectl get deploy "${listener_deploy}" -n "${NAMESPACE}" \
+        -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}' 2>/dev/null || echo "")
     [[ -z "${listener_request}" ]] && listener_request="${CHART_LISTENER_CPU_REQUEST}"
     local listener_request_millicores
     listener_request_millicores=$(parse_cpu_to_millicores "${listener_request}")
@@ -173,23 +172,18 @@ EOF
 set_listener_cpu() {
     local new_limit="$1"
 
+    if perf_operator_path; then
+        log_error "The operator has no Listener (Kafka retired, COST-8653); listener CPU applies to the Helm chart only"
+        return 1
+    fi
+
     log_step "Setting listener CPU limit to ${new_limit}"
 
-    if perf_operator_path; then
-        ORIGINAL_LISTENER_CPU_LIMIT="$(perf_cmsc_listener_cpu_limit)"
-        ORIGINAL_LISTENER_CPU_REQUEST="$(perf_cmsc_listener_cpu_request)"
-        if [[ -z "${ORIGINAL_LISTENER_CPU_LIMIT}" ]]; then
-            ORIGINAL_LISTENER_CPU_LIMIT="${CHART_LISTENER_CPU_LIMIT}"
-            ORIGINAL_LISTENER_CPU_REQUEST="${CHART_LISTENER_CPU_REQUEST}"
-            log_info "CMSC listener has no CPU limit — using chart default ${ORIGINAL_LISTENER_CPU_LIMIT}"
-        fi
-    else
-        _read_listener_cpu_from_deploy
-        if [[ -z "${ORIGINAL_LISTENER_CPU_LIMIT}" ]]; then
-            ORIGINAL_LISTENER_CPU_LIMIT="${CHART_LISTENER_CPU_LIMIT}"
-            ORIGINAL_LISTENER_CPU_REQUEST="${CHART_LISTENER_CPU_REQUEST}"
-            log_info "Deployment listener has no CPU limit — using chart default ${ORIGINAL_LISTENER_CPU_LIMIT}"
-        fi
+    _read_listener_cpu_from_deploy
+    if [[ -z "${ORIGINAL_LISTENER_CPU_LIMIT}" ]]; then
+        ORIGINAL_LISTENER_CPU_LIMIT="${CHART_LISTENER_CPU_LIMIT}"
+        ORIGINAL_LISTENER_CPU_REQUEST="${CHART_LISTENER_CPU_REQUEST}"
+        log_info "Deployment listener has no CPU limit — using chart default ${ORIGINAL_LISTENER_CPU_LIMIT}"
     fi
 
     local current_millicores new_millicores
@@ -213,26 +207,11 @@ set_listener_cpu() {
     log_info "Setting listener CPU: limit=${new_limit}, request=${new_request}"
 
     if [[ "${DRY_RUN}" == "true" ]]; then
-        if perf_operator_path; then
-            log_info "DRY RUN: Would patch CMSC listener CPU to limit=${new_limit}, request=${new_request}"
-        else
-            log_info "DRY RUN: Would patch $(perf_deploy_name koku-listener) CPU to limit=${new_limit}, request=${new_request}"
-        fi
+        log_info "DRY RUN: Would patch $(perf_deploy_name koku-listener) CPU to limit=${new_limit}, request=${new_request}"
         return 0
     fi
 
-    if perf_operator_path; then
-        if perf_patch_cmsc_listener_cpu "${new_limit}" "${new_request}"; then
-            log_success "CMSC listener CPU set to ${new_limit}"
-            if ! perf_wait_listener_rollout 180; then
-                log_warning "Listener rollout timed out after CMSC patch, but continuing..."
-            fi
-        else
-            log_error "Failed to patch CMSC listener CPU"
-            ORIGINAL_LISTENER_CPU_LIMIT=""
-            return 1
-        fi
-    elif _apply_listener_cpu_deploy "${new_limit}" "${new_request}"; then
+    if _apply_listener_cpu_deploy "${new_limit}" "${new_request}"; then
         log_success "Listener CPU set to ${new_limit}"
         log_info "Waiting for listener rollout..."
         if ! perf_kubectl rollout status deploy/"$(perf_deploy_name koku-listener)" -n "${NAMESPACE}" --timeout=120s; then
@@ -258,14 +237,7 @@ reset_listener_cpu() {
         return 0
     fi
 
-    if perf_operator_path; then
-        if perf_patch_cmsc_listener_cpu "${ORIGINAL_LISTENER_CPU_LIMIT}" "${ORIGINAL_LISTENER_CPU_REQUEST}"; then
-            log_success "CMSC listener CPU reset to ${ORIGINAL_LISTENER_CPU_LIMIT}"
-            perf_wait_listener_rollout 180 || true
-        else
-            log_warning "Failed to reset CMSC listener CPU"
-        fi
-    elif _apply_listener_cpu_deploy "${ORIGINAL_LISTENER_CPU_LIMIT}" "${ORIGINAL_LISTENER_CPU_REQUEST}"; then
+    if _apply_listener_cpu_deploy "${ORIGINAL_LISTENER_CPU_LIMIT}" "${ORIGINAL_LISTENER_CPU_REQUEST}"; then
         log_success "Listener CPU reset to ${ORIGINAL_LISTENER_CPU_LIMIT}"
     else
         log_warning "Failed to reset listener CPU - manual intervention may be needed"

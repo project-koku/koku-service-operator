@@ -23,48 +23,6 @@ perf_operator_path() {
     [[ "${TEST_RUNNER:-}" == "operator" ]]
 }
 
-perf_cmsc_listener_cpu_limit() {
-    perf_kubectl get cmsc "$(perf_release_prefix)" -n "${NAMESPACE:-cost-onprem}" \
-        -o jsonpath='{.spec.costManagement.listener.resources.limits.cpu}' 2>/dev/null || true
-}
-
-perf_cmsc_listener_cpu_request() {
-    perf_kubectl get cmsc "$(perf_release_prefix)" -n "${NAMESPACE:-cost-onprem}" \
-        -o jsonpath='{.spec.costManagement.listener.resources.requests.cpu}' 2>/dev/null || true
-}
-
-perf_patch_cmsc_listener_cpu() {
-    local limit="$1"
-    local request="$2"
-    local namespace="${NAMESPACE:-cost-onprem}"
-    local cr_name
-    cr_name="$(perf_release_prefix)"
-
-    # Patch only CPU fields — do NOT touch memory so that operator-managed
-    # or user-configured memory limits are preserved.
-    perf_kubectl patch cmsc "${cr_name}" -n "${namespace}" --type merge -p "$(cat <<EOF
-{
-  "spec": {
-    "costManagement": {
-      "listener": {
-        "resources": {
-          "requests": {"cpu": "${request}"},
-          "limits": {"cpu": "${limit}"}
-        }
-      }
-    }
-  }
-}
-EOF
-)"
-}
-
-perf_wait_listener_rollout() {
-    local timeout="${1:-180}"
-    perf_kubectl rollout status deployment "$(perf_deploy_name koku-listener)" \
-        -n "${NAMESPACE:-cost-onprem}" --timeout="${timeout}s" 2>/dev/null
-}
-
 # CMSC / Helm release prefix used for deployment names.
 perf_release_prefix() {
     echo "${CMSC_NAME:-${HELM_RELEASE_NAME:-cost-onprem}}"

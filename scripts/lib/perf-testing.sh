@@ -36,24 +36,23 @@ _PERF_TESTING_SOURCED=1
 # revert it.
 #
 # The same single merge patch sets spec.profile and nulls the explicit
-# per-component fields earlier harness versions wrote (listener, celery ocp /
-# summary workers, ingress upload limits) so stale explicit values cannot
-# override the profile.
+# per-component fields earlier harness versions wrote (celery ocp / summary
+# workers, ingress upload limits) so stale explicit values cannot override the
+# profile. The operator has no Listener since Kafka was retired (COST-8653).
 #
 # With DRY_RUN=true the exact oc command and expected replicas are printed
 # instead of executed.
 #
-# Expected replicas (listener/ocp/summary):
-#   small (baseline) : 2/2/2
-#   medium           : 2/2/2
-#   large, xlarge    : 3/3/3
+# Expected replicas (ocp/summary):
+#   small (baseline) : 2/2
+#   medium           : 2/2
+#   large, xlarge    : 3/3
 apply_perf_profile_config() {
     perf_sync_release_env
     local release
     release="$(perf_release_prefix)"
     local namespace="${NAMESPACE:-cost-onprem}"
     local profile="${PERF_PROFILE:-}"
-    local listener_replicas=2
     local ocp_worker_replicas=2
     local summary_worker_replicas=2
 
@@ -64,7 +63,6 @@ apply_perf_profile_config() {
         medium)
             ;;
         large|xlarge)
-            listener_replicas=3
             ocp_worker_replicas=3
             summary_worker_replicas=3
             ;;
@@ -76,17 +74,16 @@ apply_perf_profile_config() {
 
     local patch
     patch="{\"spec\":{\"profile\":\"${profile}\""
-    patch+=',"costManagement":{"listener":{"replicas":null,"resources":null}'
-    patch+=',"celery":{"workers":{"ocp":{"replicas":null,"resources":null},"summary":{"replicas":null,"resources":null}}}}'
+    patch+=',"costManagement":{"celery":{"workers":{"ocp":{"replicas":null,"resources":null},"summary":{"replicas":null,"resources":null}}}}'
     patch+=',"ingress":{"maxUploadSize":null,"maxMemory":null}}}'
 
     log_step "Applying per-profile cluster config for profile: ${PERF_PROFILE:-} (spec.profile=${profile})"
-    log_info "  expected replicas: listener=${listener_replicas} ocp=${ocp_worker_replicas} summary=${summary_worker_replicas}"
+    log_info "  expected replicas: ocp=${ocp_worker_replicas} summary=${summary_worker_replicas}"
 
     if [[ "${DRY_RUN:-false}" == "true" ]]; then
         log_info "DRY RUN: oc patch cmsc ${release} -n ${namespace} --type merge -p '${patch}'"
         log_info "DRY RUN: would wait up to 600s for CMSC status.observedGeneration == metadata.generation and status.profile == ${profile}"
-        log_info "DRY RUN: would verify replicas: listener=${listener_replicas} ocp=${ocp_worker_replicas} summary=${summary_worker_replicas}"
+        log_info "DRY RUN: would verify replicas: ocp=${ocp_worker_replicas} summary=${summary_worker_replicas}"
         return 0
     fi
 
@@ -137,7 +134,6 @@ apply_perf_profile_config() {
         fi
     }
 
-    _wait_rollout "${release}-koku-listener"          true
     _wait_rollout "${release}-celery-worker-ocp"      true
     _wait_rollout "${release}-celery-worker-summary"  true
     [[ "${rollout_ok}" == "true" ]] && log_success "Rollouts complete" || log_warning "Some rollouts timed out"
@@ -165,7 +161,6 @@ apply_perf_profile_config() {
         fi
     }
 
-    _verify_replicas "${release}-koku-listener"          "${listener_replicas}"          true
     _verify_replicas "${release}-celery-worker-ocp"      "${ocp_worker_replicas}"        true
     _verify_replicas "${release}-celery-worker-summary"  "${summary_worker_replicas}"    true
 
@@ -206,8 +201,9 @@ run_performance_tests() {
         log_info "Tests will run against chart defaults — no replica scaling, resource overrides, or timeout changes"
 
         # Still allow an explicit --listener-cpu value so VTC-001a can sweep
-        # specific CPU levels without the rest of the profile config.
-        if [[ -n "${LISTENER_CPU_LIMIT:-}" ]] && [[ "${LISTENER_CPU_LIMIT}" != "none" ]] \
+        # specific CPU levels without the rest of the profile config (Helm
+        # chart path only: the operator has no Listener since COST-8653).
+        if ! perf_operator_path && [[ -n "${LISTENER_CPU_LIMIT:-}" ]] && [[ "${LISTENER_CPU_LIMIT}" != "none" ]] \
                 && [[ "${CPU_BOOST_APPLIED:-false}" != "true" ]]; then
             local explicit_cpu="${LISTENER_CPU_LIMIT}"
             if [[ "${explicit_cpu}" == "max" ]]; then
@@ -232,12 +228,16 @@ run_performance_tests() {
             log_warning "apply_perf_profile_config failed — continuing (chart path)"
         fi
 
-        # Listener CPU boost — always applied for perf tests unless explicitly
-        # disabled.  The listener is the principal processing bottleneck: at the
+        # Listener CPU boost (Helm chart path only; the operator has no Listener
+        # since Kafka was retired, COST-8653) — always applied for chart perf
+        # tests unless explicitly disabled.  The listener is the principal
+        # processing bottleneck there: at the
         # chart default (300m) it throttles every ingestion test, producing results
         # that measure the CPU cap rather than actual pipeline throughput.
         local perf_listener_cpu="${LISTENER_CPU_LIMIT:-max}"
-        if [[ "${perf_listener_cpu}" != "none" ]] && [[ "${CPU_BOOST_APPLIED:-false}" != "true" ]]; then
+        if perf_operator_path; then
+            log_info "Operator path: no Listener (Kafka retired) — skipping the listener CPU boost"
+        elif [[ "${perf_listener_cpu}" != "none" ]] && [[ "${CPU_BOOST_APPLIED:-false}" != "true" ]]; then
             local effective_cpu_limit="${perf_listener_cpu}"
             if [[ "${perf_listener_cpu}" == "max" ]]; then
                 calculate_max_listener_cpu
@@ -250,10 +250,6 @@ run_performance_tests() {
                     CPU_BOOST_APPLIED=true
                     log_success "Listener CPU boosted to ${effective_cpu_limit} (was ${ORIGINAL_LISTENER_CPU_LIMIT})"
                 else
-                    if perf_operator_path; then
-                        log_error "Could not boost listener CPU via CMSC — aborting performance tests (operator path)"
-                        return 1
-                    fi
                     log_warning "Could not boost listener CPU — results may reflect the 300m throttle"
                 fi
             fi
@@ -272,7 +268,7 @@ run_performance_tests() {
         # take hours to days). Request those explicitly when needed.
         # NOTE: When adding a new perf suite, add it here too.
         perf_args+=("--perf-api" "--perf-ingestion" "--perf-scale"
-                    "--perf-valkey" "--perf-db" "--perf-kafka"
+                    "--perf-valkey" "--perf-db"
                     "--perf-celery")
     else
         IFS=',' read -ra suites <<< "${PERF_SUITE}"
@@ -284,7 +280,7 @@ run_performance_tests() {
                 soak)             perf_args+=("--perf-soak") ;;
                 valkey)           perf_args+=("--perf-valkey") ;;
                 db)               perf_args+=("--perf-db") ;;
-                kafka)            perf_args+=("--perf-kafka") ;;
+                kafka)            log_warning "perf suite 'kafka' was removed with Kafka (COST-8653); skipping" ;;
                 celery)           perf_args+=("--perf-celery") ;;
                 stress)           perf_args+=("--perf-stress") ;;
                 stress_ramp)      perf_args+=("--perf-stress-ramp") ;;
