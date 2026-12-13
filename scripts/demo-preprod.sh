@@ -863,6 +863,7 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
     wait_for_ui "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$UI_URL" "$(should_open_browser)"
     echo "UI login: admin / ${REALM_ADMIN_PASSWORD:-admin (legacy default)}"
     echo "Retrieve later: ${KUBECTL} -n ${NAMESPACE} extract secret/${CR_NAME}-realm-admin --to=-"
+    wait_for_cmsc_settled "$KUBECTL" "$NAMESPACE" "$CR_NAME"
     verify_conditions "$KUBECTL" "$NAMESPACE" "$CR_NAME" || {
       echo "error: CMSC verification failed — see the table above" >&2
       exit 1
@@ -1439,6 +1440,7 @@ step "Wait for UI Deployment"
 echo "  watching ${NAMESPACE}/${CR_NAME} (UIReady includes the UI rollout)…"
 wait_for_ui "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$UI_URL" "$(should_open_browser)"
 ok "UI Deployment Ready"
+wait_for_cmsc_settled "$KUBECTL" "$NAMESPACE" "$CR_NAME"
 verify_conditions "$KUBECTL" "$NAMESPACE" "$CR_NAME" || {
   echo "error: CMSC verification failed — see the table above" >&2
   exit 1

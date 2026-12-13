@@ -1865,6 +1865,36 @@ run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-de
 assert_eq "$run_rc" "1" "unfinished sync Job times out"
 assert_contains "$run_out" "did not finish within 1s" "timeout is reported"
 
+# wait_for_cmsc_settled: polls until Available=True and Progressing=False
+settle_dir="$(mktemp -d)"
+cat >"${settle_dir}/oc" <<'EOF'
+#!/bin/bash
+# Each line of states is "Available Progressing"; one line per poll, the last repeats.
+dir="$(dirname "$0")"
+n="$(cat "${dir}/n" 2>/dev/null || echo 0)"
+line="$(sed -n "$((n + 1))p" "${dir}/states")"
+[[ -n "$line" ]] || line="$(tail -1 "${dir}/states")"
+case "$*" in
+  *'type=="Available"'*) echo -n "${line%% *}" ;;
+  *'type=="Progressing"'*) echo -n "${line##* }"; echo $((n + 1)) >"${dir}/n" ;;
+esac
+EOF
+chmod +x "${settle_dir}/oc"
+printf 'False True\nTrue True\nTrue False\n' >"${settle_dir}/states"
+settle_out="$(DEMO_SETTLE_POLL_SECONDS=0 wait_for_cmsc_settled "${settle_dir}/oc" cost-demo cost-management 30 2>&1)" && settle_rc=0 || settle_rc=$?
+assert_eq "$settle_rc" "0" "settle wait succeeds once Available=True and Progressing=False"
+assert_eq "$(cat "${settle_dir}/n")" "3" "settle wait polls until the third state"
+assert_contains "$settle_out" "Available=True, Progressing=True" "settle wait reports the unsettled state"
+assert_not_contains "$settle_out" "warning" "no warning when the CMSC settles"
+rm -f "${settle_dir}/n"; printf 'True True\n' >"${settle_dir}/states"
+settle_out="$(DEMO_SETTLE_POLL_SECONDS=0 wait_for_cmsc_settled "${settle_dir}/oc" cost-demo cost-management 0 2>&1)" && settle_rc=0 || settle_rc=$?
+assert_eq "$settle_rc" "0" "settle timeout leaves the verdict to verify_conditions"
+assert_contains "$settle_out" "not settled after 0s (Available=True, Progressing=True); verifying anyway" "settle timeout is reported"
+rm -rf "$settle_dir"
+demo_src_settle="$(cat "${ROOT}/scripts/demo-preprod.sh")"
+assert_eq "$(grep -c 'wait_for_cmsc_settled "$KUBECTL" "$NAMESPACE" "$CR_NAME"' <<<"$demo_src_settle")" "2" "both verification paths wait for the CMSC to settle"
+assert_eq "$(grep -B1 'verify_conditions "$KUBECTL" "$NAMESPACE" "$CR_NAME" ||' <<<"$demo_src_settle" | grep -c wait_for_cmsc_settled)" "2" "the settle wait runs right before each verification"
+
 long_name="cr-name-that-is-long-enough-to-overflow-a-dns-label"
 : >"${ksdir}/created"; echo "Complete" >"${ksdir}/job-state"
 run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo "$long_name" 5)"

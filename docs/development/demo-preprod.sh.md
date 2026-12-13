@@ -144,7 +144,10 @@ later reports `Unauthorized`.
 - A **CMSC verification table** at the end of every run: every condition
   (`Available`, `UIReady`, `DatabaseReady`, …) with pass/fail and reasons —
   the same conditions the Red Hat Beta article lists. A failed install reports
-  exactly which conditions are false and why.
+  exactly which conditions are false and why. The table waits up to
+  `DEMO_SETTLE_TIMEOUT_SECONDS` (default 300) for `Available=True` and
+  `Progressing=False`, so a CMSC that is still settling after the UI rollout
+  is not reported as a failure.
 - A **bootstrapped demo tenant**: the Customer row and `org<org_id>` schema
   are provisioned in the koku-api pod after the CMSC is Ready, followed by an
   **API smoke check** of the two tenant-scoped endpoints (`data-retention`,

@@ -1178,6 +1178,33 @@ wait_for_ui() {
   return 1
 }
 
+# The UI Deployment can be ready a reconcile or two before the operator
+# reports the CMSC as settled, so a verification right after wait_for_ui
+# sometimes saw Available=False or Progressing=True on a healthy install.
+# Wait until Available=True and Progressing=False. On timeout, warn and return
+# 0: verify_conditions prints the table and remains the pass/fail gate.
+wait_for_cmsc_settled() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace required}"
+  local cr="${3:?CR name required}"
+  local timeout="${4:-${DEMO_SETTLE_TIMEOUT_SECONDS:-300}}"
+  local poll="${DEMO_SETTLE_POLL_SECONDS:-10}"
+  local deadline=$((SECONDS + timeout)) available progressing
+  while :; do
+    available="$("$kubectl" -n "$namespace" get cmsc "$cr" -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" || available=""
+    progressing="$("$kubectl" -n "$namespace" get cmsc "$cr" -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}' 2>/dev/null)" || progressing=""
+    if [[ "$available" == "True" && "$progressing" == "False" ]]; then
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "  warning: CMSC ${namespace}/${cr} not settled after ${timeout}s (Available=${available:-unknown}, Progressing=${progressing:-unknown}); verifying anyway" >&2
+      return 0
+    fi
+    echo "  waiting for CMSC to settle (Available=${available:-unknown}, Progressing=${progressing:-unknown})…"
+    sleep "$poll"
+  done
+}
+
 # Fixture test hooks must never activate in a production install: the caller
 # must set DEMO_ALLOW_FIXTURES=1 explicitly (the offline test runner does).
 fixtures_allowed() {
