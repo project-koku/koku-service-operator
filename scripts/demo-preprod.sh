@@ -1211,7 +1211,7 @@ verify_bundle_match() {
   csv="$("$KUBECTL" -n "$NAMESPACE" get csv -o name 2>/dev/null | grep 'koku-service-operator' | head -1 || true)"
   [[ -n "$csv" ]] || return 0
   installed="$("$KUBECTL" -n "$NAMESPACE" get "$csv" -o jsonpath='{.spec.install.spec.deployments[0].spec.template.spec.containers[0].image}' 2>/dev/null || true)"
-  expected="$(opm render "$CATALOG_IMG" 2>/dev/null | grep -E '^[[:space:]]*image: .*koku-service-operator@sha256:' | head -1 | sed 's/^[[:space:]]*image: //')"
+  expected="$(opm render "$CATALOG_IMG" 2>/dev/null | grep -E '^[[:space:]]*image: .*koku-service-operator@sha256:' | head -1 | sed 's/^[[:space:]]*image: //' || true)"
   if [[ -z "$installed" || -z "$expected" ]]; then
     return 0
   fi
@@ -1257,7 +1257,7 @@ olm_install() {
     exit 1
   fi
   local csv
-  csv="$("$KUBECTL" -n "$NAMESPACE" get csv -o name 2>/dev/null | grep 'koku-service-operator' | head -1)"
+  csv="$("$KUBECTL" -n "$NAMESPACE" get csv -o name 2>/dev/null | grep 'koku-service-operator' | head -1 || true)"
   ok "CSV ${csv#*/} Succeeded"
   verify_bundle_match
 }

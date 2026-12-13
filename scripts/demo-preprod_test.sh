@@ -698,6 +698,25 @@ grep -Fq 'USER_CR_FILE' "${ROOT}/scripts/demo-preprod.env.example" || {
   fail=1
 }
 
+# deploy-byoi.sh re-run with every stage skipped (the demo's healthy-infra
+# path) must exit 0: an EXIT trap ending in `[[ … ]] && rm` used to return 1
+# here, and the demo's errexit stopped with no message after the BYOI stage.
+byoi_dir="$(mktemp -d)"
+cat >"${byoi_dir}/kubectl" <<'EOF'
+#!/bin/bash
+case "$1" in
+  get) [[ "$2" == sc ]] && exit 1; exit 0 ;;  # StorageClass listing forbidden
+  apply) cat >/dev/null ;;
+esac
+exit 0
+EOF
+chmod +x "${byoi_dir}/kubectl"
+byoi_out="$(cd "$ROOT" && env -u KUBE_CONTEXT KUBECTL="${byoi_dir}/kubectl" SKIP_INFRA=1 SKIP_KEYCLOAK=1 SKIP_OAUTH_MIRROR=1 \
+  ./scripts/deploy-byoi.sh 2>&1 < /dev/null)" && byoi_rc=0 || byoi_rc=$?
+assert_eq "$byoi_rc" "0" "deploy-byoi.sh exits 0 when every stage is skipped ($byoi_out)"
+assert_contains "$byoi_out" "=== BYOI dependencies ready ===" "deploy-byoi.sh reaches its summary"
+rm -rf "$byoi_dir"
+
 # --- Task 9 (#8): single-node profile and crc.env split ---
 plan_sn="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --single-node 2>&1)"
 assert_contains "$plan_sn" "profile:     single-node" "single-node shows in the plan"

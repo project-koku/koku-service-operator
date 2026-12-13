@@ -58,7 +58,7 @@ if [[ -n "${KUBE_CONTEXT:-}" ]]; then
 fi
 
 if [[ -z "$STORAGE_CLASS" ]]; then
-  STORAGE_CLASS="$("$KUBECTL" get sc -o jsonpath='{.items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")].metadata.name}' 2>/dev/null | awk '{print $1}')"
+  STORAGE_CLASS="$("$KUBECTL" get sc -o jsonpath='{.items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")].metadata.name}' 2>/dev/null | awk '{print $1}' || true)"
   STORAGE_CLASS="${STORAGE_CLASS:-gp3-csi}"
 fi
 
@@ -91,8 +91,13 @@ need_ns() {
 }
 
 TMP_INFRA=""
+# The EXIT trap's status becomes the script's exit status, so the handler must
+# return 0 when there is nothing to remove (SKIP_INFRA=1 leaves TMP_INFRA
+# empty; a trailing `[[ … ]] && rm` would make a successful run exit 1).
 cleanup() {
-  [[ -n "$TMP_INFRA" && -d "$TMP_INFRA" ]] && rm -rf "$TMP_INFRA"
+  if [[ -n "$TMP_INFRA" && -d "$TMP_INFRA" ]]; then
+    rm -rf "$TMP_INFRA"
+  fi
 }
 trap cleanup EXIT
 
