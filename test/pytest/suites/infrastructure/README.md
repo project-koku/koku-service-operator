@@ -2,29 +2,7 @@
 
 Tests for validating infrastructure components required by Cost Management.
 
-## Kafka Validation (`test_kafka.py`)
-
-Validates the AMQ Streams Kafka cluster and Koku listener connectivity.
-
-| Test Class | Test | Description |
-|------------|------|-------------|
-| `TestKafkaCluster` | `test_kafka_cluster_pods_exist` | Verifies Kafka broker pods exist in the kafka namespace |
-| | `test_kafka_cluster_pods_running` | Verifies all Kafka pods are in Running state |
-| | `test_kafka_broker_accessible` | Verifies we can exec into a Kafka broker pod |
-| `TestKafkaTopics` | `test_can_list_topics` | Verifies we can list Kafka topics |
-| | `test_required_topic_exists[platform.upload.announce]` | Verifies ingress upload topic exists |
-| `TestKafkaListener` | `test_listener_pod_exists` | Verifies Koku listener pod exists |
-| | `test_listener_pod_running` | Verifies listener pod is Running |
-| | `test_listener_container_ready` | Verifies listener container is ready |
-| | `test_listener_kafka_connectivity` | Checks listener logs for Kafka connection status |
-
-**Key Implementation Detail**: Uses `strimzi.io/broker-role=true` label to find actual Kafka brokers (not the entity-operator which also has `strimzi.io/kind=Kafka`).
-
-**Markers**: `@pytest.mark.infrastructure`, `@pytest.mark.component`, `@pytest.mark.integration`
-
----
-
-### S3/Storage Preflight (`test_storage.py`)
+## S3/Storage Preflight (`test_storage.py`)
 
 Validates S3 storage infrastructure using Python/boto3 executed inside pods.
 
@@ -53,9 +31,6 @@ Validates S3 storage infrastructure using Python/boto3 executed inside pods.
 # Run all infrastructure tests
 ./scripts/run-pytest.sh -- -m infrastructure
 
-# Run only Kafka tests
-pytest tests/suites/infrastructure/test_kafka.py -v
-
 # Run only S3/storage tests
 pytest tests/suites/infrastructure/test_storage.py -v
 ```
@@ -64,7 +39,6 @@ pytest tests/suites/infrastructure/test_storage.py -v
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `KAFKA_NAMESPACE` | `kafka` | Namespace where Kafka is deployed |
 | `NAMESPACE` | `cost-onprem` | Application namespace |
 
 ---

@@ -150,9 +150,9 @@ Source registration   POST /api/cost-management/v1/sources  → tenant schema + 
         ▼
 NISE data generation  synthetic nodes/pods/CPU/memory/PVCs → .tar.gz
         ▼
-Ingress upload        POST /api/ingress/v1/upload → MinIO bucket (koku-bucket)
+Upload                POST /api/ingress/v1/upload → Koku API stages it in MinIO (koku-bucket)
         ▼
-Celery / masu         processes the payload off Kafka → Parquet (Trino) + summaries (PostgreSQL); provider has_data=true
+Celery / masu         OCP worker extracts the staged payload → Parquet (Trino) + summaries (PostgreSQL); provider has_data=true
         ▼
 UI unlocked           Overview, OpenShift details, breakdowns, Cost Explorer render live data
 ```
@@ -178,7 +178,7 @@ Flags: `--days N` (default 3), `--clusters N`, `--source-name NAME`,
 `--org-id ID` (defaults to the `org_id` claim in the client-credentials JWT),
 `--no-venv`. `oc` must be logged in to the target cluster. With `--no-venv`,
 install `test/pytest/requirements.txt` into the active Python environment first.
-masu processes the upload asynchronously off Kafka; data appears in the UI a
+The OCP worker processes the upload asynchronously; data appears in the UI a
 few minutes later. Each run adds another source.
 
 ### Option 2: the operator E2E suite

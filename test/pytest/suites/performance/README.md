@@ -16,7 +16,7 @@ This suite validates:
 
 | Test ID | Description | Metrics |
 |---------|-------------|---------|
-| PERF-ING-001 | Single source baseline | Processing time, listener CPU |
+| PERF-ING-001 | Single source baseline | Processing time, OCP worker CPU |
 | PERF-ING-002 | Single source burst (90 days) | Throughput MB/s |
 | PERF-ING-003 | Concurrent uploads | Queue depth, error rate |
 | PERF-ING-004 | Large file upload (50MB+) | Upload time |

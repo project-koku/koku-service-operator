@@ -8,7 +8,6 @@ Automation scripts for deploying the operator and its test infrastructure, and f
 |--------|---------|-------------|
 | `deploy-test-cost-onprem.sh` | Test infrastructure (RHBK, Kafka, S4, TLS) and test orchestration | OpenShift |
 | `run-pytest.sh` | Run pytest test suite | All environments |
-| `deploy-kafka.sh` | Deploy Kafka infrastructure | All environments |
 | `deploy-rhbk.sh` | Deploy Red Hat Build of Keycloak | OpenShift |
 | `setup-cost-mgmt-tls.sh` | Configure TLS certificates | OpenShift |
 | `flush-rbac-cache.sh` | Flush the RBAC response cache in Valkey/Redis | OpenShift |
@@ -16,7 +15,7 @@ Automation scripts for deploying the operator and its test infrastructure, and f
 | `deploy-dev.sh` | Install CRDs and development RBAC for a local or lab namespace | OpenShift |
 | `deploy-incluster.sh` | Deploy the operator in-cluster with webhook TLS | OpenShift |
 | `deploy-test-operator.sh` | Orchestrate operator, infrastructure, CMSC, and optional pytest tests | OpenShift |
-| `clusterbot-smoke.sh` | Provision the Cluster Bot Redpanda smoke path | OpenShift |
+| `clusterbot-smoke.sh` | Provision the Cluster Bot smoke path | OpenShift |
 | `demo-preprod.sh` | Full pre-prod demo installer: prereqs + operator + UI. Sources `registry\|local\|manual` (default: latest stable from quay), version/arch discovery, `--prereqs-only`, `--skip-prereqs --cr-file`, `--profile=single-node`, `--watch`/`--console`, `--reset` | OpenShift / CRC |
 | `deploy-crc.sh` | Compatibility alias for `deploy-dev.sh` | CRC |
 | `push-image-crc.sh` | Push an operator image to the CRC registry | CRC |
@@ -112,6 +111,7 @@ Configure Cost Management Metrics Operator with comprehensive CA certificate sup
 
 ### `deploy-kafka.sh`
 Deploy AMQ Streams (Streams for Apache Kafka) operator via OLM and a KRaft-based Kafka cluster.
+Helm chart path only: the operator does not use Kafka (COST-8653).
 
 **What it creates:**
 - AMQ Streams Operator via OLM (channel: `amq-streams-3.1.x`)
@@ -242,7 +242,7 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 
 **Suite options:**
 - `--auth` - JWT authentication tests
-- `--infrastructure` - Infrastructure health tests (DB, S3, Kafka)
+- `--infrastructure` - Infrastructure health tests (DB, S3)
 - `--cost-management` - Cost Management (Koku) pipeline tests
 - `--e2e` - End-to-end data flow tests
 
@@ -322,9 +322,9 @@ NAMESPACE=cost-onprem ./run-pytest.sh || exit 1
 ```
 
 The pytest test suite validates:
-- ✅ Sources API → Kafka → Sources Listener integration
+- ✅ Source registration through the Sources API
 - ✅ OCP provider creation via production flow
-- ✅ S3 upload → Kafka → MASU processing
+- ✅ Upload through the gateway → MASU processing
 - ✅ PostgreSQL data tables populated
 - ✅ PostgreSQL summary aggregation
 - ✅ Cost calculations match expected values

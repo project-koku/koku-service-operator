@@ -31,6 +31,8 @@
 
 The retirement change will verify that the old announce consumer has drained and remove the Kafka dependency from the operator. It will also cover fresh installations without Kafka.
 
+> **Outcome (COST-8653):** Kafka, the Listener, and Ingress were removed without an upload drain. Moving from Beta to GA is a reinstall, so no in-flight announce messages are carried over.
+
 ## Implementation details
 
 - The rendered gateway config gives the direct upload an exact path match before the legacy prefix. Other Ingress endpoints still use Ingress during the transition. The public readiness path points at the Koku probe server after the backend is ready.

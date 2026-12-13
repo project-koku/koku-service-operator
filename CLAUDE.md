@@ -50,8 +50,9 @@ ln -s <main-checkout>/bin <worktree>/bin
 
 ## Production design target
 
-**All infrastructure is external (BYOI).** PostgreSQL, Valkey, Kafka, and
-object storage are managed outside the operator. The operator connects to
+**All infrastructure is external (BYOI).** PostgreSQL, Valkey, and object
+storage are managed outside the operator. Kafka is not used: the Koku API
+receives report uploads directly (COST-8653). The operator connects to
 them using the connection fields and Secret references in the CR.
 
 See [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md) for the full rationale.
@@ -108,7 +109,7 @@ Full analysis in [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md).
 | Decision | Why |
 |----------|-----|
 | Conditions over phase enum | Kubernetes API conventions; phases are linear, conditions compose |
-| Infrastructure is external | Keep database, cache, Kafka, and object storage lifecycle outside this operator |
+| Infrastructure is external | Keep database, cache, and object storage lifecycle outside this operator |
 | `*bool` needed for opt-out fields | `bool+omitempty+default:true` loses `false` on marshal |
 | No passwords in CR spec | etcd stores CR plaintext; use Secret references |
 | Finalizers required for cluster-scoped resources | `ownerReferences` don't work cross-namespace |
@@ -185,7 +186,7 @@ operator-managed stack (COST-7697), use the in-cluster operator path — not lap
 | Pytest | `NAMESPACE=cost-onprem ./scripts/run-pytest.sh --no-ui` (Mac: see runbook for SSL/Playwright) |
 
 Full runbook: [docs/development/clusterbot-operator-pytest.md](docs/development/clusterbot-operator-pytest.md).
-Quick Redpanda smoke (alternate path): [clusterbot.md](docs/development/clusterbot.md).
+Quick smoke (alternate path): [clusterbot.md](docs/development/clusterbot.md).
 
 ## Reference material
 
@@ -200,4 +201,4 @@ Quick Redpanda smoke (alternate path): [clusterbot.md](docs/development/clusterb
 - [docs/design/koku-django-log-handler-problem.md](docs/design/koku-django-log-handler-problem.md) — why readOnlyRootFilesystem is blocked on koku containers
 - [docs/jira/](docs/jira/) — JIRA ticket source (COST-7678–7700)
 - `../cost-onprem-chart/cost-onprem/` — Helm chart this operator replaces (reference for resource shapes, env vars, volumes)
-- [config/samples/byoi/README.md](config/samples/byoi/README.md) — BYOI dev fixture (PostgreSQL, Valkey, Kafka, MinIO, optional Prometheus + Grafana)
+- [config/samples/byoi/README.md](config/samples/byoi/README.md) — BYOI dev fixture (PostgreSQL, Valkey, MinIO, optional Prometheus + Grafana)
