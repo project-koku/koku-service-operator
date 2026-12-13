@@ -882,28 +882,18 @@ DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE);
   fi
 }
 
-# Delete the Cost Management Kafka topics (label-scoped to OUR Kafka cluster —
-# a shared namespace with foreign topics on other clusters is not touched).
-# The cluster itself and the AMQ Streams operator are kept by the instance
-# reset; deploy-kafka.sh recreates missing topics on re-install.
-delete_demo_kafka_topics() {
+# An older demo created a namespace for Kafka (KAFKA_NAMESPACE, default kafka).
+# True only when that namespace exists and carries this demo's owner
+# annotation, so --uninstall removes our leftover but never a namespace the
+# demo does not own. An API error counts as "not ours".
+legacy_demo_namespace_owned() {
   local kubectl="${1:?kubectl/oc binary}"
   local ns="${2:?namespace required}"
-  local cluster="${3:?kafka cluster name required}"
-  if ! "$kubectl" -n "$ns" get kafka "$cluster" >/dev/null 2>&1; then
-    echo "  skipping Kafka topic deletion: kafka/${cluster} not found in ${ns}"
-    return 0
-  fi
-  echo "  deleting Cost Management Kafka topics (cluster ${cluster})…"
-  # A failed delete (not a missing resource — that skips above) is fatal:
-  # stale topics with old messages would contaminate the next install while
-  # the reset claims success (review).
-  if ! "$kubectl" delete kafkatopic -n "$ns" -l "strimzi.io/cluster=${cluster}" \
-      --ignore-not-found --timeout=120s >/dev/null 2>&1; then
-    echo "error: Kafka topic deletion failed in ${ns} — the reset will not continue over" >&2
-    echo "  possibly-stale topics. Inspect: ${kubectl} -n ${ns} get kafkatopic -l strimzi.io/cluster=${cluster}" >&2
-    return 1
-  fi
+  local owner="${3:?owner required}"
+  local value
+  value="$("$kubectl" get namespace "$ns" --ignore-not-found \
+    -o jsonpath='{.metadata.annotations.service\.costmanagement\.openshift\.io/demo-owner}' 2>/dev/null)" || return 1
+  [[ -n "$value" && "$value" == "$owner" ]]
 }
 
 # Delete the Cost Management realm via the Keycloak Admin API, keeping the
@@ -1110,7 +1100,7 @@ EOF
 demo_profile_banner() {
   cat <<'EOF'
 Demo/evaluation profile — not for production.
-  Insecure settings in use: demo realm user, Kafka PLAINTEXT, sslMode=disable,
+  Insecure settings in use: demo realm user, sslMode=disable,
   OIDC insecureSkipVerify. For production see docs/install/production.md.
 EOF
 }
