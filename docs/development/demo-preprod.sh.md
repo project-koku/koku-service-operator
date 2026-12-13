@@ -71,7 +71,8 @@ deployed the running pod images are verified.
 
 - **Mismatch → hard fail**, listing each offending image with the upstream
   [arm64 multi-arch issue](https://github.com/project-koku/koku-service-operator/issues/219)
-  context (the published v0.0.1 operator and workload images are amd64-only)
+  context (the published v0.0.1 operator and UI images are amd64-only; the
+  demo's `koku-onprem` image is multi-arch)
   and the `DEMO_*_IMAGE` override pointers.
 - Images that cannot be verified (private registries such as
   `registry.redhat.io` need credentials) produce a **warning**, not a failure.

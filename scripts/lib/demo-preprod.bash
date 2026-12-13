@@ -69,7 +69,7 @@ text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer
 # config/samples/byoi/app/costmanagementserviceconfig.yaml; when the matching
 # env var is empty the line is left untouched (amd64 path renders unchanged).
 _overrides = [
-    ("DEMO_KOKU_IMAGE",       "repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku"),
+    ("DEMO_KOKU_IMAGE",       "repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem"),
     ("DEMO_KOKU_TAG",         'tag: "2353b161432088ddd109382e944d8d8f05d3fa16"'),
     ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
     ("DEMO_UI_TAG",           'tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"'),
@@ -436,7 +436,7 @@ assert_arch_compatible() {
   echo "error: cluster architecture is ${arch}, but these images cannot run on it:" >&2
   printf '  - %s\n' "${bad[@]}" >&2
   if [[ "$arch" == "arm64" ]]; then
-    echo "  The published v0.0.1 operator and workload images are amd64-only; multi-arch" >&2
+    echo "  The published v0.0.1 operator and UI images are amd64-only; multi-arch" >&2
     echo "  builds are pending in project-koku/koku-service-operator#219. Pin arm64" >&2
     echo "  rebuilds via the DEMO_*_IMAGE overrides, or set ARCH_CHECK=0 to skip this check." >&2
   else

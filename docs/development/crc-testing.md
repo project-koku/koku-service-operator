@@ -57,9 +57,9 @@ Kafka; Kafka is retired, so the flag has no effect and is kept only so existing
 commands work. It does **not** set `KUBE_CONTEXT`, does not force a build mode,
 does not select an architecture, and does not load image overrides.
 
-**arm64 CRC nodes** additionally need arm64 workload images: the published
-koku, ingress and `koku-ui-onprem` builds are amd64-only and
-segfault / fail to pull on the arm64 node (multi-arch is pending upstream:
+**arm64 CRC nodes** additionally need an arm64 UI image: the demo's koku image
+(`koku-onprem`) is multi-arch, but the published `koku-ui-onprem` build is
+amd64-only and fails on the arm64 node (multi-arch is pending upstream:
 [project-koku/koku-service-operator#219](https://github.com/project-koku/koku-service-operator/issues/219)).
 Copy the opt-in template over your local settings:
 

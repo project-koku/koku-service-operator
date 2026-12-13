@@ -41,8 +41,8 @@ spec:
   costManagement:
     api:
       image:
-        # amd64 — suitable for clusterbot / typical OpenShift nodes
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        # Multi-arch (amd64 + arm64) on-prem koku build.
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem
         tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
       replicas: 1
       # Live exchange rates for IQE smoke (applied to all koku containers).
@@ -51,7 +51,7 @@ spec:
         CURRENCY_URL: "https://open.er-api.com/v6/latest/USD"
     masu:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem
         tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
       replicas: 1
       # Registers masu test-only routes (/enabled_tags/) for IQE. Lab/CI only.

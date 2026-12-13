@@ -392,7 +392,7 @@ tmp_cr="$(mktemp)"
 render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
   "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
 cr_imgs="$(cr_workload_images "$tmp_cr")"
-assert_contains "$cr_imgs" "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku:2353b161432088ddd109382e944d8d8f05d3fa16" "CR images include koku"
+assert_contains "$cr_imgs" "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem:2353b161432088ddd109382e944d8d8f05d3fa16" "CR images include the multi-arch koku-onprem build"
 assert_contains "$cr_imgs" "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0" "CR images include oauth2-proxy"
 assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "5" "CR yields five workload image slots (koku api + masu)"
 rm -f "$tmp_cr"
