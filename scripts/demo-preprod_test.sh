@@ -396,6 +396,15 @@ assert_contains "$cr_imgs" "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/k
 assert_contains "$cr_imgs" "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0" "CR images include oauth2-proxy"
 assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "5" "CR yields five workload image slots (koku api + masu)"
 rm -f "$tmp_cr"
+# DEMO_KOKU_IMAGE replaces the whole repository, for api and masu alike
+tmp_cr="$(mktemp)"
+DEMO_KOKU_IMAGE=quay.io/me/koku DEMO_KOKU_TAG=arm64 render_preprod_cr \
+  "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
+  "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
+ov_imgs="$(cr_workload_images "$tmp_cr")"
+assert_eq "$(printf '%s\n' "$ov_imgs" | grep -c '^quay.io/me/koku:arm64$')" "2" "koku override applies to api and masu"
+assert_not_contains "$ov_imgs" "koku-onprem" "koku override leaves no part of the default repository"
+rm -f "$tmp_cr"
 
 # installed operator image from the CSV (stub oc)
 cat >"${stub_dir}/oc-opimg" <<'EOF'
