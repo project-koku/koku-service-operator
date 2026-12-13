@@ -43,7 +43,6 @@ S3_NO_VERIFY_SSL="${S3_NO_VERIFY_SSL:-true}"
 S3_NO_SIGN_REQUEST="${S3_NO_SIGN_REQUEST:-true}"
 NAMESPACE="${NAMESPACE:-cost-onprem}"
 STOP_FILE="/tmp/soak-stop"
-LISTENER_CPU="${LISTENER_CPU:-none}"
 DRY_RUN=false
 BACKGROUND=false
 LOG_FILE="/tmp/soak-loop.log"
@@ -64,7 +63,7 @@ Options:
                          --iteration-hours 0.25 for a ~1h validation)
   --s3-bucket BUCKET    S3 bucket for checkpoints (required for S3 upload)
   --s3-endpoint URL     S3 endpoint URL (your team's perf-results storage)
-  --listener-cpu MODE   Listener CPU mode: none, max (default: none)
+  --listener-cpu MODE   Accepted for compatibility; no effect (the operator has no Listener)
   --namespace NS        Kubernetes namespace (default: cost-onprem)
   --stop-file PATH      Stop signal file (default: /tmp/soak-stop)
   --background, -d      Daemonize via nohup and return immediately (no
@@ -102,7 +101,7 @@ while [[ $# -gt 0 ]]; do
         --iterations)    EXPLICIT_ITERATIONS="$2"; shift 2 ;;
         --s3-bucket)     S3_BUCKET="$2"; shift 2 ;;
         --s3-endpoint)   S3_ENDPOINT="$2"; shift 2 ;;
-        --listener-cpu)  LISTENER_CPU="$2"; shift 2 ;;
+        --listener-cpu)  echo "warning: --listener-cpu has no effect: the operator has no Listener (COST-8653)" >&2; shift 2 ;;
         --namespace)     NAMESPACE="$2"; shift 2 ;;
         --stop-file)     STOP_FILE="$2"; shift 2 ;;
         --background|-d) BACKGROUND=true; shift ;;
@@ -218,7 +217,6 @@ preflight() {
     log_info "Condensed mode: ${SOAK_CONDENSED:-false}"
     log_info "Total iterations: ${TOTAL_ITERATIONS}"
     log_info "Namespace:       ${NAMESPACE}"
-    log_info "Listener CPU:    ${LISTENER_CPU}"
     log_info "Results dir:     ${RESULTS_DIR}"
     log_info "Stop file:       ${STOP_FILE}"
     log_info "S3 bucket:       ${S3_BUCKET:-<none>}"
@@ -351,7 +349,6 @@ publish_checkpoint() {
     "namespace": "${NAMESPACE}",
     "iteration_hours": ${ITERATION_HOURS},
     "soak_days": ${SOAK_DAYS},
-    "listener_cpu": "${LISTENER_CPU}",
     "condensed": $([ "${SOAK_CONDENSED:-}" = "true" ] && echo "true" || echo "false")
   }
 }
@@ -415,7 +412,6 @@ publish_final_summary() {
     "namespace": "${NAMESPACE}",
     "iteration_hours": ${ITERATION_HOURS},
     "soak_days": ${SOAK_DAYS},
-    "listener_cpu": "${LISTENER_CPU}",
     "condensed": $([ "${SOAK_CONDENSED:-}" = "true" ] && echo "true" || echo "false")
   }
 }
