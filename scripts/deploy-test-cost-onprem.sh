@@ -904,20 +904,19 @@ print_summary() {
 
 print_completion() {
     echo ""
-    log_success "Deployment completed successfully"
+    log_success "Completed successfully"
     echo ""
-    log_info "Cost On-Prem with JWT authentication deployed to namespace: ${NAMESPACE}"
+    log_info "Test infrastructure ready in namespace: ${NAMESPACE}"
     echo ""
-    log_info "Next steps:"
-    echo "  1. Verify: oc get pods -n ${NAMESPACE}"
-    echo "  2. Check route: oc get route -n ${NAMESPACE}"
-    echo "  3. View logs: oc logs -n ${NAMESPACE} -l app.kubernetes.io/component=ingress -f"
+    log_info "To install Cost Management, use the operator:"
+    echo "  IMG=quay.io/<you>/koku-service-operator:<tag> ./scripts/deploy-incluster.sh ${NAMESPACE}"
+    echo "  or: ./scripts/deploy-test-operator.sh --namespace ${NAMESPACE} --deploy-s4"
     echo ""
 }
 
 main() {
     echo ""
-    echo -e "${CYAN}Cost On-Prem OpenShift with JWT Authentication Deployment${NC}"
+    echo -e "${CYAN}Cost On-Prem test infrastructure and test orchestration${NC}"
     echo ""
 
     # Parse command line arguments
