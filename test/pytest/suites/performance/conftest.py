@@ -188,21 +188,12 @@ def koku_api_url(cluster_config: ClusterConfig) -> str:
 
 
 @pytest.fixture(scope="session")
-def ingress_pod(cluster_config: ClusterConfig) -> str:
-    """Get the ingress pod name, skipping if not found."""
-    pod = get_pod_by_label(cluster_config.namespace, "app.kubernetes.io/component=ingress")
-    if not pod:
-        pytest.skip("Ingress pod not found")
-    return pod
-
-
-@pytest.fixture(scope="session")
 def koku_api_pod(cluster_config: ClusterConfig) -> str:
     """Get the koku-api pod name for in-cluster API calls.
 
-    The operator NetworkPolicy blocks the ingress pod from reaching koku-api
-    on port 8000, so source registration and source-type lookups must be exec'd
-    from the koku-api pod itself.  Use this fixture (with container=_KOKU_API_CONTAINER)
+    The operator NetworkPolicy admits only selected pods to koku-api on port
+    8000, so source registration and source-type lookups are exec'd from the
+    koku-api pod itself.  Use this fixture (with container=_KOKU_API_CONTAINER)
     wherever register_source / get_source_type_id is called.
 
     See: suites/cost_management/conftest.py for the same pattern.
@@ -304,7 +295,6 @@ def labeled_nise_source(
     perf_cleanup,
     ensure_tags_enabled,
     koku_api_url: str,
-    ingress_pod: str,
     koku_api_pod: str,
 ):
     """Create a NISE source with labeled data for tag filtering tests.
@@ -441,7 +431,7 @@ def labeled_nise_source(
             f"Manifest processing did not complete for cluster {cluster_id} "
             f"after {processing_timeout}s "
             f"(processed={proc_result.get('num_processed_files', 0)} files). "
-            "Check listener and celery-worker logs."
+            "Check the koku-api and OCP worker logs."
         )
 
     # Confirm summary table rows with pod_labels
@@ -515,7 +505,7 @@ def labeled_nise_source(
                 f"Summary table has no rows with pod_labels for cluster {cluster_id} "
                 f"after {label_wait_max}s ({total} total rows, {with_labels} with labels). "
                 f"Data uploaded (HTTP 202) but labels not summarized. "
-                f"Check celery-worker-summary and listener logs."
+                f"Check the summary worker logs."
             )
     else:
         pytest.fail(

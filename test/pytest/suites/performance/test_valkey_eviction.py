@@ -477,7 +477,6 @@ class TestValkeyEvictionCorrelation:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup: PerfCleanupTracker,
-        ingress_pod: str,
         koku_api_pod: str,
     ):
         """PERF-VK-001: Eviction correlation under constrained Valkey memory.
@@ -541,7 +540,7 @@ class TestValkeyEvictionCorrelation:
             cleanup_database_records(self.namespace, db_pod, cluster_id)
 
             with perf_timer.measure("source_registration"):
-                # Use koku_api_pod: operator NetworkPolicy blocks ingress_pod
+                # Use koku_api_pod: the operator NetworkPolicy admits it to koku-api:8000
                 # from reaching koku-api:8000.
                 source = register_source(
                     self.namespace, koku_api_pod, koku_api_url,

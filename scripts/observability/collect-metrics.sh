@@ -238,8 +238,10 @@ METRIC_NAMES=(
     pod_cpu_usage
     pod_memory_usage_bytes
     # Per-component resource metrics
-    koku_api_cpu_cores
-    koku_api_memory_mb
+    # Pods that receive uploads: koku-api on the operator; the chart also runs
+    # the Listener and ingress pods. Older snapshots call these listener_*.
+    upload_path_cpu_cores
+    upload_path_memory_mb
     celery_worker_cpu_cores
     celery_worker_memory_mb
     postgres_cpu_cores
@@ -270,8 +272,8 @@ METRIC_QUERIES=(
     "increase(redis_evicted_keys_total{namespace=\"${NAMESPACE}\"}[5m])"
     "sum(rate(container_cpu_usage_seconds_total{namespace=\"${NAMESPACE}\", container!=\"\", container!=\"POD\"}[5m])) by (pod)"
     "sum(container_memory_working_set_bytes{namespace=\"${NAMESPACE}\", container!=\"\", container!=\"POD\"}) by (pod)"
-    "sum(rate(container_cpu_usage_seconds_total{namespace=\"${NAMESPACE}\", pod=~\".*koku-api.*\", container!=\"\", container!=\"POD\"}[5m]))"
-    "sum(container_memory_working_set_bytes{namespace=\"${NAMESPACE}\", pod=~\".*koku-api.*\", container!=\"\", container!=\"POD\"}) / 1024 / 1024"
+    "sum(rate(container_cpu_usage_seconds_total{namespace=\"${NAMESPACE}\", pod=~\".*koku-api.*|.*listener.*|.*ingress.*\", container!=\"\", container!=\"POD\"}[5m]))"
+    "sum(container_memory_working_set_bytes{namespace=\"${NAMESPACE}\", pod=~\".*koku-api.*|.*listener.*|.*ingress.*\", container!=\"\", container!=\"POD\"}) / 1024 / 1024"
     "sum(rate(container_cpu_usage_seconds_total{namespace=\"${NAMESPACE}\", pod=~\".*worker.*|.*clowder-worker.*|.*celery.*\", container!=\"\", container!=\"POD\"}[5m]))"
     "sum(container_memory_working_set_bytes{namespace=\"${NAMESPACE}\", pod=~\".*worker.*|.*clowder-worker.*|.*celery.*\", container!=\"\", container!=\"POD\"}) / 1024 / 1024"
     "sum(rate(container_cpu_usage_seconds_total{namespace=\"${NAMESPACE}\", pod=~\".*postgres.*|.*database.*|.*db.*\", container!=\"\", container!=\"POD\"}[5m]))"

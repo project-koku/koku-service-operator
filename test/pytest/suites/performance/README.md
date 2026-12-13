@@ -145,7 +145,7 @@ Each test result follows this structure:
       "upload_seconds": 1.2,
       "upload_mb_per_second": 2.08
     },
-    "listener_cpu_cores": 0.85,
+    "ocp_worker_cpu_cores": 0.85,
     "processing_completed": true
   },
   "passed": true,

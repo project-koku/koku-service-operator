@@ -771,7 +771,7 @@ class TestSoakStability:
         """
         return f"{gateway_url}/ingress/v1/upload"
 
-    # ingress_pod and koku_api_url are provided by session-scoped fixtures
+    # koku_api_pod and koku_api_url are provided by session-scoped fixtures
     # in conftest.py
 
     @pytest.mark.skipif(
@@ -788,7 +788,6 @@ class TestSoakStability:
         perf_config: PerfTestConfig,
         gateway_url,
         upload_url,
-        ingress_pod,
         koku_api_pod,
         koku_api_url,
         jwt_token: JWTToken,
