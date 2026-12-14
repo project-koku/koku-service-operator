@@ -68,10 +68,15 @@ func TestReconcileCoreServices_ReportingClientBootstrapLifecycle(t *testing.T) {
 	}
 	markAllDeploymentsReady(t, c, testNamespace)
 
-	// RBAC ready: the Job is created and the pass requeues while it runs,
-	// without holding back core readiness.
-	if result := reconcile("create"); result.RequeueAfter != requeueFast {
-		t.Fatalf("expected a fast requeue while the bootstrap runs, got %+v", result)
+	// RBAC ready: the Job is created and the pipeline continues to the later
+	// phases in the same pass. The Job watch brings the next reconcile.
+	laterPhaseRan := false
+	result, err := runPhases([]PhaseFn{
+		func() (Result, error) { return r.reconcileCoreServices(ctx, cfg) },
+		func() (Result, error) { laterPhaseRan = true; return Result{}, nil },
+	})
+	if err != nil || !result.IsZero() || !laterPhaseRan {
+		t.Fatalf("a running bootstrap must not stop the pipeline: result=%+v err=%v laterPhaseRan=%v", result, err, laterPhaseRan)
 	}
 	job, ok := bootstrapJob(t, c, cfg)
 	if !ok || bootstrapClients(job) != "100001 1111111 cost-management-operator" {
@@ -120,6 +125,14 @@ func TestReconcileCoreServices_ReportingClientBootstrapLifecycle(t *testing.T) {
 	}
 	if warnings := countEvents(drainEvents(r), reasonReportingClientBootstrapFailed); warnings != 1 {
 		t.Fatalf("expected one %s event across two passes, got %d", reasonReportingClientBootstrapFailed, warnings)
+	}
+
+	// An RBAC outage replaces the condition reason; once RBAC recovers, the
+	// same failed Job is not reported again.
+	r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionFalse, reasonWaitingForRBAC, msgWaitingForRBACAPI)
+	reconcile("failed after rbac outage")
+	if warnings := countEvents(drainEvents(r), reasonReportingClientBootstrapFailed); warnings != 0 {
+		t.Fatalf("the same failed Job was reported again after an RBAC outage: %d events", warnings)
 	}
 	if _, ok := bootstrapJob(t, c, cfg); !ok {
 		t.Fatal("the failed Job must stay for its logs while its inputs are unchanged")

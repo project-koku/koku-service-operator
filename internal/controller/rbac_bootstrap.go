@@ -19,11 +19,18 @@ const reasonReportingClientBootstrapFailed = "ReportingClientBootstrapFailed"
 
 // rbacBootstrapState is the reporting-client bootstrap outcome for one pass.
 type rbacBootstrapState struct {
-	// Pending is true while a Job is being created, replaced or run.
-	Pending bool
 	// Failure describes a failed Job whose inputs are unchanged.
 	Failure string
+	// NewFailure is true only on the pass that first records this Job's
+	// failure, so the caller emits one Warning per failed Job.
+	NewFailure bool
 }
+
+// bootstrapFailureReportedAnnotation marks a failed bootstrap Job whose
+// Warning was emitted. It lives on the Job, so a replacement Job is reported
+// again, while condition changes (such as an RBAC outage) and operator
+// restarts are not.
+const bootstrapFailureReportedAnnotation = "koku.costmanagement.io/failure-reported"
 
 // reconcileRBACBootstrap keeps the reporting-client bootstrap Job in step with
 // spec.rbac.reportingClients once the RBAC API is ready. It never blocks the
@@ -46,36 +53,45 @@ func (r *CostManagementServiceConfigReconciler) reconcileRBACBootstrap(ctx conte
 		}
 		r.Recorder.Eventf(cfg, corev1.EventTypeNormal, "ReportingClientBootstrapStarted",
 			"Bootstrapping %d reporting client(s): %s", len(cfg.Spec.RBAC.ReportingClients), name)
-		return rbacBootstrapState{Pending: true}, nil
+		return rbacBootstrapState{}, nil
 	}
 	if err != nil {
 		return rbacBootstrapState{}, err
 	}
 	if !existing.DeletionTimestamp.IsZero() {
-		return rbacBootstrapState{Pending: true}, nil
+		return rbacBootstrapState{}, nil
 	}
 
 	failed, complete := isJobFailed(existing), isJobComplete(existing)
 	if desired == nil || resources.MigrationExecutionID(existing) != resources.MigrationExecutionID(desired) {
 		// Let a running bootstrap finish before replacing or removing it.
 		if !failed && !complete {
-			return rbacBootstrapState{Pending: true}, nil
+			return rbacBootstrapState{}, nil
 		}
 		if err := r.Delete(ctx, existing,
 			client.PropagationPolicy(metav1.DeletePropagationForeground),
 			client.Preconditions{UID: &existing.UID}); err != nil && !errors.IsNotFound(err) {
 			return rbacBootstrapState{}, fmt.Errorf("delete stale %s: %w", name, err)
 		}
-		return rbacBootstrapState{Pending: desired != nil}, nil
+		return rbacBootstrapState{}, nil
 	}
 
 	switch {
 	case failed:
-		return rbacBootstrapState{Failure: fmt.Sprintf(
-			"Job %s failed; reporting clients may lack the Sources administrator grant. See the Job logs.", name)}, nil
+		state := rbacBootstrapState{Failure: fmt.Sprintf(
+			"Job %s failed; reporting clients may lack the Sources administrator grant. See the Job logs.", name)}
+		if existing.Annotations[bootstrapFailureReportedAnnotation] == "" {
+			patch := client.MergeFrom(existing.DeepCopy())
+			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, bootstrapFailureReportedAnnotation, "true")
+			if err := r.Patch(ctx, existing, patch); err != nil {
+				return rbacBootstrapState{}, fmt.Errorf("mark %s failure reported: %w", name, err)
+			}
+			state.NewFailure = true
+		}
+		return state, nil
 	case complete:
 		return rbacBootstrapState{}, nil
 	default:
-		return rbacBootstrapState{Pending: true}, nil
+		return rbacBootstrapState{}, nil
 	}
 }

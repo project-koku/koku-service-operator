@@ -695,24 +695,23 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
 
-	// Reporting-client bootstrap runs beside the rollout and never blocks it.
+	// Reporting-client bootstrap runs beside the rollout and never blocks it:
+	// a running Job does not requeue the pass, because a requeue would stop
+	// the later phases. The controller owns the Job, so its completion or
+	// failure triggers the next reconcile.
 	bootstrap, err := r.reconcileRBACBootstrap(ctx, cfg)
 	if err != nil {
 		return Result{}, fmt.Errorf("rbac bootstrap: %w", err)
 	}
 	if bootstrap.Failure != "" {
-		if prev := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady); prev == nil || prev.Reason != reasonReportingClientBootstrapFailed {
+		if bootstrap.NewFailure {
 			r.Recorder.Event(cfg, corev1.EventTypeWarning, reasonReportingClientBootstrapFailed, bootstrap.Failure)
 		}
 		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionFalse, reasonReportingClientBootstrapFailed, bootstrap.Failure)
 	} else {
 		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionTrue, reasonRBACAvailable, "")
 	}
-	result, err := r.waitForCoreServiceReadiness(ctx, cfg)
-	if err == nil && bootstrap.Pending && result.IsZero() {
-		result = Result{RequeueAfter: requeueFast}
-	}
-	return result, err
+	return r.waitForCoreServiceReadiness(ctx, cfg)
 }
 
 func (r *CostManagementServiceConfigReconciler) waitForCoreServiceReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
