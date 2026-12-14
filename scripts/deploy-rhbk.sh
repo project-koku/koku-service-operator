@@ -1233,6 +1233,9 @@ spec:
           - "${UI_BASE_URL}/oauth2/callback"
         webOrigins:
           - "$UI_BASE_URL"
+        attributes:
+          # The UI auth-proxy sidecar's /logout redirects here via Keycloak end_session.
+          post.logout.redirect.uris: "${UI_BASE_URL}/*"
         defaultClientScopes:
           - openid
           - api.console
@@ -1634,7 +1637,7 @@ extract_client_secret() {
     # Extract operator client secret
     extract_single_client_secret "$COST_MGMT_OPERATOR_CLIENT_ID" "keycloak-client-secret-cost-management-operator" || echo_warning "Failed to extract operator client secret"
 
-    # Extract UI client secret (used by oauth2-proxy for authorization_code flow)
+    # Extract UI client secret (used by the UI auth-proxy sidecar for authorization_code flow)
     extract_single_client_secret "$COST_MGMT_UI_CLIENT_ID" "keycloak-client-secret-cost-management-ui" || echo_warning "Failed to extract UI client secret"
 
     # Extract RBAC sync client secret and mirror to cost-mgmt namespace.
@@ -2231,8 +2234,9 @@ display_summary() {
 
     echo_info "Cost Management UI Client Information:"
     echo_info "  Client ID: $COST_MGMT_UI_CLIENT_ID"
-    echo_info "  Client Type: Confidential (authorization_code flow for oauth2-proxy)"
+    echo_info "  Client Type: Confidential (authorization_code flow for the UI auth-proxy sidecar)"
     echo_info "  Redirect URI: ${UI_BASE_URL}/oauth2/callback"
+    echo_info "  Post Logout Redirect URI: ${UI_BASE_URL}/*"
     echo_info "  Web Origin: $UI_BASE_URL"
     echo_info "  Default Scopes: openid, api.console, profile, email"
     echo_info "  Optional Scopes: offline_access"

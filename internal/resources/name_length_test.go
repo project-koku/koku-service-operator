@@ -50,7 +50,7 @@ func nameViolations(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 		CeleryBeatDeployment(cfg), EnvoyDeployment(cfg),
 		IngressDeployment(cfg), KokuAPIDeployment(cfg), ListenerDeployment(cfg),
 		MasuDeployment(cfg), RBACAPIDeployment(cfg),
-		UIDeployment(cfg),
+		UIDeployment(cfg, testUIClientID),
 	}, CeleryWorkerDeployments(cfg)...)
 	for _, d := range deployments {
 		if d == nil {

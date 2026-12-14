@@ -143,8 +143,8 @@ NAMESPACE=cost-tests CR_NAME=cost-onprem ./config/samples/byoi/mirror-ui-oauth-s
 Override the Secret name with `spec.ui.oauthClientSecretRef.name` if needed.
 Cookie session Secret (`{cr}-ui-cookie-secret`) is still created by the operator.
 
-Set `spec.ui.app.image` and `spec.ui.oauthProxy.image` (repository and tag).
-Empty values yield `InvalidImageName`.
+Set `spec.ui.app.image` (repository and tag); empty values yield `InvalidImageName`.
+The UI auth-proxy sidecar runs `spec.auth.envoy.image`.
 
 ## Apply
 

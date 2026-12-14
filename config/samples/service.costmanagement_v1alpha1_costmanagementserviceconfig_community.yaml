@@ -51,7 +51,7 @@ spec:
     envoy:
       image:
         repository: docker.io/envoyproxy/envoy
-        tag: "v1.32.13"
+        tag: "v1.39.6"
     keycloak:
       # Required JWKS fetch URL (prefer in-cluster Service). When RHBK sets a
       # public hostname, tokens use that URL as iss — set issuerURL to match.
@@ -70,10 +70,6 @@ spec:
     #   ./config/samples/byoi/mirror-ui-oauth-secret.sh
     # oauthClientSecretRef:
     #   name: cost-management-ui-oauth-client
-    oauthProxy:
-      image:
-        repository: quay.io/oauth2-proxy/oauth2-proxy
-        tag: "v7.6.0"
     app:
       image:
         repository: quay.io/insights-onprem/koku-ui-onprem

@@ -26,7 +26,6 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 	cfg.Spec.CostManagement.Masu.Image = pin("masu")
 	cfg.Spec.Ingress.Image = pin("ingress")
 	cfg.Spec.UI.App.Image = pin("ui")
-	cfg.Spec.UI.OAuthProxy.Image = pin("oauth-proxy")
 	cfg.Spec.Auth.Envoy.Image = pin("envoy")
 
 	if missing := MissingWorkloadImages(cfg); len(missing) != 0 {
@@ -57,7 +56,7 @@ func TestWorkloads_UseDigestPins(t *testing.T) {
 		{CeleryWorkerDeployment(cfg, "celery", costv1alpha1.CeleryWorkerSpec{}), []string{"koku"}},
 		{RBACAPIDeployment(cfg), []string{"koku-service-operator"}},
 		{IngressDeployment(cfg), []string{"ingress"}},
-		{UIDeployment(cfg), []string{"ui", "oauth-proxy"}}, {EnvoyDeployment(cfg), []string{"envoy"}},
+		{UIDeployment(cfg, testUIClientID), []string{"ui", "envoy"}}, {EnvoyDeployment(cfg), []string{"envoy"}},
 	} {
 		assertImages(workload.deployment.Name, workload.deployment.Spec.Template.Spec.Containers, workload.components...)
 	}

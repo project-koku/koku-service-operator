@@ -72,24 +72,28 @@ class TestUIOAuthFlow:
         
         assert status == "Running", f"UI pod status: {status}"
 
-    def test_oauth_proxy_no_tls_errors(self, cluster_config):
-        """Verify no TLS errors in oauth-proxy logs."""
+    def test_auth_proxy_no_tls_errors(self, cluster_config):
+        """Verify no upstream TLS errors in the Envoy auth-proxy logs."""
         result = run_oc_command([
             "logs", "-n", cluster_config.namespace,
             "-l", "app.kubernetes.io/component=ui",
-            "-c", "oauth-proxy",
+            "-c", "auth-proxy",
             "--tail=100"
         ], check=False)
         
         if result.returncode != 0:
-            pytest.skip("Could not get oauth-proxy logs")
+            pytest.skip("Could not get auth-proxy logs")
         
         logs = result.stdout.lower()
-        tls_errors = [r"tls.*error", r"certificate.*error", r"x509"]
+        tls_errors = [
+            r"upstream connect error",
+            r"tls_error",
+            r"certificate_verify_failed",
+        ]
         
         for pattern in tls_errors:
             if re.search(pattern, logs):
-                pytest.fail(f"TLS error found in oauth-proxy logs: {pattern}")
+                pytest.fail(f"TLS error found in auth-proxy logs: {pattern}")
 
     def test_password_grant_token_acquisition(
         self,

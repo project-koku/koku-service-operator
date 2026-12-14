@@ -91,11 +91,11 @@ spec:
         - "cost-management-operator"
         - "cost-management-ui"
     envoy:
-      # OSSM proxyv2-rhel9:2.6 is deprecated (EOL 2026-06-30). Do not change
-      # this tag without checking the operator Envoy bootstrap still matches.
+      # This image also runs the UI auth-proxy sidecar; keep it at Envoy >= 1.39.
+      # `make verify-envoy-config` validates the rendered configs in this image.
       image:
-        repository: registry.redhat.io/openshift-service-mesh/proxyv2-rhel9
-        tag: "2.6"
+        repository: registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9
+        tag: "1.31.4"
 
   costManagement:
     api:
@@ -127,10 +127,6 @@ spec:
       image:
         repository: quay.io/insights-onprem/koku-ui-onprem
         tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-    oauthProxy:
-      image:
-        repository: registry.redhat.io/rhceph/oauth2-proxy-rhel9
-        tag: "v7.6.0"
 
   monitoring:
     enabled: true

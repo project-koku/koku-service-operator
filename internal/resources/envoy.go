@@ -82,7 +82,12 @@ func KeycloakAudiences(cfg *costv1alpha1.CostManagementServiceConfig) []string {
 
 // keycloakHostPort returns host and port for the Envoy JWKS cluster.
 func keycloakHostPort(cfg *costv1alpha1.CostManagementServiceConfig) (host string, port int32, useTLS bool) {
-	raw := KeycloakURL(cfg)
+	return urlHostPort(KeycloakURL(cfg))
+}
+
+// urlHostPort splits an http(s) URL into the host, port (scheme default when
+// absent) and whether the scheme is https.
+func urlHostPort(raw string) (host string, port int32, useTLS bool) {
 	if raw == "" {
 		return "", 0, false
 	}
@@ -106,6 +111,44 @@ func keycloakHostPort(cfg *costv1alpha1.CostManagementServiceConfig) (host strin
 		return host, 443, true
 	}
 	return host, 80, false
+}
+
+// keycloakUpstreamTLS renders the transport_socket for an Envoy cluster that
+// reaches Keycloak at host (already YAML-escaped). It verifies the server
+// against the combined CA bundle and the host name, unless
+// auth.keycloak.tls.insecureSkipVerify is set without a CA Secret.
+func keycloakUpstreamTLS(cfg *costv1alpha1.CostManagementServiceConfig, host string) string {
+	skipVerify := cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify &&
+		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName == ""
+	if skipVerify {
+		return fmt.Sprintf(`
+    transport_socket:
+      name: envoy.transport_sockets.tls
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        sni: %s
+        common_tls_context:
+          tls_params:
+            tls_minimum_protocol_version: TLSv1_2
+          validation_context:
+            trust_chain_verification: ACCEPT_UNTRUSTED`, host)
+	}
+	return fmt.Sprintf(`
+    transport_socket:
+      name: envoy.transport_sockets.tls
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        sni: %s
+        common_tls_context:
+          tls_params:
+            tls_minimum_protocol_version: TLSv1_2
+          validation_context:
+            trusted_ca:
+              filename: /etc/ca-certificates/ca-bundle.crt
+            match_typed_subject_alt_names:
+              - san_type: DNS
+                matcher:
+                  exact: %s`, host, host)
 }
 
 func serviceFQDN(name, namespace string) string {
@@ -341,38 +384,7 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	ns := cfg.Namespace
 	tlsBlock := ""
 	if useTLS {
-		skipVerify := cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify &&
-			cfg.Spec.Auth.Keycloak.TLS.CACertSecretName == ""
-		if skipVerify {
-			tlsBlock = fmt.Sprintf(`
-    transport_socket:
-      name: envoy.transport_sockets.tls
-      typed_config:
-        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
-        sni: %s
-        common_tls_context:
-          tls_params:
-            tls_minimum_protocol_version: TLSv1_2
-          validation_context:
-            trust_chain_verification: ACCEPT_UNTRUSTED`, kcHost)
-		} else {
-			tlsBlock = fmt.Sprintf(`
-    transport_socket:
-      name: envoy.transport_sockets.tls
-      typed_config:
-        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
-        sni: %s
-        common_tls_context:
-          tls_params:
-            tls_minimum_protocol_version: TLSv1_2
-          validation_context:
-            trusted_ca:
-              filename: /etc/ca-certificates/ca-bundle.crt
-            match_typed_subject_alt_names:
-              - san_type: DNS
-                matcher:
-                  exact: %s`, kcHost, kcHost)
-		}
+		tlsBlock = keycloakUpstreamTLS(cfg, kcHost)
 	}
 
 	knobs := ProfileKnobsFor(cfg)

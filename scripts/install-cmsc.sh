@@ -1184,7 +1184,7 @@ deploy_helm_chart() {
 
     # RHBK advertises the public Route as OIDC issuer even when JWKS uses the
     # in-cluster Service URL. Patch issuerURL from the detected Keycloak hostname
-    # so oauth2-proxy / Envoy match tokens without hardcoding a cluster URL in the sample.
+    # so the UI auth-proxy / Envoy gateway match tokens without hardcoding a cluster URL in the sample.
     if [ -z "${KEYCLOAK_URL:-}" ]; then
         detect_keycloak || true
     fi
@@ -1925,16 +1925,16 @@ verify_keycloak_ui_client_secret() {
     fi
 }
 
-# Function to create UI secrets required by oauth2-proxy
+# Function to create UI secrets required by the UI auth-proxy sidecar
 # These are created BEFORE helm install (secrets should NEVER be in Helm charts)
 create_ui_secrets() {
-    echo_info "Creating UI secrets for oauth2-proxy..."
+    echo_info "Creating UI secrets for the UI auth-proxy sidecar..."
 
     # Operator expects {cmsc.metadata.name}-ui-oauth-client / -ui-cookie-secret
     # (sample CR name is cost-management; HELM_RELEASE_NAME is the namespace/release label).
     local release_name="${CR_NAME:-cost-onprem}"
 
-    # 1. Create cookie secret (random session encryption key)
+    # 1. Create cookie secret (random session cookie HMAC key)
     local cookie_secret_name="${release_name}-ui-cookie-secret"
     if kubectl get secret "$cookie_secret_name" -n "$NAMESPACE" >/dev/null 2>&1; then
         echo_info "Cookie secret '$cookie_secret_name' already exists"
@@ -2036,7 +2036,7 @@ create_django_secret() {
     fi
 }
 
-# Function to create Keycloak CA certificate secret for oauth2-proxy TLS trust
+# Function to create Keycloak CA certificate secret for UI auth-proxy TLS trust
 create_keycloak_ca_secret() {
     echo_info "Creating Keycloak CA certificate secret for TLS trust..."
 
@@ -2108,7 +2108,7 @@ create_keycloak_ca_secret() {
 
     if [ -z "$ca_cert" ]; then
         echo_error "Failed to extract Keycloak CA certificate using any method"
-        echo_info "  The oauth2-proxy may fail to connect to Keycloak with TLS errors"
+        echo_info "  The UI auth-proxy may fail to connect to Keycloak with TLS errors"
         echo_info "  You can manually create the secret with:"
         echo_info "    kubectl create secret generic $secret_name --from-file=ca.crt=<your-ca-cert> -n $NAMESPACE"
         return 1
@@ -2380,10 +2380,10 @@ main() {
         fi
     fi
 
-    # Create Keycloak CA certificate secret for oauth2-proxy TLS trust (if Keycloak is available)
+    # Create Keycloak CA certificate secret for UI auth-proxy TLS trust (if Keycloak is available)
     if [ "$JWT_AUTH_ENABLED" = "true" ] && [ -n "$KEYCLOAK_NAMESPACE" ]; then
         if ! create_keycloak_ca_secret; then
-            echo_warning "Failed to create Keycloak CA secret. oauth2-proxy may have TLS issues."
+            echo_warning "Failed to create Keycloak CA secret. The UI auth-proxy may have TLS issues."
             echo_info "  You may need to manually create the keycloak-ca-cert secret"
         fi
     fi

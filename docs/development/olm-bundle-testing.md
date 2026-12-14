@@ -33,7 +33,7 @@ Do **not** set `IMAGE_TAG_BASE` to the `*-bundle` repo name.
 (Konflux) builds; only the bundle content differs.
 
 The operator reads its operand images from `RELATED_IMAGE_<KEY>` variables on
-the manager Deployment (`oauthProxy` → `RELATED_IMAGE_OAUTH_PROXY`). With none
+the manager Deployment (`gateway` → `RELATED_IMAGE_GATEWAY`). With none
 set (`make run`, `make deploy`) it uses the embedded
 `internal/release/images.json`; with any set they are the complete release,
 and a partial set fails at startup.

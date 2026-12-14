@@ -23,7 +23,6 @@ func pinTestImages(cfg *costv1alpha1.CostManagementServiceConfig) {
 		return costv1alpha1.ImageSpec{Repository: repo, Tag: tag}
 	}
 	cfg.Spec.Auth.Envoy.Image = img("example.com/envoy", "v1")
-	cfg.Spec.UI.OAuthProxy.Image = img("example.com/oauth2-proxy", "v1")
 	cfg.Spec.UI.App.Image = img("example.com/ui", "v1")
 	cfg.Spec.CostManagement.API.Image = img("example.com/koku", "v1")
 	cfg.Spec.CostManagement.Masu.Image = img("example.com/koku", "v1")

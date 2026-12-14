@@ -163,6 +163,30 @@ Keep existing generated credentials across upgrades and reconciliation. Native
 crypto does not migrate or reissue existing Secrets. Repeat ordinary-cluster
 smoke testing to verify the `auto` path remains usable outside FIPS mode.
 
+## Operand FIPS: gateway and UI auth sidecar
+
+The API gateway and the UI auth-proxy sidecar both run `spec.auth.envoy.image`.
+The downstream bundle (`hack/bundle/downstream.yaml`) pins the OSSM 3 Envoy
+image (`registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9`), which
+uses the OpenSSL FIPS provider on a FIPS host. The upstream default
+(`docker.io/envoyproxy/envoy`) makes no FIPS claim.
+
+Only the downstream bundle sets
+`features.operators.openshift.io/fips-compliant: "true"`, through the
+`hack/bundle/downstream.yaml` annotations. The upstream base CSV sets it to
+`"false"`.
+
+The UI sidecar needs Envoy 1.39 or later. Before changing a gateway image, run:
+
+```sh
+make verify-envoy-config
+```
+
+It renders the gateway and UI auth configs and runs `envoy --mode validate` in
+the upstream and downstream gateway images (the downstream image needs a
+`registry.redhat.io` login). Set `ENVOY_IMAGES` to check other images. CI runs
+it on the upstream image.
+
 ## References
 
 - [Go FIPS documentation](https://go.dev/doc/security/fips140)

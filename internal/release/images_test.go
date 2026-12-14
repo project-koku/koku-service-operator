@@ -102,7 +102,6 @@ func TestDefaultSampleResolvesFromRelease(t *testing.T) {
 		"spec.ingress.image":             cfg.Spec.Ingress.Image,
 		"spec.auth.envoy.image":          cfg.Spec.Auth.Envoy.Image,
 		"spec.ui.app.image":              cfg.Spec.UI.App.Image,
-		"spec.ui.oauthProxy.image":       cfg.Spec.UI.OAuthProxy.Image,
 	} {
 		if hasReference(image) {
 			t.Errorf("default sample pins %s; leave operand images to the release", path)
@@ -131,7 +130,7 @@ func TestEnvironmentOverridesEmbeddedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fromEnv["oauthProxy"] != "registry.example.com/oauthproxy:v2" || len(fromEnv) != len(embedded) {
+	if fromEnv["gateway"] != "registry.example.com/gateway:v2" || len(fromEnv) != len(embedded) {
 		t.Fatalf("environment release = %v", fromEnv)
 	}
 	if fromEnv.ID() == embedded.ID() {
@@ -237,7 +236,7 @@ func TestParseBundleReturnsContextualErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `missing required image "gateway"`) {
 		t.Fatalf("incomplete embedded image map error = %v", err)
 	}
-	data := []byte(`{"gateway":"invalid","ingress":"x","koku":"x","oauthProxy":"x","ui":"x"}`)
+	data := []byte(`{"gateway":"invalid","ingress":"x","koku":"x","ui":"x"}`)
 	_, err = parseBundle(data)
 	if err == nil || !strings.Contains(err.Error(), `image "gateway"`) {
 		t.Fatalf("invalid embedded image reference error = %v", err)

@@ -393,8 +393,8 @@ render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.y
   "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
 cr_imgs="$(cr_workload_images "$tmp_cr")"
 assert_contains "$cr_imgs" "quay.io/project-koku/koku:422f758" "CR images include koku"
-assert_contains "$cr_imgs" "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0" "CR images include oauth2-proxy"
-assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "6" "CR yields six workload image slots (koku api + masu)"
+assert_contains "$cr_imgs" "registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9:1.31.4" "CR images include the Envoy gateway (also the UI auth-proxy)"
+assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "5" "CR yields five workload image slots (koku api + masu)"
 rm -f "$tmp_cr"
 
 # installed operator image from the CSV (stub oc)

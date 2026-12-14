@@ -339,8 +339,9 @@ type KeycloakTLSSpec struct {
 	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
 	// CACertSecretName is an existing Secret with key ca.crt used to verify
 	// Keycloak TLS (typically the OpenShift router CA when issuerURL is a
-	// public Route). When empty, oauth-proxy falls back to the cluster
-	// service CA ConfigMap — which does not trust Route certificates.
+	// public Route). It is added to the CA bundle the gateway and the UI auth
+	// sidecar use for Keycloak; the bundle already holds the system trust store
+	// and the cluster service CA.
 	CACertSecretName string `json:"caCertSecretName,omitempty"`
 }
 
@@ -499,25 +500,29 @@ func (s SaaSCeleryWorkerSpec) CeleryWorkerSpec() CeleryWorkerSpec {
 
 type UIConfig struct {
 	// +kubebuilder:validation:Minimum=0
-	ReplicaCount *int32         `json:"replicaCount,omitempty"`
-	OAuthProxy   OAuthProxySpec `json:"oauthProxy,omitempty"`
-	App          UIAppSpec      `json:"app,omitempty"`
+	ReplicaCount *int32 `json:"replicaCount,omitempty"`
+	// OAuthProxy configures the UI auth sidecar (Envoy, running
+	// spec.auth.envoy.image), which replaced oauth2-proxy. Only resources
+	// apply; image, cookieExpire and cookieRefresh are deprecated and ignored.
+	OAuthProxy OAuthProxySpec `json:"oauthProxy,omitempty"`
+	App        UIAppSpec      `json:"app,omitempty"`
 	// OAuthClientSecretRef names a Secret in the CR namespace with keys
-	// client-id and client-secret for oauth2-proxy.
+	// client-id and client-secret for the UI's confidential Keycloak client.
 	// When empty, defaults to {metadata.name}-ui-oauth-client.
 	OAuthClientSecretRef corev1.LocalObjectReference `json:"oauthClientSecretRef,omitempty"`
 }
 
 type OAuthProxySpec struct {
-	Image     ImageSpec                   `json:"image,omitempty"`
+	// Deprecated: ignored. The UI auth sidecar uses spec.auth.envoy.image.
+	Image ImageSpec `json:"image,omitempty"`
+	// Resources for the UI auth sidecar container.
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// Cookie session expiration (e.g. "720h").
+	// Deprecated: ignored. The session lasts as long as the Keycloak refresh
+	// token (realm SSO session settings).
 	// +kubebuilder:default:="720h"
 	CookieExpire string `json:"cookieExpire,omitempty"`
-	// How often oauth2-proxy refreshes the access token from Keycloak using the
-	// refresh token (e.g. "4m"). Must be shorter than the Keycloak access-token
-	// lifespan (default 5m); otherwise oauth2-proxy forwards an expired token to
-	// Envoy, which returns 401 and the RBAC UI reload-loops. Chart parity: "4m".
+	// Deprecated: ignored. The auth sidecar refreshes the access token from
+	// Keycloak when it expires.
 	// +kubebuilder:default:="4m"
 	CookieRefresh string `json:"cookieRefresh,omitempty"`
 }

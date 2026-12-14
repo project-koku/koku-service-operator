@@ -201,8 +201,9 @@ spec:
                             description: |-
                               CACertSecretName is an existing Secret with key ca.crt used to verify
                               Keycloak TLS (typically the OpenShift router CA when issuerURL is a
-                              public Route). When empty, oauth-proxy falls back to the cluster
-                              service CA ConfigMap — which does not trust Route certificates.
+                              public Route). It is added to the CA bundle the gateway and the UI auth
+                              sidecar use for Keycloak; the bundle already holds the system trust store
+                              and the cluster service CA.
                             type: string
                           insecureSkipVerify:
                             description: |-
@@ -1899,7 +1900,7 @@ spec:
                   oauthClientSecretRef:
                     description: |-
                       OAuthClientSecretRef names a Secret in the CR namespace with keys
-                      client-id and client-secret for oauth2-proxy.
+                      client-id and client-secret for the UI's confidential Keycloak client.
                       When empty, defaults to {metadata.name}-ui-oauth-client.
                     properties:
                       name:
@@ -1914,20 +1915,26 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                   oauthProxy:
+                    description: |-
+                      OAuthProxy configures the UI auth sidecar (Envoy, running
+                      spec.auth.envoy.image), which replaced oauth2-proxy. Only resources
+                      apply; image, cookieExpire and cookieRefresh are deprecated and ignored.
                     properties:
                       cookieExpire:
                         default: 720h
-                        description: Cookie session expiration (e.g. "720h").
+                        description: |-
+                          Deprecated: ignored. The session lasts as long as the Keycloak refresh
+                          token (realm SSO session settings).
                         type: string
                       cookieRefresh:
                         default: 4m
                         description: |-
-                          How often oauth2-proxy refreshes the access token from Keycloak using the
-                          refresh token (e.g. "4m"). Must be shorter than the Keycloak access-token
-                          lifespan (default 5m); otherwise oauth2-proxy forwards an expired token to
-                          Envoy, which returns 401 and the RBAC UI reload-loops. Chart parity: "4m".
+                          Deprecated: ignored. The auth sidecar refreshes the access token from
+                          Keycloak when it expires.
                         type: string
                       image:
+                        description: 'Deprecated: ignored. The UI auth sidecar uses
+                          spec.auth.envoy.image.'
                         properties:
                           digest:
                             description: Digest pins immutable image content. When
@@ -1949,8 +1956,7 @@ spec:
                         - repository
                         type: object
                       resources:
-                        description: ResourceRequirements describes the compute resource
-                          requirements.
+                        description: Resources for the UI auth sidecar container.
                         properties:
                           claims:
                             description: |-

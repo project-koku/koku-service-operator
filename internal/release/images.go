@@ -22,7 +22,7 @@ var shipped []byte
 type Bundle map[string]string
 
 // EnvPrefix follows the OLM convention for operand images: release key
-// oauthProxy is read from RELATED_IMAGE_OAUTH_PROXY. Bundles set these on the
+// gateway is read from RELATED_IMAGE_GATEWAY. Bundles set these on the
 // manager Deployment so one operator image can ship different operand sets.
 const EnvPrefix = "RELATED_IMAGE_"
 
@@ -83,7 +83,7 @@ func parseBundle(data []byte) (Bundle, error) {
 }
 
 func (b Bundle) validate(source string) error {
-	for _, key := range []string{"gateway", "ingress", "koku", "oauthProxy", "ui"} {
+	for _, key := range []string{"gateway", "ingress", "koku", "ui"} {
 		ref, ok := b[key]
 		if !ok {
 			return fmt.Errorf("%s is missing required image %q", source, key)
@@ -151,7 +151,7 @@ func ImageFields(cfg *costv1alpha1.CostManagementServiceConfig) map[string]*cost
 	return map[string]*costv1alpha1.ImageSpec{
 		"koku":    &cfg.Spec.CostManagement.API.Image,
 		"ingress": &cfg.Spec.Ingress.Image, "gateway": &cfg.Spec.Auth.Envoy.Image,
-		"ui": &cfg.Spec.UI.App.Image, "oauthProxy": &cfg.Spec.UI.OAuthProxy.Image,
+		"ui": &cfg.Spec.UI.App.Image,
 	}
 }
 

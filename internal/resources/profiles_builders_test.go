@@ -69,7 +69,7 @@ func assertResources(t *testing.T, name string, got corev1.ResourceRequirements,
 func TestBuildersApplySmallProfileResources(t *testing.T) {
 	got := builtResources(t, builderCfg(costv1alpha1.ProfileSmall))
 	for _, c := range smallCells() {
-		if c.w == WorkloadUIOAuthProxy || c.w == WorkloadUIApp {
+		if c.w == WorkloadUIAuthProxy || c.w == WorkloadUIApp {
 			continue // wired and tested with the UI builder
 		}
 		r, ok := got[c.w]

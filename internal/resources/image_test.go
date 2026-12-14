@@ -66,7 +66,6 @@ func TestMissingWorkloadImages_EmptyCR(t *testing.T) {
 	missing := MissingWorkloadImages(&costv1alpha1.CostManagementServiceConfig{})
 	want := []string{
 		"spec.auth.envoy.image",
-		"spec.ui.oauthProxy.image",
 		"spec.ui.app.image",
 		"spec.costManagement.api.image",
 		"spec.ingress.image",
@@ -84,8 +83,7 @@ func TestMissingWorkloadImages_DoesNotRequireRBACImage(t *testing.T) {
 				Envoy: costv1alpha1.EnvoySpec{Image: costv1alpha1.ImageSpec{Repository: "e", Tag: "1"}},
 			},
 			UI: costv1alpha1.UIConfig{
-				OAuthProxy: costv1alpha1.OAuthProxySpec{Image: costv1alpha1.ImageSpec{Repository: "o", Tag: "1"}},
-				App:        costv1alpha1.UIAppSpec{Image: costv1alpha1.ImageSpec{Repository: "u", Tag: "1"}},
+				App: costv1alpha1.UIAppSpec{Image: costv1alpha1.ImageSpec{Repository: "u", Tag: "1"}},
 			},
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{Image: costv1alpha1.ImageSpec{Repository: "k", Tag: "1"}},
@@ -121,8 +119,7 @@ func TestMissingWorkloadImages_DoesNotRequireDatabaseOrCacheImages(t *testing.T)
 				Envoy: costv1alpha1.EnvoySpec{Image: costv1alpha1.ImageSpec{Repository: "e", Tag: "1"}},
 			},
 			UI: costv1alpha1.UIConfig{
-				OAuthProxy: costv1alpha1.OAuthProxySpec{Image: costv1alpha1.ImageSpec{Repository: "o", Tag: "1"}},
-				App:        costv1alpha1.UIAppSpec{Image: costv1alpha1.ImageSpec{Repository: "u", Tag: "1"}},
+				App: costv1alpha1.UIAppSpec{Image: costv1alpha1.ImageSpec{Repository: "u", Tag: "1"}},
 			},
 			CostManagement: costv1alpha1.CostManagementConfig{
 				API: costv1alpha1.KokuAPISpec{Image: costv1alpha1.ImageSpec{Repository: "k", Tag: "1"}},

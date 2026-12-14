@@ -1,7 +1,6 @@
 package resources
 
 import (
-	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -32,15 +31,10 @@ func TestGeneratedCredentialFormats(t *testing.T) {
 	t.Run("Django signing key", func(t *testing.T) {
 		checkFormat(t, DjangoSecret(cfg).StringData["secret-key"], djangoKeyCharset, 50)
 	})
-	t.Run("oauth2-proxy cookie key", func(t *testing.T) {
-		value := UICookieSecret(cfg).StringData["session-secret"]
-		checkFormat(t, value, passwordAlphabet, 32)
-		// oauth2-proxy decodes valid URL-base64 cookie secrets before choosing
-		// the AES key size; 32 alphabet characters decode to 24 bytes (AES-192).
-		decoded, err := base64.RawURLEncoding.DecodeString(value)
-		if err != nil || len(decoded) != 24 {
-			t.Fatal("cookie secret must decode to a supported AES key size")
-		}
+	t.Run("UI auth cookie HMAC key", func(t *testing.T) {
+		// 32 characters from a 64-symbol alphabet: 192 bits for the Envoy
+		// oauth2 filter's cookie HMAC (and cookie encryption key derivation).
+		checkFormat(t, UICookieSecret(cfg).StringData["session-secret"], passwordAlphabet, 32)
 	})
 }
 

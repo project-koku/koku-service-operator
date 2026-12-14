@@ -43,20 +43,52 @@ func loadSampleCR(t *testing.T, name string) *CostManagementServiceConfig {
 	return &cfg
 }
 
-func TestSampleCRs_ProductionOauthAndEnvoyImages(t *testing.T) {
-	// The default sample pins no operand images; they resolve from the operator release.
+func TestSampleCRs_EnvoyImages(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{sampleProduction} {
+	for name, wantRepo := range map[string]string{
+		sampleProduction: redhatRegistry + "/openshift-service-mesh/istio-proxyv2-rhel9",
+		sampleCommunity:  "docker.io/envoyproxy/envoy",
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cfg := loadSampleCR(t, name)
-			oauth := cfg.Spec.UI.OAuthProxy.Image.Repository
-			envoy := cfg.Spec.Auth.Envoy.Image.Repository
-			if !strings.HasPrefix(oauth, redhatRegistry+"/") {
-				t.Errorf("oauth2-proxy repository = %q, want %s", oauth, redhatRegistry)
+			if got := cfg.Spec.Auth.Envoy.Image.Repository; got != wantRepo {
+				t.Errorf("envoy repository = %q, want %q", got, wantRepo)
 			}
-			if !strings.HasPrefix(envoy, redhatRegistry+"/") {
-				t.Errorf("envoy repository = %q, want %s", envoy, redhatRegistry)
+		})
+	}
+}
+
+// spec.ui.oauthProxy.image is deprecated (the UI auth sidecar runs the Envoy
+// gateway image), so no sample may set it.
+func TestSampleCRs_OmitDeprecatedOAuthProxyImage(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		sampleDefault,
+		sampleMinimal,
+		sampleProduction,
+		sampleCommunity,
+		"service.costmanagement_v1alpha1_costmanagementserviceconfig_byoi.yaml",
+		"service.costmanagement_v1alpha1_costmanagementserviceconfig_crc_minimal.yaml",
+		filepath.Join("byoi", "app", "costmanagementserviceconfig.yaml"),
+		filepath.Join("byoi", "app", "costmanagementserviceconfig-smoke.yaml"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data, err := os.ReadFile(samplePath(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := yaml.Unmarshal(data, &doc); err != nil {
+				t.Fatalf("unmarshal %s: %v", name, err)
+			}
+			if ui := optionalMap(doc, "spec", "ui"); ui != nil {
+				if op, ok := ui["oauthProxy"].(map[string]any); ok {
+					if _, ok := op["image"]; ok {
+						t.Errorf("%s sets deprecated spec.ui.oauthProxy.image", name)
+					}
+				}
 			}
 		})
 	}

@@ -38,7 +38,7 @@ func NameUIOAuthClientSecret(cfg *costv1alpha1.CostManagementServiceConfig) stri
 }
 
 // ValidateUIOAuthClientSecret checks that the Secret has non-empty client-id and
-// client-secret keys required by oauth2-proxy.
+// client-secret keys required by the UI auth sidecar.
 func ValidateUIOAuthClientSecret(secret *corev1.Secret) error {
 	if secret == nil {
 		return fmt.Errorf("secret is nil")
@@ -61,7 +61,8 @@ func NameConsoleLink(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-cost-management"
 }
 
-// UICookieSecret generates a random cookie encryption secret for oauth2-proxy.
+// UICookieSecret generates the random HMAC key the UI auth sidecar uses to sign
+// (and, on Envoy >= 1.39, derive the key that encrypts) its session cookies.
 // It is created once and never regenerated (COST-7694 rotation is out of scope here).
 func UICookieSecret(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Secret {
 	return &corev1.Secret{
@@ -79,6 +80,8 @@ func UICookieSecret(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Secre
 
 // UINginxConfigMap builds the nginx config used by the UI app container.
 // API calls are proxied to the Envoy gateway; static files are served locally.
+// /api/me reads the identity headers the auth sidecar sets from the validated
+// token; the sidecar handles /logout before requests reach nginx.
 func UINginxConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.ConfigMap {
 	gatewayService := NameEnvoy(cfg)
 
@@ -120,11 +123,6 @@ location /rbac/ {
   alias /opt/app-root/src/rbac/;
   try_files $uri $uri/ /index.html;
 }
-
-location = /logout {
-  absolute_redirect off;
-  return 302 /oauth2/sign_out?rd=/oauth2/start;
-}
 `, gatewayService)
 
 	return &corev1.ConfigMap{
@@ -138,62 +136,53 @@ location = /logout {
 	}
 }
 
-// UIDeployment builds the UI Deployment with the oauth2-proxy sidecar and nginx app.
-func UIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deployment {
+// UIDeployment builds the UI Deployment: the Envoy auth sidecar (TLS, login,
+// session, bearer forwarding) in front of the nginx app. clientID is the
+// client-id from the UI OAuth client Secret; it is part of the sidecar config
+// whose hash rolls the pods on change.
+func UIDeployment(cfg *costv1alpha1.CostManagementServiceConfig, clientID string) *appsv1.Deployment {
 	spec := cfg.Spec.UI
 	selLabels := SelectorLabels(cfg, "ui")
 	allLabels := Labels(cfg, "ui")
-	replicas := ProfileReplicas(cfg, WorkloadUIOAuthProxy, spec.ReplicaCount)
+	replicas := ProfileReplicas(cfg, WorkloadUIAuthProxy, spec.ReplicaCount)
 
-	issuerURL := KeycloakIssuerURL(cfg)
-	domain := clusterDomain(cfg)
-	redirectURL := fmt.Sprintf("https://%s-ui-%s.%s/oauth2/callback", cfg.Name, cfg.Namespace, domain)
-	backendLogoutURL := issuerURL + "/protocol/openid-connect/logout?id_token_hint={id_token}"
-	upstream := fmt.Sprintf("http://localhost:%d", uiAppPort)
-
-	proxyImage, _ := ImageRef(spec.OAuthProxy.Image)
+	authImage, _ := ImageRef(cfg.Spec.Auth.Envoy.Image)
 	appImage, _ := ImageRef(spec.App.Image)
 
-	proxyResources := ProfileResources(cfg, WorkloadUIOAuthProxy, spec.OAuthProxy.Resources)
+	authResources := ProfileResources(cfg, WorkloadUIAuthProxy, spec.OAuthProxy.Resources)
 	appResources := ProfileResources(cfg, WorkloadUIApp, spec.App.Resources)
-
-	proxyArgs := []string{
-		fmt.Sprintf("--https-address=:%d", uiProxyPort),
-		"--provider=keycloak-oidc",
-		"--oidc-issuer-url=" + issuerURL,
-		"--redirect-url=" + redirectURL,
-		"--backend-logout-url=" + backendLogoutURL,
-		"--tls-cert-file=/etc/tls/private/tls.crt",
-		"--tls-key-file=/etc/tls/private/tls.key",
-		"--upstream=" + upstream,
-		"--pass-host-header=false",
-		"--skip-provider-button",
-		"--skip-auth-preflight",
-		"--pass-authorization-header",
-		"--code-challenge-method=S256",
-		"--set-xauthrequest",
-		"--email-domain=*",
-		"--cookie-secure=true",
-		"--cookie-expire=" + spec.OAuthProxy.CookieExpire,
-		// Refresh the access token from Keycloak in the background before it
-		// expires. Without this, oauth2-proxy keeps forwarding the expired
-		// ~5m Keycloak token to Envoy, which 401s, and the RBAC UI reload-
-		// loops instead of re-authenticating (COST-8202).
-		"--cookie-refresh=" + spec.OAuthProxy.CookieRefresh,
-		"--provider-ca-file=/etc/keycloak-ca/ca.crt",
-	}
-	// Public Keycloak Routes use the OpenShift router cert, not the service CA
-	// mounted at provider-ca-file. Honor auth.keycloak.tls.insecureSkipVerify
-	// so oauth2-proxy can complete OIDC discovery in that setup.
-	if cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify {
-		proxyArgs = append(proxyArgs, "--ssl-insecure-skip-verify=true")
-	}
 
 	vols := []corev1.Volume{
 		{
 			Name: "proxy-tls",
 			VolumeSource: corev1.VolumeSource{
 				Secret: &corev1.SecretVolumeSource{SecretName: NameUITLSSecret(cfg)},
+			},
+		},
+		{
+			Name: "ui-auth-config",
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: NameUIAuthConfigMap(cfg)},
+				},
+			},
+		},
+		{
+			Name: "ui-auth-secrets",
+			VolumeSource: corev1.VolumeSource{
+				Projected: &corev1.ProjectedVolumeSource{
+					DefaultMode: new(int32(0o440)),
+					Sources: []corev1.VolumeProjection{
+						{Secret: &corev1.SecretProjection{
+							LocalObjectReference: corev1.LocalObjectReference{Name: NameUIOAuthClientSecret(cfg)},
+							Items:                []corev1.KeyToPath{{Key: "client-secret", Path: "client-secret"}},
+						}},
+						{Secret: &corev1.SecretProjection{
+							LocalObjectReference: corev1.LocalObjectReference{Name: NameUICookieSecret(cfg)},
+							Items:                []corev1.KeyToPath{{Key: "session-secret", Path: "hmac"}},
+						}},
+					},
+				},
 			},
 		},
 		{
@@ -204,23 +193,47 @@ func UIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deploym
 				},
 			},
 		},
-		keycloakCAVolume(cfg),
+		// Keycloak trust: system store + service CA + auth.keycloak.tls.caCertSecretName,
+		// combined by the same init container the gateway uses.
+		{
+			Name: "ca-scripts",
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: NameCACombineConfigMap(cfg)},
+					Items: []corev1.KeyToPath{
+						{Key: "combine-ca.sh", Path: "combine-ca.sh", Mode: new(int32(0o755))},
+					},
+				},
+			},
+		},
+		{
+			Name: "ca-source",
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: NameServiceCAConfigMap(cfg)},
+				},
+			},
+		},
+		{Name: "combined-ca-bundle", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		// Writable paths for nginx under readOnlyRootFilesystem.
 		{Name: "nginx-tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "nginx-log", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "nginx-run", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 	}
+	if extra := UserCAExtraVolume(cfg); extra != nil {
+		vols = append(vols, *extra)
+	}
 
 	probe := &corev1.Probe{
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
-				Path:   "/ping",
+				Path:   uiAuthProbePath,
 				Port:   intstr.FromString("https"),
 				Scheme: corev1.URISchemeHTTPS,
 			},
 		},
-		InitialDelaySeconds: 30, PeriodSeconds: 10, TimeoutSeconds: 5, FailureThreshold: 3,
+		InitialDelaySeconds: 5, PeriodSeconds: 10, TimeoutSeconds: 5, FailureThreshold: 3,
 	}
 
 	d := &appsv1.Deployment{
@@ -230,33 +243,41 @@ func UIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deploym
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{MatchLabels: selLabels},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: allLabels},
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: allLabels,
+					Annotations: map[string]string{
+						"koku.costmanagement.io/ui-auth-config-hash": uiAuthConfigHash(cfg, clientID),
+					},
+				},
 				Spec: corev1.PodSpec{
 					SecurityContext:              nonRootPodSC(),
 					ServiceAccountName:           NameUIServiceAccount(cfg),
 					AutomountServiceAccountToken: new(false),
 					ImagePullSecrets:             imagePullSecrets(cfg),
+					InitContainers:               []corev1.Container{CACombineInitContainer(cfg)},
 					Containers: []corev1.Container{
 						{
-							Name:            "oauth-proxy",
-							Image:           proxyImage,
+							Name:            UIAuthContainerName,
+							Image:           authImage,
 							ImagePullPolicy: pullPolicy(cfg),
-							Ports:           []corev1.ContainerPort{{Name: "https", ContainerPort: uiProxyPort}},
-							Args:            proxyArgs,
-							Env: []corev1.EnvVar{
-								EnvFromSecret("OAUTH2_PROXY_COOKIE_SECRET", NameUICookieSecret(cfg), "session-secret"),
-								EnvFromSecret("OAUTH2_PROXY_CLIENT_ID", NameUIOAuthClientSecret(cfg), "client-id"),
-								EnvFromSecret("OAUTH2_PROXY_CLIENT_SECRET", NameUIOAuthClientSecret(cfg), "client-secret"),
+							Command:         []string{"/usr/local/bin/envoy"},
+							Args: []string{
+								"-c", uiAuthConfigDir + "/envoy.yaml",
+								"--concurrency", uiAuthConcurrency,
+								"--log-level", "info",
 							},
+							Ports:          []corev1.ContainerPort{{Name: "https", ContainerPort: uiProxyPort}},
 							LivenessProbe:  probe,
 							ReadinessProbe: probe,
-							Resources:      proxyResources,
+							Resources:      authResources,
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: "proxy-tls", MountPath: "/etc/tls/private", ReadOnly: true},
-								{Name: "keycloak-ca", MountPath: "/etc/keycloak-ca", ReadOnly: true},
+								{Name: "ui-auth-config", MountPath: uiAuthConfigDir, ReadOnly: true},
+								{Name: "ui-auth-secrets", MountPath: uiAuthSecretsDir, ReadOnly: true},
+								{Name: "combined-ca-bundle", MountPath: "/etc/ca-certificates", ReadOnly: true},
 								{Name: "tmp", MountPath: "/tmp"},
 							},
-							SecurityContext: uiOAuthProxyContainerSC(),
+							SecurityContext: restrictedContainerSC(),
 						},
 						{
 							Name:            "app",
@@ -292,7 +313,7 @@ func UIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deploym
 	return ApplicationRollout(d)
 }
 
-// UIService exposes the UI oauth-proxy on HTTPS.
+// UIService exposes the UI auth sidecar on HTTPS.
 // The annotation triggers OpenShift's service CA to auto-create the TLS secret.
 func UIService(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Service {
 	return &corev1.Service{
@@ -317,15 +338,14 @@ func UIService(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Service {
 
 // UIRoute builds the OpenShift Route that exposes the UI externally.
 // TLS is reencrypt (chart parity): the router presents a valid *.apps cert to
-// the browser, then re-encrypts to oauth-proxy on 8443 (service CA). Passthrough
+// the browser, then re-encrypts to the auth sidecar on 8443 (service CA). Passthrough
 // would expose the service-CA cert on the public hostname, so OIDC callback
 // from Keycloak never completes in real browsers / Playwright.
 func UIRoute(cfg *costv1alpha1.CostManagementServiceConfig) *unstructured.Unstructured {
-	domain := clusterDomain(cfg)
-	if domain == "" {
+	host := UIHost(cfg)
+	if host == "" {
 		return nil // defer until cluster domain is discovered or set on spec.global
 	}
-	host := fmt.Sprintf("%s-ui-%s.%s", cfg.Name, cfg.Namespace, domain)
 
 	route := &unstructured.Unstructured{}
 	route.SetGroupVersionKind(schema.GroupVersionKind{
@@ -354,10 +374,9 @@ func UIRoute(cfg *costv1alpha1.CostManagementServiceConfig) *unstructured.Unstru
 // to the OpenShift Application Menu.
 // NOTE: cluster-scoped — no ownerRef; cleaned up via the CR finalizer (COST-7681).
 func ConsoleLink(cfg *costv1alpha1.CostManagementServiceConfig) *unstructured.Unstructured {
-	domain := clusterDomain(cfg)
 	href := ""
-	if domain != "" {
-		href = fmt.Sprintf("https://%s-ui-%s.%s/", cfg.Name, cfg.Namespace, domain)
+	if host := UIHost(cfg); host != "" {
+		href = "https://" + host + "/"
 	}
 
 	cl := &unstructured.Unstructured{}
@@ -376,33 +395,4 @@ func ConsoleLink(cfg *costv1alpha1.CostManagementServiceConfig) *unstructured.Un
 	}, "spec", "applicationMenu")
 
 	return cl
-}
-
-// keycloakCAVolume returns the CA volume for oauth2-proxy --provider-ca-file.
-// Prefer auth.keycloak.tls.caCertSecretName (router/ingress CA, chart parity);
-// otherwise fall back to the OpenShift service-CA ConfigMap (in-cluster only).
-func keycloakCAVolume(cfg *costv1alpha1.CostManagementServiceConfig) corev1.Volume {
-	if secret := cfg.Spec.Auth.Keycloak.TLS.CACertSecretName; secret != "" {
-		return corev1.Volume{
-			Name: "keycloak-ca",
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: secret,
-					Items:      []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
-				},
-			},
-		}
-	}
-	return corev1.Volume{
-		Name: "keycloak-ca",
-		VolumeSource: corev1.VolumeSource{
-			ConfigMap: &corev1.ConfigMapVolumeSource{
-				LocalObjectReference: corev1.LocalObjectReference{Name: NameServiceCAConfigMap(cfg)},
-				Items: []corev1.KeyToPath{
-					// inject-cabundle writes service-ca.crt; oauth2-proxy expects ca.crt.
-					{Key: "service-ca.crt", Path: "ca.crt"},
-				},
-			},
-		},
-	}
 }

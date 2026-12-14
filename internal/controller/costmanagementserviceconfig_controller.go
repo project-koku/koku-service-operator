@@ -928,8 +928,10 @@ func (r *CostManagementServiceConfigReconciler) reconcileUI(ctx context.Context,
 		return Result{}, nil
 	}
 
+	clientID := string(oauthSecret.Data["client-id"])
 	for _, obj := range []client.Object{
-		resources.UIDeployment(cfg),
+		resources.UIAuthConfigMap(cfg, clientID),
+		resources.UIDeployment(cfg, clientID),
 		resources.UIService(cfg),
 	} {
 		if err := r.apply(ctx, cfg, obj); err != nil {
@@ -955,8 +957,8 @@ func (r *CostManagementServiceConfigReconciler) reconcileUI(ctx context.Context,
 		return Result{}, fmt.Errorf("consolelink: %w", err)
 	}
 
-	// The OAuth Secret and Route do not prove the UI is serving: oauth2-proxy
-	// can crash-loop (e.g. it cannot verify the Keycloak TLS chain). Gate
+	// The OAuth Secret and Route do not prove the UI is serving: the auth
+	// sidecar can crash-loop (e.g. on an invalid rendered config). Gate
 	// UIReady on the Deployment, using the same Available=False wait clock
 	// and DeploymentNotReady timeout as the other workloads.
 	waits := []deploymentWait{{resources.NameUI(cfg), reasonWaitingForUI, msgWaitingForUI, "UI"}}

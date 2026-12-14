@@ -85,7 +85,7 @@ production.
 | S3 | `objectStorage.useSSL: true` | `caCertSecretName` when the endpoint uses a custom CA | `ca.crt` |
 | Keycloak / issuer | `auth.keycloak.url` must use HTTPS; `issuerURL` must use HTTPS when set | `auth.keycloak.tls.caCertSecretName` (skip CA only in lab) | `ca.crt` |
 | API Route | Edge TLS + `insecureEdgeTerminationPolicy: Redirect` (CRD allows `edge` only) | Custom router cert via OpenShift Route / ingress controller | OpenShift router |
-| UI Route | Passthrough so oauth2-proxy terminates TLS | Leave as-is; Service CA on the UI Service | Service CA |
+| UI Route | Reencrypt; the router re-encrypts to the UI auth-proxy, which terminates TLS | Leave as-is; Service CA on the UI Service | Service CA |
 
 CMMO uploads to this instance must use an HTTPS `api_url` against the gateway
 Route. See [cmmo.md](cmmo.md).
