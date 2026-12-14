@@ -49,10 +49,14 @@ IMG=quay.io/<you>/koku-service-operator:<tag> \
 # 2. Deploy the operator into the target namespace
 IMG=quay.io/<you>/koku-service-operator:<tag> ./scripts/deploy-incluster.sh cost-onprem
 
-# 3. Apply the CostManagementServiceConfig and wait for Available=True
+# 3. Mirror the UI OAuth client Secret from Keycloak. Without it the UI never
+#    becomes ready and the CMSC stays Available=False.
+NAMESPACE=cost-onprem CR_NAME=cost-onprem ./config/samples/byoi/mirror-ui-oauth-secret.sh
+
+# 4. Apply the CostManagementServiceConfig and wait for Available=True
 #    (procedure: docs/development/clusterbot-operator-pytest.md)
 
-# 4. Validate the deployment
+# 5. Validate the deployment
 NAMESPACE=cost-onprem ./scripts/run-pytest.sh
 ```
 

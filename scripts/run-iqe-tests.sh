@@ -351,8 +351,8 @@ KEYCLOAK_HOST=$(kubectl get route keycloak -n keycloak -o jsonpath='{.spec.host}
 OAUTH_URL="https://${KEYCLOAK_HOST}/realms/kubernetes/protocol/openid-connect"
 
 # Get org_id and account_number from Keycloak admin user.
-# Canonical source of truth: jwtAuth.realmUsers in values.yaml — these values
-# are provisioned into Keycloak by deploy-rhbk.sh and read back here dynamically.
+# deploy-rhbk.sh provisions the realm users (built-in defaults, or
+# jwtAuth.realmUsers from its -f file); the values are read back here dynamically.
 ORG_ID="1234567"
 ACCOUNT_NUMBER="7890123"
 if [ -n "$KEYCLOAK_HOST" ]; then

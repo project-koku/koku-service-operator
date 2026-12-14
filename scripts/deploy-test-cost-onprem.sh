@@ -17,7 +17,7 @@ set -euo pipefail
 #
 #   Execution mode:
 #   --skip-deploy             Skip all deployment steps, run tests only
-#   --skip-chart-tests        Skip chart pytest suite
+#   --skip-chart-tests        Skip the pytest suite
 #   --iqe-only                Run only IQE tests (skip deployment and the pytest suite)
 #   --run-iqe                 Run IQE cost-management tests after deployment
 #   --dry-run                 Show what would be executed without running
@@ -41,7 +41,7 @@ set -euo pipefail
 #   --perf-suite SUITES       Performance suite(s): all, api, ingestion, scale, soak, valkey, db, celery, stress, stress_ramp, stress_recovery
 #                             Comma-separated for multiple (e.g., api,ingestion). Default: all
 #   --perf-only               Run only performance tests (skip deployment and the pytest suite)
-#   --skip-profile-config     Skip apply_perf_profile_config() — test with chart defaults only
+#   --skip-profile-config     Skip apply_perf_profile_config() — test with the operator defaults only
 #
 #   Observability options (FLPATH-4061):
 #   --deploy-observability    Deploy postgres_exporter, valkey-exporter, and celery-exporter for metrics
@@ -134,7 +134,7 @@ METRICS_INTERVAL="${METRICS_INTERVAL:-30}"
 # Format: {PERF_OUTPUT_DIR}/{TEST_RUN_ID}/ with subdirs: metrics/, results/, reports/
 # Default: PROJECT_ROOT/tests/perf-runs (absolute path to avoid issues when pytest runs from tests/)
 PERF_OUTPUT_DIR="${PERF_OUTPUT_DIR:-${PROJECT_ROOT}/tests/perf-runs}"
-# TEST_RUN_ID is auto-generated: {chart_version}-{perf_profile}-{epoch}
+# TEST_RUN_ID is auto-generated: {operator_version}-{perf_profile}-{epoch}
 TEST_RUN_ID="${TEST_RUN_ID:-}"
 SAVE_VERSIONS="${SAVE_VERSIONS:-false}"
 VERSION_INFO_FILE="${VERSION_INFO_FILE:-version_info.json}"
@@ -452,14 +452,9 @@ deploy_rhbk() {
         export VERBOSE="true"
     fi
 
-    local rhbk_args=()
-    local chart_values="${PROJECT_ROOT}/cost-onprem/values.yaml"
-    if [[ -f "${chart_values}" ]]; then
-        rhbk_args+=(-f "${chart_values}")
-        log_info "Provisioning Keycloak users from: ${chart_values}"
-    fi
-
-    if ! execute_script "${SCRIPT_DEPLOY_RHBK}" "${rhbk_args[@]}"; then
+    # deploy-rhbk.sh provisions its built-in realm users (admin; password from
+    # REALM_ADMIN_PASSWORD, default admin).
+    if ! execute_script "${SCRIPT_DEPLOY_RHBK}"; then
         log_error "Red Hat Build of Keycloak (RHBK) deployment failed"
         exit 1
     fi
