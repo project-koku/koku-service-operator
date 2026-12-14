@@ -158,6 +158,18 @@ later reports `Unauthorized`.
   `DEMO_ACCOUNT_NUMBER` (defaults `1234567` / `7890123`, matching the default
   RHBK realm); set them to the first `orgAdmin` user's values when a custom
   RHBK values file is used.
+- A **reporting client** for the cost management metrics operator (CMMO).
+  The realm's `cost-management-operator` client carries the
+  `rh_service_account` mapper, so its tokens reach Koku as a `ServiceAccount`
+  identity. The rendered CR lists that client under
+  `spec.rbac.reportingClients` with `DEMO_ORG_ID` / `DEMO_ACCOUNT_NUMBER`,
+  and the operator bootstraps its `service-account-cost-management-operator`
+  principal with Sources administrator (see
+  [CMMO setup](../install/cmmo.md#register-a-reporting-client)). The entry is
+  added only when the installed CRD has the field, and never to a
+  `--cr-file` CR. `CMMO_TYPED_IDENTITY=0` keeps the client on the `User`
+  identity and adds no entry; `COST_MGMT_OPERATOR_CLIENT_ID` renames the
+  client.
 - The UI Route and login: the realm user `admin` with a **random password**
   (generated at provisioning, stored in the Secret
   `{CR_NAME}-realm-admin` in the app namespace, printed once at the end;
