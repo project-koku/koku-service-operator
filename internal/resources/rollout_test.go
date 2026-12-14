@@ -12,7 +12,7 @@ import (
 func TestApplicationRolloutPolicies(t *testing.T) {
 	cfg := minimalCRForResources("cm", "ns")
 	workers := map[string]bool{
-		"cost-scheduler": true, "listener": true,
+		"cost-scheduler":     true,
 		"cost-worker-celery": true, "cost-worker-priority": true, "cost-worker-summary": true,
 		"cost-worker-ocp": true, "cost-worker-cost-model": true, "cost-worker-refresh": true,
 		"cost-worker-hcs": true, "cost-worker-download": true,
@@ -24,6 +24,10 @@ func TestApplicationRolloutPolicies(t *testing.T) {
 		surge, unavailable, grace := "25%", "25%", int64(60)
 		if worker {
 			surge, unavailable, grace = "0", "1", 3600
+		}
+		if component == "cost-management-api" {
+			// The API serves report uploads and waits for in-flight ones on shutdown.
+			grace = kokuUploadTimeoutSeconds(cfg) + kokuUploadGraceMargin
 		}
 		policy := d.Spec.Strategy
 		if policy.Type != appsv1.RollingUpdateDeploymentStrategyType || policy.RollingUpdate == nil {
@@ -49,15 +53,6 @@ func TestApplicationRolloutPolicies(t *testing.T) {
 	beat := CeleryBeatDeployment(cfg).Spec.Template.Spec.Containers[0]
 	if !strings.Contains(beat.Command[2], "exec celery") || !strings.Contains(beat.Command[2], "--pidfile=") {
 		t.Fatal("Beat must exec Celery and publish its startup PID")
-	}
-	listener := ListenerDeployment(cfg).Spec.Template.Spec.Containers[0]
-	if !strings.Contains(listener.Command[2], "signal.signal(signal.SIGTERM, signal.default_int_handler)") ||
-		!strings.Contains(listener.Command[2], "exec python") {
-		t.Fatal("Python PID 1 must handle SIGTERM through the listener's normal interrupt shutdown path")
-	}
-	if listener.ReadinessProbe == nil || listener.ReadinessProbe.HTTPGet == nil ||
-		listener.ReadinessProbe.HTTPGet.Path != "/livez" || listener.ReadinessProbe.HTTPGet.Port.IntValue() != 9000 {
-		t.Fatal("listener readiness must use the dependency-independent liveness endpoint on port 9000")
 	}
 	if beat.ReadinessProbe == nil || beat.ReadinessProbe.Exec == nil {
 		t.Fatal("Beat must have an exec readiness probe")

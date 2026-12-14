@@ -183,7 +183,6 @@ func TestKokuWorkloadsShareAPIImage(t *testing.T) {
 	got := map[string]string{
 		"api":       KokuAPIDeployment(cfg).Spec.Template.Spec.Containers[0].Image,
 		"masu":      MasuDeployment(cfg).Spec.Template.Spec.Containers[0].Image,
-		"listener":  ListenerDeployment(cfg).Spec.Template.Spec.Containers[0].Image,
 		"celery":    CeleryBeatDeployment(cfg).Spec.Template.Spec.Containers[0].Image,
 		"migration": MigrationJob(cfg, "abc123").Spec.Template.Spec.Containers[0].Image,
 	}

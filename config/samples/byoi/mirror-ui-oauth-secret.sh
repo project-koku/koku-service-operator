@@ -4,7 +4,7 @@
 # as the Secret oauth2-proxy expects (keys: client-id, client-secret).
 #
 # The operator does NOT create Keycloak or this Secret. Keycloak/RHBK is always
-# BYOI (same as Kafka). The operator only validates the Secret via
+# BYOI (like PostgreSQL and Valkey). The operator only validates the Secret via
 # spec.ui.oauthClientSecretRef (default: {cr-name}-ui-oauth-client) and sets
 # Condition UIReady. Cookie session secret is operator-managed separately.
 #

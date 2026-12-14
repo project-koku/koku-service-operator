@@ -52,7 +52,7 @@ COST_MGMT_NAMESPACE=${COST_MGMT_NAMESPACE:-cost-onprem}
 COST_MGMT_RELEASE_NAME=${COST_MGMT_RELEASE_NAME:-cost-onprem}
 KEYCLOAK_INSTANCES=${KEYCLOAK_INSTANCES:-1}
 SKIP_REALM_USERS=${SKIP_REALM_USERS:-0}
-VALUES_FILE=""  # Helm values file for reading jwtAuth.realmUsers
+VALUES_FILE=""  # Optional YAML file with jwtAuth.realmUsers (default: built-in admin user)
 
 # OpenShift cluster-specific configuration (auto-detected)
 CLUSTER_DOMAIN=""
@@ -1983,7 +1983,7 @@ create_realm_users() {
     if [ -n "$VALUES_FILE" ]; then
         echo_info "  Source: $VALUES_FILE (jwtAuth.realmUsers)"
     else
-        echo_info "  Source: built-in defaults (use -f <values.yaml> to customize)"
+        echo_info "  Source: built-in defaults (use -f <realm-users.yaml> to customize)"
     fi
 
     local i=0
@@ -2422,7 +2422,7 @@ case "${COMMAND}" in
         exit $?
         ;;
     "help"|"-h"|"--help")
-        echo "Usage: $0 [-f <values.yaml>] [command]"
+        echo "Usage: $0 [-f <realm-users.yaml>] [command]"
         echo ""
         echo "Commands:"
         echo "  (no command)    Deploy RHBK with all components"
@@ -2431,7 +2431,7 @@ case "${COMMAND}" in
         echo "  help            Show this help message"
         echo ""
         echo "Options:"
-        echo "  -f, --values <file>   Helm values file to read jwtAuth.realmUsers from."
+        echo "  -f, --values <file>   YAML file to read jwtAuth.realmUsers from."
         echo "                        Users listed under jwtAuth.realmUsers will be created"
         echo "                        in the Keycloak realm. Without this flag, a default"
         echo "                        admin/admin user is created."
@@ -2457,8 +2457,8 @@ case "${COMMAND}" in
         echo "  # Deploy with default admin/admin user"
         echo "  $0"
         echo ""
-        echo "  # Deploy with users from values.yaml"
-        echo "  $0 -f cost-onprem/values.yaml"
+        echo "  # Deploy with users from a YAML file with jwtAuth.realmUsers"
+        echo "  $0 -f my-realm-users.yaml"
         echo ""
         echo "  # Deploy with custom storage class"
         echo "  STORAGE_CLASS=gp2 $0"

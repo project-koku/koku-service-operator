@@ -1,7 +1,7 @@
 # Prerequisites
 
 What must exist **before** you apply a `CostManagementServiceConfig`. The
-operator does not provision production PostgreSQL, Kafka, object storage, or
+operator does not provision production PostgreSQL, object storage, or
 OIDC. It connects to services you already run.
 
 The operator requires the `costonprem_koku` and `costonprem_rbac` application
@@ -18,12 +18,12 @@ Companion guides: [quickstart](quickstart.md), [production](production.md),
 | OpenShift cluster | You | Discovers cluster domain |
 | PostgreSQL | You | TCP probe + credentials; runs schema Jobs |
 | Redis-compatible cache (Valkey/Redis) | You | TCP probe + credentials |
-| Kafka (AMQ Streams recommended) | You | TCP probe; Listener consumes `platform.upload.announce` |
 | S3-compatible object storage | You | Validates `access-key` / `secret-key`; does **not** create buckets |
 | OIDC (Keycloak / RHBK) | You | JWKS probe; Envoy + UI oauth2-proxy |
 | This operator | You | Deploys Cost Management application services (AllNamespaces) |
 
-PostgreSQL and Valkey are always external dependencies managed by you. Kafka is also external.
+PostgreSQL and Valkey are always external dependencies managed by you. Cost
+Management does not use Kafka: the Koku API receives report uploads directly.
 
 ## OpenShift
 
@@ -45,7 +45,7 @@ PostgreSQL's maintenance database `postgres`.
 
 | Database | User Secret keys | Used when |
 |----------|------------------|-----------|
-| `costonprem_koku` | `koku-user`, `koku-password` | API, Masu, Listener, Celery, Koku migration |
+| `costonprem_koku` | `koku-user`, `koku-password` | API, Masu, Celery, Koku migration |
 | `costonprem_rbac` | `rbac-user`, `rbac-password` | RBAC API and RBAC migration |
 
 Do not create `postgres` as a Cost Management application database.
@@ -103,56 +103,19 @@ Optional TLS: `spec.cache.tls.enabled: true` and
 Unreachable cache or a missing `redis-password` sets `CacheReady=False` and
 blocks the pipeline.
 
-## Kafka
-
-Kafka is always external. `spec.kafka.bootstrapServers` is **required** (no
-CRD default). Set it to the AMQ Streams bootstrap (for example
-`cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092`).
-
-**Required topic (Cost / beta):** `platform.upload.announce`
-Ingress publishes upload announcements here; the Listener consumes it. Create
-the topic before applying the CR. The operator does not create KafkaTopic CRs.
-
-The operator validates `platform.upload.announce`. It does not provision Kafka
-topics; create this topic before applying the CR.
-
-`spec.kafka.securityProtocol` is one of `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT`,
-`SASL_SSL` (default `PLAINTEXT`).
-
-### Secret: `spec.kafka.sasl.existingSecret` (when SASL is enabled)
-
-| Key | Required |
-|-----|----------|
-| `username` | Yes |
-| `password` | Yes |
-
-```bash
-kubectl -n "$NAMESPACE" create secret generic my-kafka-sasl-credentials \
-  --from-literal=username='<user>' \
-  --from-literal=password='<password>'
-```
-
-Optional TLS CA: `spec.kafka.tls.enabled: true` and
-`spec.kafka.tls.caCertSecret` with key `ca.crt`.
-
-Kafka probe failures set `KafkaReady=False` but do **not** block later stages
-(pods retry with init containers). A missing SASL Secret still fails
-`KafkaReady`.
-
 ## Object storage (S3-compatible)
 
 Set `spec.objectStorage.endpoint` (hostname only, no scheme or port),
 `port`, `useSSL`, and `secretName`. For beta, provide credentials yourself;
 do not rely on OBC/NooBaa auto-detection.
 
-**The operator never creates buckets.** Create them before uploads, or Ingress
-returns HTTP 500. When `secretName` is set, `endpoint` and `buckets.koku` are
-required.
+**The operator never creates buckets.** Create the bucket before uploads, or
+the Koku API rejects them. When `secretName` is set, `endpoint` and
+`buckets.koku` are required.
 
 | Bucket | Spec field | Beta |
 |--------|------------|------|
-| Cost / Koku | `spec.objectStorage.buckets.koku` | Required |
-| Ingress uploads | `spec.objectStorage.buckets.ingress` | Optional — inherits `buckets.koku` when unset; set only to route uploads to a distinct bucket |
+| Cost / Koku (reports and uploaded payloads) | `spec.objectStorage.buckets.koku` | Required |
 
 ### Secret: `spec.objectStorage.secretName`
 
@@ -334,14 +297,13 @@ override).
 
 ## Versions tested in the lab fixture (not a support matrix)
 
-These are what the in-repo BYOI fixture and Kafka script use. They are **not**
+These are what the in-repo BYOI fixture uses. They are **not**
 certified support statements.
 
 | Component | Lab fixture |
 |-----------|-------------|
 | PostgreSQL | 16 |
 | Valkey | 8 |
-| AMQ Streams channel / Kafka | `amq-streams-3.1.x` / Kafka 4.1.0 |
 | OpenShift | whatever cluster you install the operator on |
 
 ## Next

@@ -15,13 +15,11 @@ type Workload string
 const (
 	WorkloadKokuAPI      Workload = "koku-api"
 	WorkloadMasu         Workload = "masu"
-	WorkloadListener     Workload = "listener"
 	WorkloadCeleryBeat   Workload = "celery-beat"
 	WorkloadKeycloakSync Workload = "keycloak-sync"
 	WorkloadEnvoy        Workload = "envoy"
 	WorkloadUIOAuthProxy Workload = "ui-oauth-proxy"
 	WorkloadUIApp        Workload = "ui-app"
-	WorkloadIngress      Workload = "ingress"
 )
 
 // CeleryWorkload returns the Workload for a Celery worker queue
@@ -33,7 +31,6 @@ func CeleryWorkload(queue string) Workload {
 // ProfileKnobs holds the non-resource settings that vary per profile.
 type ProfileKnobs struct {
 	MaxUploadSize             int64
-	MaxMemory                 int64
 	EnvoyIngressTimeout       string
 	EnvoyIngressPerTryTimeout string
 	RouteTimeout              string
@@ -70,10 +67,10 @@ func szNoReplicas(r corev1.ResourceRequirements) sizing {
 var profileTable = buildProfileTable()
 
 var profileKnobs = map[costv1alpha1.Profile]ProfileKnobs{
-	costv1alpha1.ProfileSmall:  {MaxUploadSize: 104857600, MaxMemory: 33554432, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "60s", RouteTimeout: "180s"},
-	costv1alpha1.ProfileMedium: {MaxUploadSize: 209715200, MaxMemory: 67108864, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "180s", RouteTimeout: "180s"},
-	costv1alpha1.ProfileLarge:  {MaxUploadSize: 524288000, MaxMemory: 134217728, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"},
-	costv1alpha1.ProfileXLarge: {MaxUploadSize: 524288000, MaxMemory: 134217728, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"},
+	costv1alpha1.ProfileSmall:  {MaxUploadSize: 104857600, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "60s", RouteTimeout: "180s"},
+	costv1alpha1.ProfileMedium: {MaxUploadSize: 209715200, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "180s", RouteTimeout: "180s"},
+	costv1alpha1.ProfileLarge:  {MaxUploadSize: 524288000, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"},
+	costv1alpha1.ProfileXLarge: {MaxUploadSize: 524288000, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"},
 }
 
 func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
@@ -83,7 +80,6 @@ func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
 	small := map[Workload]sizing{
 		WorkloadKokuAPI:              sz(1, res("250m", "1", "1Gi", "2Gi")),
 		WorkloadMasu:                 sz(1, res("250m", "500m", "1Gi", "2Gi")),
-		WorkloadListener:             sz(2, res("150m", "300m", "300Mi", "600Mi")),
 		WorkloadCeleryBeat:           szNoReplicas(res("50m", "100m", "200Mi", "400Mi")),
 		CeleryWorkload("celery"):     sz(1, res("100m", "200m", "1Gi", "2Gi")),
 		CeleryWorkload("priority"):   sz(1, res("250m", "500m", "1Gi", "2Gi")),
@@ -96,23 +92,18 @@ func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
 		WorkloadEnvoy:                sz(2, res("100m", "500m", "128Mi", "256Mi")),
 		WorkloadUIOAuthProxy:         sz(1, res("50m", "100m", "64Mi", "128Mi")),
 		WorkloadUIApp:                szNoReplicas(res("50m", "100m", "64Mi", "128Mi")),
-		WorkloadIngress:              szNoReplicas(res("500m", "1", "1Gi", "1Gi")),
 	}
 
 	// values-medium.yaml
 	medium := deriveProfile(small, map[Workload]sizing{
-		WorkloadListener:          sz(2, res("150m", "300m", "1Gi", "2Gi")),
 		CeleryWorkload("ocp"):     sz(2, res("250m", "1000m", "512Mi", "2Gi")),
 		CeleryWorkload("summary"): sz(2, res("250m", "1000m", "1Gi", "2Gi")),
-		WorkloadIngress:           szNoReplicas(res("500m", "1", "1Gi", "2Gi")),
 	})
 
 	// values-large.yaml
 	large := deriveProfile(small, map[Workload]sizing{
-		WorkloadListener:          sz(3, res("150m", "300m", "2Gi", "4Gi")),
 		CeleryWorkload("ocp"):     sz(3, res("500m", "1000m", "1Gi", "2Gi")),
 		CeleryWorkload("summary"): sz(3, res("500m", "1000m", "1Gi", "2Gi")),
-		WorkloadIngress:           szNoReplicas(res("500m", "1", "2Gi", "4Gi")),
 	})
 
 	// values-xlarge.yaml: large plus bigger ocp and summary workers.

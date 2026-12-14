@@ -51,10 +51,10 @@ reviews:
     - path: "**/*.go"
       instructions: |
         Kubernetes operator (controller-runtime) for CostManagementServiceConfig
-        (CMSC). Production is BYOI: PostgreSQL, Kafka, and object storage are
+        (CMSC). Production is BYOI: PostgreSQL, Valkey, and object storage are
         customer-provided. database.deploy and cache.deploy are dev/CI only;
         do not design or review as if bundled infra were the production path.
-        Kafka is never bundled.
+        Kafka is not used; the Koku API receives report uploads directly.
 
         Focus on correctness, idempotency, security, and API compatibility.
         Do not nitpick style, naming, or golangci-lint issues CI already enforces.

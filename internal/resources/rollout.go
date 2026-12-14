@@ -14,8 +14,7 @@ import (
 // additionally waits for terminating Beat Pods before starting its replacement.
 func ApplicationRollout(d *appsv1.Deployment) *appsv1.Deployment {
 	component := d.Labels[labelComponent]
-	worker := strings.HasPrefix(component, "cost-worker-") || component == "cost-scheduler" ||
-		component == "listener"
+	worker := strings.HasPrefix(component, "cost-worker-") || component == "cost-scheduler"
 	surge, unavailable := intstr.FromString("25%"), intstr.FromString("25%")
 	grace := int64(60)
 	progressDeadline := int32(900)
@@ -35,9 +34,9 @@ func ApplicationRollout(d *appsv1.Deployment) *appsv1.Deployment {
 // recovery. A zero-replica worker remains in the set as an intentionally off target.
 func ApplicationDeployments(cfg *costv1alpha1.CostManagementServiceConfig) []*appsv1.Deployment {
 	workers := CeleryWorkerDeployments(cfg)
-	deployments := make([]*appsv1.Deployment, 0, 8+len(workers))
-	deployments = append(deployments, KokuAPIDeployment(cfg), MasuDeployment(cfg), ListenerDeployment(cfg),
-		RBACAPIDeployment(cfg), CeleryBeatDeployment(cfg), IngressDeployment(cfg), EnvoyDeployment(cfg), UIDeployment(cfg))
+	deployments := make([]*appsv1.Deployment, 0, 6+len(workers))
+	deployments = append(deployments, KokuAPIDeployment(cfg), MasuDeployment(cfg),
+		RBACAPIDeployment(cfg), CeleryBeatDeployment(cfg), EnvoyDeployment(cfg), UIDeployment(cfg))
 	deployments = append(deployments, workers...)
 	return deployments
 }

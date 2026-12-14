@@ -2,8 +2,7 @@
 
 `scripts/demo-preprod.sh` installs a complete Cost Management self-managed
 **demo/evaluation environment** on any OpenShift cluster: the prerequisites
-(AMQ Streams Kafka, PostgreSQL, Valkey, MinIO-compatible object storage, RHBK
-Keycloak), the koku-service-operator, and the Cost Management UI.
+(PostgreSQL, Valkey, MinIO-compatible object storage, RHBK Keycloak), the koku-service-operator, and the Cost Management UI.
 
 The prerequisites are "BYOI" (bring your own infrastructure) in the operator's
 design: the operator never provisions them — it validates and connects to
@@ -15,7 +14,7 @@ point the CR at your own managed services instead; see
 [docs/install/production.md](../install/production.md).
 
 > **Demo/evaluation profile — not for production.** Insecure settings are in
-> use by design (demo realm user, Kafka PLAINTEXT, `sslMode: disable`, OIDC
+> use by design (demo realm user, `sslMode: disable`, OIDC
 > `insecureSkipVerify`). For production installs see
 > [docs/install/production.md](../install/production.md).
 
@@ -72,7 +71,8 @@ deployed the running pod images are verified.
 
 - **Mismatch → hard fail**, listing each offending image with the upstream
   [arm64 multi-arch issue](https://github.com/project-koku/koku-service-operator/issues/219)
-  context (the published v0.0.1 operator and workload images are amd64-only)
+  context (the published v0.0.1 operator and UI images are amd64-only; the
+  demo's `koku-onprem` image is multi-arch)
   and the `DEMO_*_IMAGE` override pointers.
 - Images that cannot be verified (private registries such as
   `registry.redhat.io` need credentials) produce a **warning**, not a failure.
@@ -107,8 +107,8 @@ production CR needs.
 
 ## Small clusters: the single-node profile
 
-`--single-node` (alias `--crc`) shrinks Kafka to 1 broker + 1
-controller with 10Gi/5Gi volumes — **sizing only**. It never sets
+`--single-node` (alias `--crc`) has no effect since Kafka was retired: it only
+shrank the demo Kafka. It is still accepted so existing commands work. It never sets
 `KUBE_CONTEXT`, never forces a build mode, never selects an architecture, and
 never loads image overrides. All CRC specifics — host prerequisites, starting
 and logging into the cluster, the minimal koku-only developer loop, arm64
@@ -139,7 +139,7 @@ later reports `Unauthorized`.
 
 ## What you get
 
-- Four namespaces (`cost-byoi`, `cost-byoi-infra`, `kafka`, `keycloak`; all
+- Three namespaces (`cost-byoi`, `cost-byoi-infra`, `keycloak`; all
   parameterizable), the operator, and the full application stack.
 - A **CMSC verification table** at the end of every run: every condition
   (`Available`, `UIReady`, `DatabaseReady`, …) with pass/fail and reasons —
@@ -163,12 +163,13 @@ later reports `Unauthorized`.
   `{CR_NAME}-realm-admin` in the app namespace, printed once at the end;
   re-runs read it back from the Secret).
 - Idempotent re-runs: every stage is skipped when already healthy.
-- `--reset` deletes the selected CMSC, wipes the demo Kafka topics,
-  Keycloak realm, PostgreSQL databases, Valkey cache, and MinIO buckets,
+- `--reset` deletes the selected CMSC, wipes the demo Keycloak realm, PostgreSQL databases, Valkey cache, and MinIO buckets,
   then recreates the application namespace for reinstall. If a wipe fails,
   reset stops before deleting the namespace and its database credentials.
 - `--uninstall` removes the demo-owned application and infrastructure
-  namespaces and then exits. Shared CRDs, CatalogSources, cluster RBAC, and
+  namespaces and then exits. A `kafka` namespace (`KAFKA_NAMESPACE`) left by
+  an older demo is removed too, but only if it carries this demo's owner
+  annotation. Shared CRDs, CatalogSources, cluster RBAC, and
   operators outside those namespaces remain available to other installations.
 
 Both modes require an explicit cluster context. The script uses that context

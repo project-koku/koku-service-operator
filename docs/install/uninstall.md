@@ -26,7 +26,7 @@ delete the namespace (or the operator Deployment / CSV) first, the manager dies
 before it can strip the finalizer, the namespace stays `Terminating`, and the
 ConsoleLink leaks cluster-wide.
 
-This does **not** delete your PostgreSQL, Kafka, object storage, or Keycloak.
+This does **not** delete your PostgreSQL, Valkey, object storage, or Keycloak.
 Those stay until you remove them.
 
 ## Procedure
@@ -78,7 +78,7 @@ export KUBE_CONTEXT=your-context
 
 export NAMESPACE=cost-byoi
 export INFRA_NAMESPACE=cost-byoi-infra
-export KAFKA_NAMESPACE=kafka
+export KAFKA_NAMESPACE=kafka  # only demos from before the Kafka retirement (COST-8653)
 export KEYCLOAK_NAMESPACE=keycloak
 
 oc --context "$KUBE_CONTEXT" get all,pvc,secrets,configmaps,serviceaccounts,roles,rolebindings -n "$NAMESPACE"
@@ -88,9 +88,9 @@ oc --context "$KUBE_CONTEXT" get keycloaks.k8s.keycloak.org,keycloakrealmimports
 ```
 
 The expected demo inventory includes `deploy/postgresql`, `deploy/valkey`,
-`deploy/minio` and `job/minio-init` in the infrastructure namespace; the
-configured Kafka cluster and its node pools/topics in the Kafka namespace; and
-`Keycloak/keycloak` plus `KeycloakRealmImport/kubernetes-realm` in the
+`deploy/minio` and `job/minio-init` in the infrastructure namespace; for demos
+installed before Kafka was retired, the Kafka cluster and its node pools/topics
+in the Kafka namespace; and `Keycloak/keycloak` plus `KeycloakRealmImport/kubernetes-realm` in the
 Keycloak namespace. Compare the full inventory, including PVCs, secrets, and
 operator resources, with the manifests and settings used by that demo. These
 names alone do not prove ownership.
@@ -105,6 +105,7 @@ explicitly with the selected context. If the original install used
 
 ```bash
 DEMO_NAMESPACES=("$NAMESPACE" "$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
+# Drop "$KAFKA_NAMESPACE" if the demo had no Kafka namespace.
 # For --skip-prereqs installs, use instead:
 # DEMO_NAMESPACES=("$NAMESPACE")
 oc --context "$KUBE_CONTEXT" delete namespace "${DEMO_NAMESPACES[@]}"
@@ -155,10 +156,6 @@ application namespace available for retry. `--uninstall --context <name>`
 removes the demo-owned infrastructure namespaces as well, then exits. Both
 modes retain shared cluster resources. With `--skip-prereqs`, external
 infrastructure stays in place.
-
-`scripts/install-cmsc.sh` cleanup also deletes the CR first, but it does **not**
-strip a stuck finalizer — if the operator is down, that path can still leave
-the namespace `Terminating`. Use the recovery steps above.
 
 Cluster Bot tear-down in [clusterbot.md](../development/clusterbot.md) follows
 the CR-first order.

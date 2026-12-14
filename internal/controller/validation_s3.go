@@ -117,25 +117,7 @@ func requiredStorageBuckets(cfg *costv1alpha1.CostManagementServiceConfig) ([]st
 		return nil, fmt.Errorf("spec.objectStorage.buckets.koku is required unless discovery resolves the primary Koku bucket")
 	}
 
-	buckets := make([]string, 0, 2)
-	seen := make(map[string]struct{}, 2)
-	add := func(bucket string) {
-		bucket = strings.TrimSpace(bucket)
-		if bucket == "" {
-			return
-		}
-		if _, ok := seen[bucket]; ok {
-			return
-		}
-		seen[bucket] = struct{}{}
-		buckets = append(buckets, bucket)
-	}
-
-	add(kokuBucket)
-	// Ingress inherits the Koku bucket unless explicitly overridden, so this is
-	// non-empty whenever koku resolves; add() dedups the shared-bucket case.
-	add(resources.S3IngressBucket(cfg))
-	return buckets, nil
+	return []string{kokuBucket}, nil
 }
 
 // s3BucketContractProbe validates every effective bucket with HeadBucket against
