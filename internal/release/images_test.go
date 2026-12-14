@@ -99,7 +99,6 @@ func TestDefaultSampleResolvesFromRelease(t *testing.T) {
 	for path, image := range map[string]cost.ImageSpec{
 		"spec.costManagement.api.image":  cfg.Spec.CostManagement.API.Image,
 		"spec.costManagement.masu.image": cfg.Spec.CostManagement.Masu.Image,
-		"spec.ingress.image":             cfg.Spec.Ingress.Image,
 		"spec.auth.envoy.image":          cfg.Spec.Auth.Envoy.Image,
 		"spec.ui.app.image":              cfg.Spec.UI.App.Image,
 		"spec.ui.oauthProxy.image":       cfg.Spec.UI.OAuthProxy.Image,
@@ -237,7 +236,7 @@ func TestParseBundleReturnsContextualErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `missing required image "gateway"`) {
 		t.Fatalf("incomplete embedded image map error = %v", err)
 	}
-	data := []byte(`{"gateway":"invalid","ingress":"x","koku":"x","oauthProxy":"x","ui":"x"}`)
+	data := []byte(`{"gateway":"invalid","koku":"x","oauthProxy":"x","ui":"x"}`)
 	_, err = parseBundle(data)
 	if err == nil || !strings.Contains(err.Error(), `image "gateway"`) {
 		t.Fatalf("invalid embedded image reference error = %v", err)

@@ -11,7 +11,7 @@ import (
 )
 
 // KokuCommonEnv builds the environment variables shared by all Koku
-// containers (API, Masu, Listener, Celery workers, migration Job).
+// containers (API, Masu, Celery workers, migration Job).
 // Mirrors the cost-onprem.koku.commonEnv Helm helper.
 func KokuCommonEnv(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.EnvVar {
 	dbSecret := NameDBCredentials(cfg)
@@ -42,8 +42,6 @@ func KokuCommonEnv(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.EnvVa
 		EnvFromSecret("DATABASE_PASSWORD", dbSecret, "koku-password"),
 		EnvVal("REDIS_HOST", CacheHost(cfg)),
 		EnvVal("REDIS_PORT", cachePort),
-		EnvVal("INSIGHTS_KAFKA_HOST", KafkaHost(cfg)),
-		EnvVal("INSIGHTS_KAFKA_PORT", KafkaPort(cfg)),
 
 		EnvVal("S3_ENDPOINT", S3Endpoint(cfg)),
 		EnvVal("REQUESTED_BUCKET", S3Bucket(cfg)),
@@ -99,25 +97,6 @@ func KokuCommonEnv(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.EnvVa
 
 	// Celery result expiry (default 28800 = 8 hours)
 	env = append(env, EnvVal("CELERY_RESULT_EXPIRES", "28800"))
-
-	// Kafka SASL (BYOI secured Kafka)
-	if cfg.Spec.Kafka.SASL.Mechanism != "" {
-		env = append(env, EnvVal("KAFKA_SASL_MECHANISM", cfg.Spec.Kafka.SASL.Mechanism))
-		if cfg.Spec.Kafka.SASL.ExistingSecret != "" {
-			env = append(env,
-				EnvFromSecret("KAFKA_SASL_USERNAME", cfg.Spec.Kafka.SASL.ExistingSecret, "username"),
-				EnvFromSecret("KAFKA_SASL_PASSWORD", cfg.Spec.Kafka.SASL.ExistingSecret, "password"),
-			)
-		}
-	}
-
-	// Kafka TLS (BYOI secured Kafka)
-	if cfg.Spec.Kafka.SecurityProtocol != "" && cfg.Spec.Kafka.SecurityProtocol != "PLAINTEXT" {
-		env = append(env, EnvVal("KAFKA_SECURITY_PROTOCOL", cfg.Spec.Kafka.SecurityProtocol))
-	}
-	if cfg.Spec.Kafka.TLS.Enabled && cfg.Spec.Kafka.TLS.CACertSecret != "" {
-		env = append(env, EnvVal("KAFKA_SSL_CA_LOCATION", "/etc/kafka/certs/ca.crt"))
-	}
 
 	// Optional: Valkey auth
 	if cfg.Spec.Cache.Auth.Enabled && cfg.Spec.Cache.Auth.SecretName != "" {

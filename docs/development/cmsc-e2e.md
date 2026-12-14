@@ -37,7 +37,7 @@ Any path that leaves a reconciled CMSC in `cost-onprem` with
 | Path | When to use |
 |------|-------------|
 | [clusterbot-operator-pytest.md](clusterbot-operator-pytest.md) | Cluster Bot / MCE lab: infra + `scripts/deploy-incluster.sh` + CMSC — then run **pytest** and/or this Go suite |
-| `scripts/deploy-test-operator.sh --skip-test` | Chart-parity orchestrator (RHBK, Kafka, ODF/S4, operator, CMSC); skips pytest |
+| `scripts/deploy-test-operator.sh --skip-test` | Chart-parity orchestrator (RHBK, ODF/S4, operator, CMSC); skips pytest |
 | Existing stack | Already deployed — go straight to step 2 above |
 
 Use the **same** `NAMESPACE` / `CMSC_NAME` as the deploy runbook (`cost-onprem` by default).

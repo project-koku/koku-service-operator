@@ -109,7 +109,7 @@ func TestStorageCredentialsSecretKeys(t *testing.T) {
 	if sec.Namespace != cfg.Namespace {
 		t.Errorf("namespace: got %q, want %q", sec.Namespace, cfg.Namespace)
 	}
-	// KokuCommonEnv and IngressDeployment SecretKeyRefs depend on these exact keys.
+	// KokuCommonEnv SecretKeyRefs depend on these exact keys.
 	for _, key := range []string{"access-key", "secret-key"} {
 		if _, ok := sec.StringData[key]; !ok {
 			t.Errorf("StorageCredentialsSecret missing key %q required by S3 env wiring", key)

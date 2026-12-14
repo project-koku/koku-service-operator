@@ -11,7 +11,7 @@ cluster-bot reproduction are tracked in
 
 | Related docs | When to use |
 |--------------|-------------|
-| [clusterbot.md](clusterbot.md) | Quick Redpanda smoke (`scripts/clusterbot-smoke.sh`) — no AMQ Streams pytest infra |
+| [clusterbot.md](clusterbot.md) | Quick smoke (`scripts/clusterbot-smoke.sh`) — no pytest infra |
 | [allnamespaces.md](allnamespaces.md) | AllNamespaces watch vs suggested install NS |
 | [demo-preprod.sh.md](demo-preprod.sh.md) | Full BYOI + UI OAuth mirror |
 | [crc-testing.md](crc-testing.md) | Laptop `make run` against CRC |
@@ -22,14 +22,14 @@ cluster-bot reproduction are tracked in
 ## IQE OLM smoke only (no full stack)
 
 Use this path to validate **OLM catalog install** (CatalogSource → Subscription
-→ CSV → controller Deployment → CRD) **without** RHBK, Kafka, S3, or CMSC
+→ CSV → controller Deployment → CRD) **without** RHBK, S3, or CMSC
 reconcile. Tracked in [COST-8166](https://redhat.atlassian.net/browse/COST-8166)
 (iqe-cost-management-plugin).
 
 | Path | Infra needed | Validates |
 |------|----------------|-----------|
 | **IQE OLM smoke** (this section) | cluster-bot + `oc login` only | OLM wiring, operator pod, CRD, RBAC |
-| **Full pytest** (below) | RHBK + Kafka + S4 + CMSC Ready | Application/day-one stack |
+| **Full pytest** (below) | RHBK + S4 + CMSC Ready | Application/day-one stack |
 
 ### Prerequisites
 
@@ -78,12 +78,12 @@ oc delete namespace cost-byoi --ignore-not-found
 
 | Step | Outcome |
 |------|---------|
-| Infra | RHBK + AMQ Streams Kafka + S4 (S3 stand-in) on the cluster |
+| Infra | RHBK + S4 (S3 stand-in) on the cluster |
 | Operator | Manager running **in-cluster** (not laptop `make run`) |
 | CMSC | Sample CR reconciled to day-one success |
 | Tests | `./scripts/run-pytest.sh` (~25–60 min without UI; ~1h with UI) |
 
-Step 1 deploys RHBK, Kafka, and S4. This operator release has no managed
+Step 1 deploys RHBK and S4. The operator does not use Kafka (COST-8653). It has no managed
 database/cache mode. The CMSC must point to external PostgreSQL and Valkey;
 Step 3 provisions those BYOI dependencies in `byoi-infra` before applying
 the CR.
@@ -112,7 +112,7 @@ NS for operator + CR + pytest:
 operator NS  ==  CR NS  ==  NAMESPACE for pytest  ==  cost-onprem
 ```
 
-BYOI (Kafka, RHBK, S4) may live in other namespaces. `make deploy` scaffolds
+BYOI (RHBK, S4) may live in other namespaces. `make deploy` scaffolds
 into `cost-onprem`.
 
 See [allnamespaces.md](allnamespaces.md).
@@ -172,7 +172,7 @@ echo "$DOMAIN"
 | Tool | Notes |
 |------|--------|
 | `oc`, `kubectl` | OpenShift 4.x CLI |
-| `helm` v3+ | AMQ Streams / RHBK scripts |
+| `helm` v3+ | RHBK scripts |
 | `yq`, `jq` | Deploy scripts |
 | `openssl` | Used by `deploy-incluster.sh` for lab webhook certs |
 | **bash 4+** | macOS `/bin/bash` is 3.2 — use Homebrew bash for `deploy-test-cost-onprem.sh` |
@@ -199,9 +199,9 @@ docker buildx build --platform linux/amd64 -t "$IMG" --push .
 
 Keep `IMG` for all clusters until operator code changes.
 
-## Step 1 — Infra (RHBK + Kafka + S4)
+## Step 1 — Infra (RHBK + S4)
 
-Creates `cost-onprem`, `keycloak`, `kafka`, `s4-test`. Skips operator, CMSC, and pytest.
+Creates `cost-onprem`, `keycloak`, `s4-test`. Skips the operator, CMSC, and pytest.
 
 **Mac:**
 
@@ -229,9 +229,7 @@ Creates `cost-onprem`, `keycloak`, `kafka`, `s4-test`. Skips operator, CMSC, and
 
 ```bash
 oc get pods -n keycloak
-oc get pods -n kafka
 oc get pods -n s4-test
-oc get kafka -n kafka
 ```
 
 ### Known S4 credential gap (script bug — fix in PR #127)
@@ -268,17 +266,17 @@ kubectl create secret generic cost-onprem-storage-credentials \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Required buckets: `koku-bucket`, `insights-upload-perma`
+Required bucket: `koku-bucket` (Koku keeps reports and staged uploads there)
 (`deploy-s4-test.sh` does not create them).
 
 ### S3 buckets before CMSC (recommended)
 
 Step 1 deploys S4 and syncs credentials but **does not create** application
-bucket names. Without buckets, `StorageReady` stays False and ingress readiness
-fails (`HeadBucket` 404) until buckets exist. Create them **after Step 2**
+bucket names. Without the bucket, `StorageReady` stays False (`HeadBucket` 404)
+until it exists. Create it **after Step 2**
 (operator running) and **before Step 3** (or rely on pytest
-`s3_bucket_preflight` at the start of Step 4 — that is too late for ingress
-during CMSC reconcile):
+`s3_bucket_preflight` at the start of Step 4, which is later than the CMSC
+reconcile):
 
 ```bash
 oc -n cost-onprem exec deploy/cost-onprem-koku-api -- python3 -c "
@@ -288,7 +286,7 @@ s3 = boto3.client('s3',
   aws_access_key_id=os.environ['AWS_ACCESS_KEY_ID'],
   aws_secret_access_key=os.environ['AWS_SECRET_ACCESS_KEY'],
   verify=False)
-for b in ['koku-bucket', 'insights-upload-perma']:
+for b in ['koku-bucket']:
     try:
         s3.head_bucket(Bucket=b)
         print('exists', b)
@@ -534,17 +532,17 @@ if [ -n "$remaining" ]; then
   echo "CMSC still present; not deleting the namespace. See uninstall.md recovery." >&2
   exit 1
 fi
-oc delete ns cost-onprem s4-test kafka keycloak --ignore-not-found
+oc delete ns cost-onprem s4-test keycloak --ignore-not-found
 ```
 
 ## Quick reference — scripts
 
 | Script | Cluster-bot pytest path? |
 |--------|--------------------------|
-| `deploy-test-cost-onprem.sh --deploy-s4 ...` | **Yes** — infra (RHBK, Kafka, S4) |
+| `deploy-test-cost-onprem.sh --deploy-s4 ...` | **Yes** — infra (RHBK, S4) |
 | `scripts/deploy-incluster.sh` | **Yes** — operator (preferred) |
 | `scripts/deploy-byoi.sh` | Optional — full BYOI deps (see pre-prod) |
-| `scripts/clusterbot-smoke.sh` | **Alternate** — Redpanda smoke, not this path |
+| `scripts/clusterbot-smoke.sh` | **Alternate** — quick smoke, not this path |
 | `make deploy` | **Avoid** on cluster-bot from laptop |
 | `make run` | **No** — BYOI hostnames not reachable from laptop |
 | `scripts/run-pytest.sh` | **Yes** — test orchestration |

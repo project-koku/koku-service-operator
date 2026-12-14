@@ -4,7 +4,7 @@ set -euo pipefail
 ################################################################################
 # Cost Management On-Premise test infrastructure and test orchestration
 #
-# Deploys the infrastructure the operator needs (Keycloak, Kafka, optional S4,
+# Deploys the infrastructure the operator needs (Keycloak, optional S4,
 # TLS for the Cost Management Metrics Operator) and runs the pytest and IQE
 # suites against an existing deployment. It does not install Cost Management:
 # deploy the operator and a CostManagementServiceConfig with
@@ -17,14 +17,14 @@ set -euo pipefail
 #
 #   Execution mode:
 #   --skip-deploy             Skip all deployment steps, run tests only
-#   --skip-chart-tests        Skip chart pytest suite
+#   --skip-chart-tests        Skip the pytest suite
 #   --iqe-only                Run only IQE tests (skip deployment and the pytest suite)
 #   --run-iqe                 Run IQE cost-management tests after deployment
 #   --dry-run                 Show what would be executed without running
 #
 #   Deployment control:
 #   --skip-rhbk               Skip Red Hat Build of Keycloak (RHBK) deployment
-#   --skip-kafka              Skip Kafka/AMQ Streams deployment
+#   --skip-kafka              Accepted for compatibility; no effect (Kafka was retired, COST-8653)
 #   --skip-helm               Accepted for compatibility; this script no longer installs a Helm chart
 #   --skip-tls                Skip TLS certificate setup
 #   --deploy-s4               Deploy S4 (Super Simple Storage Service) for S3-compatible storage
@@ -34,15 +34,14 @@ set -euo pipefail
 #   Test options:
 #   --iqe-marker EXPR         Pytest marker for IQE tests (default: cost_ocp_on_prem)
 #   --iqe-profile PROFILE     IQE test profile: smoke, extended, stable, full (default: stable)
-#   --listener-cpu LIMIT      Temporarily set listener CPU limit (e.g., 500m, 1000m, 'max', or 'none' to skip).
-#                             Recommended: use 'max' for --run-perf / --perf-only runs.
+#   --listener-cpu LIMIT      Accepted for compatibility; no effect (the operator has no Listener)
 #   --include-ui              Include UI tests (requires Playwright system dependencies)
 #   --run-perf                Run performance tests after deployment (FLPATH-4036)
 #   --perf-profile PROFILE    Performance profile: baseline, small, medium, large (default: baseline)
-#   --perf-suite SUITES       Performance suite(s): all, api, ingestion, scale, soak, valkey, db, kafka, celery, stress, stress_ramp, stress_recovery
+#   --perf-suite SUITES       Performance suite(s): all, api, ingestion, scale, soak, valkey, db, celery, stress, stress_ramp, stress_recovery
 #                             Comma-separated for multiple (e.g., api,ingestion). Default: all
 #   --perf-only               Run only performance tests (skip deployment and the pytest suite)
-#   --skip-profile-config     Skip apply_perf_profile_config() — test with chart defaults only
+#   --skip-profile-config     Skip apply_perf_profile_config() — test with the operator defaults only
 #
 #   Observability options (FLPATH-4061):
 #   --deploy-observability    Deploy postgres_exporter, valkey-exporter, and celery-exporter for metrics
@@ -90,8 +89,8 @@ set -euo pipefail
 #   # Run the pytest suite against an existing deployment
 #   ./deploy-test-cost-onprem.sh --skip-deploy
 #
-#   # Run only IQE tests with listener CPU boost
-#   ./deploy-test-cost-onprem.sh --iqe-only --listener-cpu max --iqe-profile smoke
+#   # Run only IQE tests
+#   ./deploy-test-cost-onprem.sh --iqe-only --iqe-profile smoke
 #
 #   # Full deployment + pytest suite + IQE tests
 #   ./deploy-test-cost-onprem.sh --run-iqe --iqe-profile smoke
@@ -135,19 +134,15 @@ METRICS_INTERVAL="${METRICS_INTERVAL:-30}"
 # Format: {PERF_OUTPUT_DIR}/{TEST_RUN_ID}/ with subdirs: metrics/, results/, reports/
 # Default: PROJECT_ROOT/tests/perf-runs (absolute path to avoid issues when pytest runs from tests/)
 PERF_OUTPUT_DIR="${PERF_OUTPUT_DIR:-${PROJECT_ROOT}/tests/perf-runs}"
-# TEST_RUN_ID is auto-generated: {chart_version}-{perf_profile}-{epoch}
+# TEST_RUN_ID is auto-generated: {operator_version}-{perf_profile}-{epoch}
 TEST_RUN_ID="${TEST_RUN_ID:-}"
 SAVE_VERSIONS="${SAVE_VERSIONS:-false}"
 VERSION_INFO_FILE="${VERSION_INFO_FILE:-version_info.json}"
-LISTENER_CPU_LIMIT="${LISTENER_CPU_LIMIT:-}"
 SKIP_PROFILE_CONFIG="${SKIP_PROFILE_CONFIG:-false}"
 
 # S4 deployment configuration
 DEPLOY_S4="${DEPLOY_S4:-false}"
 S4_NAMESPACE="${S4_NAMESPACE:-s4-test}"
-
-# CPU boost state tracking (for cleanup on exit)
-CPU_BOOST_APPLIED=false
 
 # OpenShift authentication
 KUBECONFIG="${KUBECONFIG:-${HOME}/.kube/config}"
@@ -160,13 +155,11 @@ SHARED_DIR="${SHARED_DIR:-}"
 # Local scripts directory (this script sits alongside the other scripts)
 LOCAL_SCRIPTS_DIR="${SCRIPT_DIR}"
 SCRIPT_DEPLOY_RHBK="deploy-rhbk.sh"  # Red Hat Build of Keycloak (RHBK)
-SCRIPT_DEPLOY_KAFKA="deploy-kafka.sh"
 SCRIPT_DEPLOY_S4="deploy-s4-test.sh"  # S4 (Super Simple Storage Service)
 SCRIPT_SETUP_TLS="setup-cost-mgmt-tls.sh"
 
 # Step flags (default: run all steps)
 SKIP_RHBK=false  # Red Hat Build of Keycloak
-SKIP_KAFKA=false
 SKIP_TLS=false
 SKIP_TEST=false
 SKIP_GRAFANA_LINKS=${SKIP_GRAFANA_LINKS:-true}  # Skip Grafana snapshot/links (default: skip, local Grafana rarely accessible)
@@ -191,13 +184,6 @@ cleanup_on_exit() {
         echo ""
         echo -e "${YELLOW}[CLEANUP] Stopping metrics collection...${NC}"
         kill -TERM "${METRICS_COLLECTOR_PID}" 2>/dev/null || true
-    fi
-    
-    # Reset CPU boost if applied
-    if [[ "${CPU_BOOST_APPLIED}" == "true" ]] && [[ -n "${ORIGINAL_LISTENER_CPU_LIMIT}" ]]; then
-        echo ""
-        echo -e "${YELLOW}[CLEANUP] Resetting listener CPU to original values...${NC}"
-        reset_listener_cpu 2>/dev/null || true
     fi
     exit $exit_code
 }
@@ -240,7 +226,6 @@ log_verbose() {
 ################################################################################
 
 [[ -f "${SCRIPT_DIR}/lib/perf-common.sh" ]] && source "${SCRIPT_DIR}/lib/perf-common.sh"
-[[ -f "${SCRIPT_DIR}/lib/listener-cpu.sh" ]] && source "${SCRIPT_DIR}/lib/listener-cpu.sh"
 [[ -f "${SCRIPT_DIR}/lib/perf-observability.sh" ]] && source "${SCRIPT_DIR}/lib/perf-observability.sh"
 [[ -f "${SCRIPT_DIR}/lib/perf-testing.sh" ]] && source "${SCRIPT_DIR}/lib/perf-testing.sh"
 
@@ -458,7 +443,7 @@ deploy_rhbk() {
         return 0
     fi
 
-    log_step "Deploying Red Hat Build of Keycloak (RHBK) (1/5)"
+    log_step "Deploying Red Hat Build of Keycloak (RHBK) (1/4)"
 
     # Export environment variables for RHBK script
     # export NAMESPACE="${NAMESPACE}"
@@ -467,45 +452,14 @@ deploy_rhbk() {
         export VERBOSE="true"
     fi
 
-    local rhbk_args=()
-    local chart_values="${PROJECT_ROOT}/cost-onprem/values.yaml"
-    if [[ -f "${chart_values}" ]]; then
-        rhbk_args+=(-f "${chart_values}")
-        log_info "Provisioning Keycloak users from: ${chart_values}"
-    fi
-
-    if ! execute_script "${SCRIPT_DEPLOY_RHBK}" "${rhbk_args[@]}"; then
+    # deploy-rhbk.sh provisions its built-in realm users (admin; password from
+    # REALM_ADMIN_PASSWORD, default admin).
+    if ! execute_script "${SCRIPT_DEPLOY_RHBK}"; then
         log_error "Red Hat Build of Keycloak (RHBK) deployment failed"
         exit 1
     fi
 
     log_success "Red Hat Build of Keycloak (RHBK) deployment completed"
-}
-
-deploy_kafka() {
-    if [[ "${SKIP_KAFKA}" == "true" ]]; then
-        log_warning "Skipping Kafka/AMQ Streams deployment (--skip-kafka)"
-        return 0
-    fi
-
-    log_step "Deploying Kafka/AMQ Streams (2/5)"
-
-    # Export environment variables for AMQ Streams script
-    # export KAFKA_NAMESPACE="${NAMESPACE}"
-    export STORAGE_CLASS="${STORAGE_CLASS:-}"
-
-    log_verbose "Using storage class: ${STORAGE_CLASS}"
-
-    if [[ "${VERBOSE}" == "true" ]]; then
-        export VERBOSE="true"
-    fi
-
-    if ! execute_script "${SCRIPT_DEPLOY_KAFKA}"; then
-        log_error "Kafka/AMQ Streams deployment failed"
-        exit 1
-    fi
-
-    log_success "Kafka/AMQ Streams deployment completed"
 }
 
 # Copy S4/RGW credentials into the target namespace as cost-onprem-storage-credentials.
@@ -556,7 +510,7 @@ deploy_s4() {
         return 0
     fi
 
-    log_step "Deploying S4 (Super Simple Storage Service) (3/5)"
+    log_step "Deploying S4 (Super Simple Storage Service) (2/4)"
     log_info "S4 namespace: ${S4_NAMESPACE}"
 
     # Export environment variables for S4 script
@@ -605,7 +559,7 @@ setup_tls() {
         return 0
     fi
 
-    log_step "Configuring TLS certificates (4/5)"
+    log_step "Configuring TLS certificates (3/4)"
 
     # Export environment variables for TLS script
     export NAMESPACE="${NAMESPACE}"
@@ -621,34 +575,6 @@ setup_tls() {
 
 
 run_tests() {
-    # Apply listener CPU boost early - benefits both pytest and IQE tests
-    # Note: CPU_BOOST_APPLIED is a global variable, cleanup is handled by trap
-    if [[ -n "${LISTENER_CPU_LIMIT}" ]] && [[ "${LISTENER_CPU_LIMIT}" != "none" ]]; then
-        if validate_cpu_limit "${LISTENER_CPU_LIMIT}"; then
-            local effective_cpu_limit="${LISTENER_CPU_LIMIT}"
-            if [[ "${LISTENER_CPU_LIMIT}" == "max" ]]; then
-                calculate_max_listener_cpu
-                effective_cpu_limit="${MAX_LISTENER_CPU}m"
-                log_info "Calculated maximum available CPU: ${effective_cpu_limit}"
-            fi
-            
-            log_step "Setting listener CPU limit to ${effective_cpu_limit}"
-            if set_listener_cpu "${effective_cpu_limit}"; then
-                CPU_BOOST_APPLIED=true
-            else
-                log_warning "Continuing with current listener CPU"
-            fi
-        fi
-    fi
-    
-    # Helper to reset CPU (also called by trap on exit)
-    cleanup_cpu_boost() {
-        if [[ "${CPU_BOOST_APPLIED}" == "true" ]]; then
-            reset_listener_cpu
-            CPU_BOOST_APPLIED=false
-        fi
-    }
-    
     if [[ "${SKIP_TEST}" == "true" ]]; then
         log_warning "Skipping pytest suite (--skip-chart-tests)"
         # Still run IQE tests if requested
@@ -666,11 +592,10 @@ run_tests() {
                 return 1
             fi
         fi
-        cleanup_cpu_boost
         return 0
     fi
 
-    log_step "Running pytest suite (5/5)"
+    log_step "Running pytest suite (4/4)"
 
     # Ensure we're logged in to OpenShift for JWT test
     if [[ "${DRY_RUN}" != "true" ]]; then
@@ -757,8 +682,6 @@ run_tests() {
         fi
     fi
     
-    # Reset listener CPU after all tests
-    cleanup_cpu_boost
     
     # Report overall status
     if [[ "${chart_tests_failed}" == "true" ]] || [[ "${iqe_tests_failed}" == "true" ]] || [[ "${perf_tests_failed}" == "true" ]]; then
@@ -873,7 +796,6 @@ print_summary() {
     echo ""
     log_info "Steps to execute:"
     [[ "${SKIP_RHBK}" == "false" ]] && echo "  ✓ Deploy Red Hat Build of Keycloak (RHBK)" || echo "  ✗ Deploy RHBK (SKIPPED)"
-    [[ "${SKIP_KAFKA}" == "false" ]] && echo "  ✓ Deploy Kafka/AMQ Streams" || echo "  ✗ Deploy Kafka/AMQ Streams (SKIPPED)"
     [[ "${DEPLOY_S4}" == "true" ]] && echo "  ✓ Deploy S4 Storage (namespace: ${S4_NAMESPACE})" || echo "  ✗ Deploy S4 Storage (OPTIONAL)"
     [[ "${SKIP_TLS}" == "false" ]] && echo "  ✓ Setup TLS Certificates" || echo "  ✗ Setup TLS Certificates (SKIPPED)"
     [[ "${SKIP_TEST}" == "false" ]] && echo "  ✓ Run pytest suite" || echo "  ✗ Run pytest suite (SKIPPED)"
@@ -894,7 +816,6 @@ print_summary() {
     fi
     if [[ "${RUN_IQE}" == "true" ]]; then
         local iqe_opts="profile: ${IQE_PROFILE}, marker: ${IQE_MARKER}"
-        [[ -n "${LISTENER_CPU_LIMIT}" ]] && iqe_opts="${iqe_opts}, listener-cpu: ${LISTENER_CPU_LIMIT}"
         echo "  ✓ Run IQE Tests (${iqe_opts})"
     else
         echo "  ✗ Run IQE Tests (OPTIONAL)"
@@ -927,7 +848,7 @@ main() {
                 shift
                 ;;
             --skip-kafka)
-                SKIP_KAFKA=true
+                log_warning "--skip-kafka has no effect: Kafka was retired (COST-8653)"
                 shift
                 ;;
             --skip-helm)
@@ -985,7 +906,6 @@ main() {
             --perf-only)
                 PERF_ONLY=true
                 SKIP_RHBK=true
-                SKIP_KAFKA=true
                 SKIP_TLS=true
                 SKIP_TEST=true
                 RUN_PERF=true
@@ -1026,7 +946,7 @@ main() {
                 shift 2
                 ;;
             --listener-cpu)
-                LISTENER_CPU_LIMIT="$2"
+                log_warning "--listener-cpu has no effect: the operator has no Listener (COST-8653)"
                 shift 2
                 ;;
             --skip-profile-config)
@@ -1076,7 +996,6 @@ main() {
     # In tests-only / skip-deploy mode, skip all deployment steps
     if [[ "${TESTS_ONLY}" == "true" ]]; then
         SKIP_RHBK=true
-        SKIP_KAFKA=true
         SKIP_TLS=true
     fi
 
@@ -1096,7 +1015,6 @@ main() {
     fi
 
     deploy_rhbk
-    deploy_kafka
 
     # Save the user-supplied S3_ENDPOINT before deploy_s4 overwrites it
     # with an in-cluster S4 endpoint. Restore it afterwards so that

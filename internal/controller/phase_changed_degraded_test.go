@@ -66,7 +66,6 @@ func TestReconcile_EmitsPhaseChangedOnValidationDegraded(t *testing.T) {
 				Port: 1,
 			},
 			ObjectStorage: costv1alpha1.ObjectStorageConfig{SecretName: "s3-creds"},
-			Kafka:         costv1alpha1.KafkaConfig{BootstrapServers: ""},
 		},
 		Status: costv1alpha1.CostManagementServiceConfigStatus{
 			Phase: costv1alpha1.PhaseReady,

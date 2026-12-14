@@ -6,9 +6,8 @@ Automation scripts for deploying the operator and its test infrastructure, and f
 
 | Script | Purpose | Environment |
 |--------|---------|-------------|
-| `deploy-test-cost-onprem.sh` | Test infrastructure (RHBK, Kafka, S4, TLS) and test orchestration | OpenShift |
+| `deploy-test-cost-onprem.sh` | Test infrastructure (RHBK, S4, TLS) and test orchestration | OpenShift |
 | `run-pytest.sh` | Run pytest test suite | All environments |
-| `deploy-kafka.sh` | Deploy Kafka infrastructure | All environments |
 | `deploy-rhbk.sh` | Deploy Red Hat Build of Keycloak | OpenShift |
 | `setup-cost-mgmt-tls.sh` | Configure TLS certificates | OpenShift |
 | `flush-rbac-cache.sh` | Flush the RBAC response cache in Valkey/Redis | OpenShift |
@@ -16,7 +15,7 @@ Automation scripts for deploying the operator and its test infrastructure, and f
 | `deploy-dev.sh` | Install CRDs and development RBAC for a local or lab namespace | OpenShift |
 | `deploy-incluster.sh` | Deploy the operator in-cluster with webhook TLS | OpenShift |
 | `deploy-test-operator.sh` | Orchestrate operator, infrastructure, CMSC, and optional pytest tests | OpenShift |
-| `clusterbot-smoke.sh` | Provision the Cluster Bot Redpanda smoke path | OpenShift |
+| `clusterbot-smoke.sh` | Provision the Cluster Bot smoke path | OpenShift |
 | `demo-preprod.sh` | Full pre-prod demo installer: prereqs + operator + UI. Sources `registry\|local\|manual` (default: latest stable from quay), version/arch discovery, `--prereqs-only`, `--skip-prereqs --cr-file`, `--profile=single-node`, `--watch`/`--console`, `--reset` | OpenShift / CRC |
 | `deploy-crc.sh` | Compatibility alias for `deploy-dev.sh` | CRC |
 | `push-image-crc.sh` | Push an operator image to the CRC registry | CRC |
@@ -37,23 +36,27 @@ scripts they support.
 
 ### Operator deployment on a fresh cluster
 ```bash
-# RHBK + AMQ Streams + S4 → in-cluster operator → CostManagementServiceConfig → pytest
+# RHBK + S4 → in-cluster operator → CostManagementServiceConfig → pytest
 IMG=quay.io/<you>/koku-service-operator:<tag> \
   ./scripts/deploy-test-operator.sh --namespace cost-onprem --deploy-s4
 ```
 
 ### Infrastructure only, then the operator
 ```bash
-# 1. Deploy Keycloak, Kafka and S4 (no tests)
+# 1. Deploy Keycloak and S4 (no tests)
 ./scripts/deploy-test-cost-onprem.sh --deploy-s4 --skip-chart-tests --skip-tls
 
 # 2. Deploy the operator into the target namespace
 IMG=quay.io/<you>/koku-service-operator:<tag> ./scripts/deploy-incluster.sh cost-onprem
 
-# 3. Apply the CostManagementServiceConfig and wait for Available=True
+# 3. Mirror the UI OAuth client Secret from Keycloak. Without it the UI never
+#    becomes ready and the CMSC stays Available=False.
+NAMESPACE=cost-onprem CR_NAME=cost-onprem ./config/samples/byoi/mirror-ui-oauth-secret.sh
+
+# 4. Apply the CostManagementServiceConfig and wait for Available=True
 #    (procedure: docs/development/clusterbot-operator-pytest.md)
 
-# 4. Validate the deployment
+# 5. Validate the deployment
 NAMESPACE=cost-onprem ./scripts/run-pytest.sh
 ```
 
@@ -110,68 +113,23 @@ Configure Cost Management Metrics Operator with comprehensive CA certificate sup
 
 ---
 
-### `deploy-kafka.sh`
-Deploy AMQ Streams (Streams for Apache Kafka) operator via OLM and a KRaft-based Kafka cluster.
-
-**What it creates:**
-- AMQ Streams Operator via OLM (channel: `amq-streams-3.1.x`)
-- Kafka 4.1.0 cluster in KRaft mode (no ZooKeeper) with separate controller and broker node pools
-- Persistent JBOD storage for both controllers and brokers
-- Required Kafka topics for Cost Management On-Premise
-
-**Usage:**
-```bash
-# Basic deployment
-./deploy-kafka.sh
-
-# Deploy with custom storage class
-STORAGE_CLASS=gp2 ./deploy-kafka.sh
-
-# Deploy into a specific namespace
-KAFKA_NAMESPACE=my-kafka ./deploy-kafka.sh
-
-# Use existing external Kafka
-KAFKA_BOOTSTRAP_SERVERS=my-kafka:9092 ./deploy-kafka.sh
-
-# Validate existing deployment
-./deploy-kafka.sh validate
-
-# Cleanup
-./deploy-kafka.sh cleanup
-```
-
-**Environment variables:**
-- `OPERATOR_NAMESPACE`: Namespace for AMQ Streams operator Subscription (default: `openshift-operators`)
-- `KAFKA_NAMESPACE`: Namespace for Kafka instances (default: `kafka`)
-- `KAFKA_CLUSTER_NAME`: Kafka cluster name (default: `cost-onprem-kafka`)
-- `KAFKA_VERSION`: Kafka version (default: `4.1.0`)
-- `AMQ_STREAMS_CHANNEL`: OLM subscription channel (default: `amq-streams-3.1.x`)
-- `STORAGE_CLASS`: Storage class name (auto-detected if empty)
-- `KAFKA_BROKER_REPLICAS`: Number of broker nodes (default: `3`)
-- `KAFKA_BROKER_STORAGE`: Broker persistent volume size (default: `100Gi`)
-- `KAFKA_CONTROLLER_REPLICAS`: Number of controller nodes (default: `3`)
-- `KAFKA_CONTROLLER_STORAGE`: Controller persistent volume size (default: `20Gi`)
-- `KAFKA_BOOTSTRAP_SERVERS`: Use external Kafka (skips deployment)
-
----
-
 ### `deploy-test-cost-onprem.sh`
 Deploys the test infrastructure and runs the test suites against an operator deployment. It does not install Cost Management.
 
 **What it does:**
 1. Deploys Red Hat Build of Keycloak (RHBK)
-2. Deploys Kafka/AMQ Streams infrastructure
-3. Optionally deploys S4 (`--deploy-s4`)
-4. Configures TLS certificates
-5. **Runs pytest via `scripts/run-pytest.sh`** (CI mode - excludes extended tests)
-6. Optionally runs IQE integration tests
-7. Optionally saves deployment version info
+2. Optionally deploys S4 (`--deploy-s4`)
+3. Configures TLS certificates
+4. **Runs pytest via `scripts/run-pytest.sh`** (CI mode - excludes extended tests)
+5. Optionally runs IQE integration tests
+6. Optionally saves deployment version info
 
 **Operator path (Cluster Bot / COST-8121):** use this script for infra only
 (`--deploy-s4 --skip-chart-tests --skip-tls`), then deploy the operator with
 `scripts/deploy-incluster.sh` and apply the CMSC — see
 [docs/development/clusterbot-operator-pytest.md](../docs/development/clusterbot-operator-pytest.md).
-`--skip-helm` is still accepted for existing invocations and has no effect.
+`--skip-helm`, `--skip-kafka` and `--listener-cpu` are still accepted for existing
+invocations and have no effect.
 
 **Common workflows:**
 ```bash
@@ -191,7 +149,7 @@ Deploys the test infrastructure and runs the test suites against an operator dep
 ./deploy-test-cost-onprem.sh --skip-chart-tests
 
 # Skip specific deployment steps
-./deploy-test-cost-onprem.sh --skip-rhbk --skip-kafka
+./deploy-test-cost-onprem.sh --skip-rhbk --skip-tls
 
 # Dry run to preview what would execute
 ./deploy-test-cost-onprem.sh --dry-run --verbose
@@ -242,7 +200,7 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 
 **Suite options:**
 - `--auth` - JWT authentication tests
-- `--infrastructure` - Infrastructure health tests (DB, S3, Kafka)
+- `--infrastructure` - Infrastructure health tests (DB, S3)
 - `--cost-management` - Cost Management (Koku) pipeline tests
 - `--e2e` - End-to-end data flow tests
 
@@ -322,9 +280,9 @@ NAMESPACE=cost-onprem ./run-pytest.sh || exit 1
 ```
 
 The pytest test suite validates:
-- ✅ Sources API → Kafka → Sources Listener integration
+- ✅ Source registration through the Sources API
 - ✅ OCP provider creation via production flow
-- ✅ S3 upload → Kafka → MASU processing
+- ✅ Upload through the gateway → MASU processing
 - ✅ PostgreSQL data tables populated
 - ✅ PostgreSQL summary aggregation
 - ✅ Cost calculations match expected values

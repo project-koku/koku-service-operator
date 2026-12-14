@@ -27,7 +27,6 @@ func pinTestImages(cfg *costv1alpha1.CostManagementServiceConfig) {
 	cfg.Spec.UI.App.Image = img("example.com/ui", "v1")
 	cfg.Spec.CostManagement.API.Image = img("example.com/koku", "v1")
 	cfg.Spec.CostManagement.Masu.Image = img("example.com/koku", "v1")
-	cfg.Spec.Ingress.Image = img("example.com/ingress", "v1")
 }
 
 func TestReconcile_MissingImagesDegrades(t *testing.T) {

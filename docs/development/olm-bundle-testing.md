@@ -194,11 +194,11 @@ oc get cmsc -n cost-onprem
 oc describe cmsc cost-onprem -n cost-onprem
 ```
 
-Without PostgreSQL, cache, Kafka, S3 credentials, and Keycloak reachable at the
+Without PostgreSQL, cache, S3 credentials, and Keycloak reachable at the
 hosts in that file, expect `phase: Progressing` with conditions such as:
 
 - `StorageReady=False` (missing `my-s3-credentials`)
-- `DatabaseReady=False` / `CacheReady=False` / `KafkaReady=False`
+- `DatabaseReady=False` / `CacheReady=False`
 - `AuthenticationReady=False`
 
 That still confirms the operator is reconciling. For a fuller BYOI fixture, see

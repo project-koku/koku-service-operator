@@ -70,11 +70,6 @@ func NameKokuServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) strin
 func NameMasu(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-koku-masu"
 }
-
-func NameListener(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-koku-listener"
-}
-
 func NameCeleryBeat(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-celery-beat"
 }
@@ -104,37 +99,6 @@ func DatabaseHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
 // CacheHost returns the hostname of the Valkey/Redis instance.
 func CacheHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Spec.Cache.Host
-}
-
-// firstBroker returns the first broker from a comma-separated bootstrap servers
-// string. "a:9092,b:9093" → "a:9092".
-func firstBroker(bootstrapServers string) string {
-	first, _, _ := strings.Cut(bootstrapServers, ",")
-	return first
-}
-
-// KafkaHost returns the hostname of the first Kafka broker.
-// BootstrapServers may be comma-separated ("a:9092,b:9092"); only the first
-// broker is used for template values that need a single host string.
-func KafkaHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	bs := firstBroker(cfg.Spec.Kafka.BootstrapServers)
-	for i := len(bs) - 1; i >= 0; i-- {
-		if bs[i] == ':' {
-			return bs[:i]
-		}
-	}
-	return bs
-}
-
-// KafkaPort returns the port of the first Kafka broker.
-func KafkaPort(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	bs := firstBroker(cfg.Spec.Kafka.BootstrapServers)
-	for i := len(bs) - 1; i >= 0; i-- {
-		if bs[i] == ':' {
-			return bs[i+1:]
-		}
-	}
-	return "9092"
 }
 
 // S3Endpoint returns the S3 endpoint URL including protocol.
@@ -201,18 +165,6 @@ func S3Bucket(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Spec.ObjectStorage.Buckets.Koku
 }
 
-// S3IngressBucket returns the upload bucket used by the ingress pod.
-// Ingress uploads land in the same bucket Koku reads (REQUESTED_BUCKET), so
-// when buckets.ingress is unset it inherits the primary Koku bucket
-// (spec.objectStorage.buckets.koku, or the discovered bucket). Set
-// buckets.ingress only to route uploads to a distinct bucket.
-func S3IngressBucket(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if b := strings.TrimSpace(cfg.Spec.ObjectStorage.Buckets.Ingress); b != "" {
-		return b
-	}
-	return S3Bucket(cfg)
-}
-
 func int32String(n int32) string {
 	return strconv.Itoa(int(n))
 }
@@ -232,11 +184,6 @@ func NameEnvoy(cfg *costv1alpha1.CostManagementServiceConfig) string {
 func NameGatewayServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-gateway"
 }
-
-func NameIngressServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ingress"
-}
-
 func NameRBACServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-rbac"
 }
@@ -255,8 +202,4 @@ func NameAPIRoute(cfg *costv1alpha1.CostManagementServiceConfig) string {
 
 func NameUI(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	return cfg.Name + "-ui"
-}
-
-func NameIngress(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Name + "-ingress"
 }

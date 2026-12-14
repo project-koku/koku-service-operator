@@ -31,7 +31,7 @@ type migrationContainerInput struct {
 }
 
 // migrationRuntimeOnlyEnv lists settings that the Koku migration and rbac-mini
-// seed do not read: object storage, cache, Kafka, RBAC service wiring, report
+// seed do not read: object storage, cache, RBAC service wiring, report
 // scheduling, retention, logging and cache tuning. Changing them must not stop
 // every application writer for a no-op migration. Anything not listed still
 // identifies the execution, so unknown or new inputs conservatively rerun.
@@ -42,10 +42,7 @@ var migrationRuntimeOnlyEnv = map[string]bool{
 	"AWS_CA_BUNDLE": true, "REQUESTS_CA_BUNDLE": true,
 	"REDIS_HOST": true, "REDIS_PORT": true, "REDIS_USERNAME": true, "REDIS_PASSWORD": true,
 	"REDIS_SSL": true, "REDIS_SSL_CA_CERTS": true,
-	"INSIGHTS_KAFKA_HOST": true, "INSIGHTS_KAFKA_PORT": true, "KAFKA_SASL_MECHANISM": true,
-	"KAFKA_SASL_USERNAME": true, "KAFKA_SASL_PASSWORD": true, "KAFKA_SECURITY_PROTOCOL": true,
-	"KAFKA_SSL_CA_LOCATION": true,
-	"RBAC_SERVICE_HOST":     true, "RBAC_SERVICE_PORT": true, "RBAC_SERVICE_PATH": true,
+	"RBAC_SERVICE_HOST": true, "RBAC_SERVICE_PORT": true, "RBAC_SERVICE_PATH": true,
 	"RBAC_SERVICE_PROTOCOL": true, "RBAC_CACHE_TIMEOUT": true,
 	"SCHEDULE_REPORT_CHECKS": true, "REPORT_DOWNLOAD_SCHEDULE": true, "RETAIN_NUM_MONTHS": true,
 	"POLLING_TIMER": true, "INITIAL_INGEST_NUM_MONTHS": true, "INITIAL_INGEST_OVERRIDE": true,

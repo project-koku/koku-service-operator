@@ -36,7 +36,7 @@ Namespaces used:
 | Job | Operator / CR namespace | Install mode | Infra namespaces (from BYOI) |
 |-----|-------------------------|--------------|------------------------------|
 | `e2e-olm` | `koku-service-operator-system` | AllNamespaces (`operator-sdk run bundle`) | none (install only) |
-| `e2e-pytest` / `e2e-iqe` | `cost-onprem` | OwnNamespace (OperatorGroup `spec: {}`) | `cost-onprem-infra`, `kafka`, `keycloak` |
+| `e2e-pytest` / `e2e-iqe` | `cost-onprem` | OwnNamespace (OperatorGroup `spec: {}`) | `cost-onprem-infra`, `keycloak` |
 
 OwnNamespace is required for the stack jobs: the operator watches only the namespace it is installed in. See [ownnamespace.md](../development/ownnamespace.md).
 
@@ -98,7 +98,7 @@ It does **not** source `koso-sanitize` and has **no** dump trap. Failures are th
 
 **Answers:** Did this PR’s operator deploy a correct, authenticated, healthy Cost stack in OwnNamespace, and does this repo’s pytest suite pass against it?
 
-That includes OLM CatalogSource + Subscription, BYOI + CMSC to `status.phase=Ready`, then pytest covering auth/JWT, infra (external DB/S3/Kafka), Sources API, Koku processing, and this repo’s OCP e2e (NISE → ingress → MASU). The operator no longer manages database, cache, ROS, Kruize, or Django RBAC workloads.
+That includes OLM CatalogSource + Subscription, BYOI + CMSC to `status.phase=Ready`, then pytest covering auth/JWT, infra (external DB/S3), Sources API, Koku processing, and this repo’s OCP e2e (NISE → gateway upload to the Koku API → MASU). The operator no longer manages database, cache, ROS, Kruize, or Django RBAC workloads.
 
 **Does not prove:** Cost Management Metrics Operator (CMMO) uploads, Playwright UI, Helm chart tests, or IQE. CMMO is a [separate product](../install/cmmo.md); [`scripts/ci/e2e.sh`](../../scripts/ci/e2e.sh) never installs it.
 
@@ -118,7 +118,7 @@ sequenceDiagram
   Prow->>OLM: CatalogSource + Subscription in cost-onprem
   OLM->>Hive: wait CatalogSource READY, CSV Succeeded, controller Available
   Prow->>Stack: SKIP_PYTEST=1
-  Stack->>Hive: BYOI (Kafka, Postgres/Valkey/MinIO, RHBK)
+  Stack->>Hive: BYOI (Postgres/Valkey/MinIO, RHBK)
   Stack->>Hive: apply CMSC, wait status.phase=Ready
   Prow->>Smoke: --no-venv --no-ui --ignore=suites/ui -m smoke
   Prow->>Full: --no-venv --no-ui --ignore=suites/ui
@@ -165,9 +165,9 @@ What `e2e.sh` does (operator **must already be installed**):
 | Phase | Script / fixture | Result |
 |-------|------------------|--------|
 | Pin kubeconfig | isolated flattened kubeconfig for `$KUBE_CONTEXT` | CI pod cannot drift to another cluster |
-| BYOI | [`scripts/deploy-byoi.sh`](../../scripts/deploy-byoi.sh) → [`scripts/deploy-rhbk.sh`](../../scripts/deploy-rhbk.sh) | Kafka (AMQ Streams), Postgres/Valkey/MinIO in `cost-onprem-infra`, RHBK in `keycloak`, OAuth secret mirror. No sibling `cost-onprem-chart` clone. |
+| BYOI | [`scripts/deploy-byoi.sh`](../../scripts/deploy-byoi.sh) → [`scripts/deploy-rhbk.sh`](../../scripts/deploy-rhbk.sh) | Postgres/Valkey/MinIO in `cost-onprem-infra`, RHBK in `keycloak`, OAuth secret mirror. No sibling `cost-onprem-chart` clone. |
 | Secret aliases | copies `byoi-*` secrets to `{CR_NAME}-*` names | Pytest fixtures expect `{cr.name}-db-credentials` etc. |
-| CMSC | [`config/samples/byoi/app/costmanagementserviceconfig.yaml`](../../config/samples/byoi/app/costmanagementserviceconfig.yaml) | awk rewrites `cost-byoi` / `cost-management` / `cost-byoi-infra` to Prow NS/CR/infra, plus domain and Kafka bootstrap. |
+| CMSC | [`config/samples/byoi/app/costmanagementserviceconfig.yaml`](../../config/samples/byoi/app/costmanagementserviceconfig.yaml) | awk rewrites `cost-byoi` / `cost-management` / `cost-byoi-infra` to Prow NS/CR/infra, plus domain. |
 | Keycloak issuer | [`scripts/ci/inject_cmsc_issuer.py`](../../scripts/ci/inject_cmsc_issuer.py) + merge-patch | `issuerURL` = `https://<keycloak route>` (tokens); JWKS stays on in-cluster `url`; `tls.insecureSkipVerify: true` because claimed-cluster ingress certs are not in the oauth2-proxy trust store |
 | Ready | `oc wait cmsc/cost-onprem --for=jsonpath='{.status.phase}'=Ready` | Default `CMSC_READY_TIMEOUT=45m` |
 
@@ -241,7 +241,7 @@ Prow’s `export IQE_TEST_RUN=True` is on the CI pod. The env koku honors for ma
 
 | Step | Why | Fail vs warn |
 |------|------|--------------|
-| Resolve cluster config | S3 creds/endpoint, Kafka bootstrap, Koku API route, Keycloak host, `org_id` / `account_number` (Keycloak admin API when reachable) | Hard-fail if the Koku API route is missing |
+| Resolve cluster config | S3 creds/endpoint, Koku API route, Keycloak host, `org_id` / `account_number` (Keycloak admin API when reachable) | Hard-fail if the Koku API route is missing |
 | Ensure public Keycloak client `cost-management-iqe` | IQE password-grant (`iqe_jwt` `OIDCAuth.from_basic()`) cannot send `client_secret` | Warn if create fails; IQE auth may fail later |
 | Copy operator client creds into Secret `iqe-keycloak-credentials` | Avoids putting the secret in the pod spec YAML | Warn if the operator client secret is missing |
 | Build ConfigMap `iqe-ca-bundle` (ingress + service CA) | nise HTTPS uploads verify TLS against `/tmp/router-ca.crt` (it ignores `REQUESTS_CA_BUNDLE`); the pod copies the bundle there | Warn if CAs cannot be extracted; the pod then fail-fasts if the file cannot be staged |
@@ -328,7 +328,7 @@ Prow also collects JUnit from `${ARTIFACT_DIR}/junit*.xml` for the job’s test 
 3. If sanitizer self-test failed, the job never reached install — see [openshift-ci-redactions.md](openshift-ci-redactions.md).
 4. If **`e2e-olm`** failed: there is no dump trap. Use the build log. Typical issues: bundle image, install-mode, SCC. AllNamespaces does not prove OwnNamespace.
 5. If **install** failed: that step’s `csv-status.txt`, `catalog.log`, `operator.log`. Typical issues: catalog image not serving, CSV install-mode / SCC, substituted operator image not pullable.
-6. If **stack** failed before Ready: that step’s `e2e.sh` dump (`cmsc-conditions.txt`, `cmsc-cost-onprem.json`, `operator.log`) — not install’s `cmsc-status.txt`. Typical issues: Kafka/RHBK timeouts, missing `issuerURL` (Envoy 401s later), S3/MinIO preflight.
+6. If **stack** failed before Ready: that step’s `e2e.sh` dump (`cmsc-conditions.txt`, `cmsc-cost-onprem.json`, `operator.log`) — not install’s `cmsc-status.txt`. Typical issues: RHBK timeouts, missing `issuerURL` (Envoy 401s later), S3/MinIO preflight.
 7. If **pytest** failed: `junit_smoke.xml` / `junit_e2e.xml` and HTML if present. Reproduce with [clusterbot-operator-pytest.md](../development/clusterbot-operator-pytest.md) using the same `NAMESPACE` / `CR_NAME` / `--no-ui` flags.
 8. If **iqe** failed: `junit_iqe.xml` first. `ImagePullBackOff` → `insights-qe-secrets` / `iqe-pull-secret`. Little or no JUnit → the [pre-pod harness](#pre-pod-harness) failed (tenant schema and RBAC bootstrap hard-fail; image pull never started tests). Do not treat that as “IQE found 0 tests”.
 9. Remember: hosts, URLs, tokens, and RFC1918 addresses in logs are **redacted**. You will see `[internal-host redacted]` / `[URL redacted]` rather than the Hive API URL.

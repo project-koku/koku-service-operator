@@ -21,7 +21,6 @@ cd "$ROOT"
 NAMESPACE="${NAMESPACE:-cost-onprem}"
 CR_NAME="${CR_NAME:-cost-onprem}"
 INFRA_NAMESPACE="${INFRA_NAMESPACE:-cost-onprem-infra}"
-KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 OPERATOR_NAMESPACE="${OPERATOR_NAMESPACE:-$NAMESPACE}"
 CMSC_READY_TIMEOUT="${CMSC_READY_TIMEOUT:-45m}"
@@ -260,28 +259,6 @@ copy_junit() {
   fi
 }
 
-# Read KAFKA_BOOTSTRAP_SERVERS from deploy-kafka handoff file without sourcing.
-read_kafka_bootstrap_env_file() {
-  local file="$1"
-  local line value
-  [[ -f "$file" && -r "$file" ]] || return 1
-  line="$(
-    grep -E '^[[:space:]]*export[[:space:]]+KAFKA_BOOTSTRAP_SERVERS=' "$file" 2>/dev/null | tail -1
-  )" || return 1
-  if [[ "$line" =~ ^[[:space:]]*export[[:space:]]+KAFKA_BOOTSTRAP_SERVERS=\"([^\"]+)\"[[:space:]]*$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  elif [[ "$line" =~ ^[[:space:]]*export[[:space:]]+KAFKA_BOOTSTRAP_SERVERS=([^[:space:]#\"]+)[[:space:]]*$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  else
-    return 1
-  fi
-  if [[ "$value" =~ ^[a-zA-Z0-9._:-]+(,[a-zA-Z0-9._:-]+)*$ ]]; then
-    printf '%s' "$value"
-    return 0
-  fi
-  return 1
-}
-
 require_cmsc_issuer() {
   local want="$1"
   local got
@@ -349,7 +326,7 @@ echo "[1/4] BYOI dependencies..."
 export KEYCLOAK_ADMIN_VIA="${KEYCLOAK_ADMIN_VIA:-port-forward}"
 KUBE_CONTEXT="$KUBE_CONTEXT" KUBECTL="$KUBECTL" \
   NAMESPACE="$NAMESPACE" CR_NAME="$CR_NAME" INFRA_NAMESPACE="$INFRA_NAMESPACE" \
-  KAFKA_NAMESPACE="$KAFKA_NAMESPACE" KEYCLOAK_NAMESPACE="$KEYCLOAK_NAMESPACE" \
+  KEYCLOAK_NAMESPACE="$KEYCLOAK_NAMESPACE" \
   KEYCLOAK_ADMIN_VIA="$KEYCLOAK_ADMIN_VIA" \
   ./scripts/deploy-byoi.sh
 
@@ -359,15 +336,6 @@ copy_secret byoi-cache-credentials "${CR_NAME}-cache-credentials" "$NAMESPACE"
 copy_secret byoi-s3-credentials "${CR_NAME}-storage-credentials" "$NAMESPACE"
 
 DOMAIN="$("$KUBECTL" get ingress.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null || true)"
-BOOTSTRAP="cost-onprem-kafka-kafka-bootstrap.${KAFKA_NAMESPACE}.svc.cluster.local:9092"
-if [[ -n "${KAFKA_BOOTSTRAP_SERVERS:-}" ]]; then
-  BOOTSTRAP="$KAFKA_BOOTSTRAP_SERVERS"
-else
-  parsed="$(read_kafka_bootstrap_env_file /tmp/kafka-bootstrap-servers.env 2>/dev/null || true)"
-  if [[ -n "$parsed" && "$parsed" == *"${KAFKA_NAMESPACE}"* ]]; then
-    BOOTSTRAP="$parsed"
-  fi
-fi
 
 echo "[3/4] Apply CMSC ${NAMESPACE}/${CR_NAME}..."
 # Prow e2e-pytest: this script runs in the stack step with SKIP_PYTEST=1.
@@ -398,7 +366,7 @@ echo "Keycloak issuerURL: $KEYCLOAK_ISSUER"
 
 TMP_CR="$(mktemp)"
 awk -v ns="$NAMESPACE" -v cr="$CR_NAME" -v infra="$INFRA_NAMESPACE" \
-    -v domain="$DOMAIN" -v bootstrap="$BOOTSTRAP" \
+    -v domain="$DOMAIN" \
     -v dbsec="${CR_NAME}-db-credentials" \
     -v cachesec="${CR_NAME}-cache-credentials" \
     -v s3sec="${CR_NAME}-storage-credentials" '
@@ -408,7 +376,6 @@ awk -v ns="$NAMESPACE" -v cr="$CR_NAME" -v infra="$INFRA_NAMESPACE" \
   {
     gsub(/cost-byoi-infra/, infra)
     if (domain != "") gsub(/apps\.cluster\.example\.com/, domain)
-    gsub(/cost-onprem-kafka-kafka-bootstrap\.kafka\.svc\.cluster\.local:9092/, bootstrap)
     gsub(/secretName: "byoi-db-credentials"/, "secretName: \"" dbsec "\"")
     gsub(/secretName: "byoi-cache-credentials"/, "secretName: \"" cachesec "\"")
     gsub(/secretName: "byoi-s3-credentials"/, "secretName: \"" s3sec "\"")

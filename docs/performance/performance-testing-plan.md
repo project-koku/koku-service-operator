@@ -7,6 +7,9 @@
 > **Historical chart plan:** ROS/Kruize and Django insights-rbac measurements
 > describe the legacy Helm stack. The Koku service operator no longer deploys
 > those workloads; the old RBAC performance module has been removed.
+> Kafka, the Koku Listener, and insights-ingress-go were also retired from the
+> operator (COST-8653): the Koku API receives uploads and the OCP worker extracts
+> them, so Listener, Kafka, and ingress-go measurements apply to the chart only.
 
 ---
 

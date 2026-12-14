@@ -26,6 +26,15 @@ assert_contains() {
   fi
 }
 
+assert_not_contains() {
+  local haystack="$1" needle="$2" msg="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then
+    echo "FAIL: ${msg}" >&2
+    echo "  unexpectedly present: ${needle}" >&2
+    fail=1
+  fi
+}
+
 assert_exit() {
   local code="$1" msg="$2"
   shift 2
@@ -52,8 +61,10 @@ assert_contains "$out" "DRY RUN" "dry-run banner"
 # --- dry-run full plan with IMG ---
 out="$(IMG=quay.io/example/op:test "$SCRIPT" --dry-run --deploy-s4 --verbose 2>&1)"
 assert_contains "$out" "Deploying Red Hat Build of Keycloak" "plans RHBK"
-assert_contains "$out" "Deploying AMQ Streams" "plans Kafka"
+assert_not_contains "$out" "AMQ Streams" "no Kafka step"
+assert_not_contains "$out" "kafka NS" "plan lists no Kafka namespace"
 assert_contains "$out" "Deploying S4" "plans S4"
+assert_contains "$out" "Applying CostManagementServiceConfig (4/4)" "four deploy steps without Kafka"
 assert_contains "$out" "deploy-incluster.sh" "plans operator"
 assert_contains "$out" "Applying CostManagementServiceConfig" "plans CMSC"
 assert_contains "$out" "pytest" "plans pytest"
@@ -63,6 +74,12 @@ out="$(IMG=quay.io/example/op:test "$SCRIPT" --dry-run --verbose 2>&1)"
 assert_contains "$out" "ODF S3 CA" "plan shows ODF service CA"
 assert_contains "$out" "OpenShift service CA" "dry-run would ensure service CA secret"
 assert_contains "$out" "would mirror the UI OAuth client Secret into cost-onprem/cost-onprem-ui-oauth-client" "dry-run mirrors the UI OAuth Secret before the readiness wait"
+
+# --- retired flags are accepted with a warning ---
+out="$(IMG=quay.io/example/op:test "$SCRIPT" --dry-run --deploy-s4 --skip-kafka --listener-cpu max 2>&1)" && rc=0 || rc=$?
+assert_eq "$rc" "0" "retired flags still parse"
+assert_contains "$out" "--skip-kafka has no effect" "--skip-kafka warns"
+assert_contains "$out" "--listener-cpu has no effect" "--listener-cpu warns"
 
 # --- parse duration helper ---
 # shellcheck disable=SC1091

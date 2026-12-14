@@ -2,6 +2,11 @@
 
 **FLPATH-4061** | [Performance Testing Plan](./performance-testing-plan.md)
 
+> Kafka, the Koku Listener, and insights-ingress-go were retired from the
+> operator (COST-8653). Their metrics below apply to the Helm chart only; on the
+> operator, `collect-metrics.sh` records the upload path as
+> `upload_path_cpu_cores` and `upload_path_memory_mb` (koku-api pods).
+
 This document describes the metrics collection infrastructure for Cost On-Prem performance testing: Prometheus-based metrics scraping, JSON export, and S3 publishing for historical analysis.
 
 ## Overview
