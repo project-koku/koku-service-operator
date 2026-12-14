@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -26,7 +26,7 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.15.0
+          version: v2.16.0
 
       - name: govulncheck
         run: |
@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -62,13 +62,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
       - name: Cache envtest binaries
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: bin/k8s
           key: envtest-${{ runner.os }}-${{ hashFiles('go.mod') }}
@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -123,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -132,7 +132,7 @@ jobs:
       # (gitignored); cache them keyed on the pinned versions in the Makefile
       # so most runs skip the download.
       - name: Cache bundle build tools
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: bin
           key: bundle-tools-${{ runner.os }}-${{ hashFiles('Makefile') }}
@@ -209,7 +209,7 @@ jobs:
 
       - name: Log in to Quay.io
         if: env.PUSH_IMAGE == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: quay.io
           username: ${{ secrets.QUAY_USER }}
@@ -217,7 +217,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.OPERATOR_IMAGE }}
           flavor: latest=false
@@ -276,7 +276,7 @@ jobs:
             --workdir /workspace --entrypoint /bin/bash \
             koku-service-operator:fips-test -lc '
               go test -tags=no_openssl,nativefips ./api/... ./cmd/... ./internal/resources/... ./internal/fips/... &&
-              go test -tags=no_openssl,nativefips ./internal/controller -run "^Test(GeneratedSecrets|S3|OIDC|ReconcileValidation|Kafka|JWKS|CertPool|TCPProbe|Required|TopicMissing)"
+              go test -tags=no_openssl,nativefips ./internal/controller -run "^Test(GeneratedSecrets|S3|OIDC|ReconcileValidation|JWKS|CertPool|TCPProbe|Required)"
             '
 
       - name: Promote verified candidate to development tags
@@ -364,7 +364,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -372,14 +372,14 @@ jobs:
       - uses: docker/setup-buildx-action@v4
 
       - name: Log in to Quay.io
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: quay.io
           username: ${{ secrets.QUAY_USER }}
           password: ${{ secrets.QUAY_TOKEN }}
 
       - name: Cache bundle build tools
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: bin
           key: bundle-tools-${{ runner.os }}-${{ hashFiles('Makefile') }}
@@ -394,7 +394,7 @@ jobs:
 
       - name: Bundle image metadata
         id: bundle-meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: quay.io/project-koku/koku-service-operator-bundle
           tags: |
@@ -463,7 +463,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -471,7 +471,7 @@ jobs:
       # Pin Kind and verify the download checksum (via helm/kind-action).
       # install_only: make test-e2e creates the cluster itself.
       - name: Install Kind
-        uses: helm/kind-action@v1.14.0
+        uses: helm/kind-action@v1.15.2
         with:
           version: v0.33.0
           install_only: true

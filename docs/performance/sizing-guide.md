@@ -4,6 +4,9 @@
 > below describe chart-managed workloads. The current operator uses BYOI for
 > PostgreSQL and Valkey and does not deploy ROS or Kruize. Operator profile
 > behavior is documented in [profile-sizing-maps.md](../design/profile-sizing-maps.md).
+> Kafka, the Koku Listener, and insights-ingress-go were also retired from the
+> operator (COST-8653): the Koku API receives uploads and the OCP worker extracts
+> them, so Listener, Kafka, and ingress-go guidance applies to the chart only.
 
 Sizing recommendations for Cost On-Prem deployments based on performance testing
 results (FLPATH-4036, COST-7567). Profile definitions are derived from production
@@ -439,8 +442,8 @@ helm upgrade --install cost-onprem ./cost-onprem \
   -f cost-onprem/values-medium.yaml \
   --wait
 
-# Via deploy script
-./scripts/deploy-test-cost-onprem.sh --namespace cost-onprem --sizing-profile medium
+# Operator: set spec.profile on the CostManagementServiceConfig
+oc -n cost-onprem patch cmsc <name> --type merge -p '{"spec":{"profile":"medium"}}'
 ```
 
 **Small validated** with `--skip-profile-config --listener-cpu none` (pure

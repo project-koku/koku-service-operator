@@ -138,13 +138,20 @@ ING_006_PROFILES = (
 # Helper Functions
 # =============================================================================
 
-def get_listener_cpu_usage(namespace: str) -> Optional[float]:
-    """Get current listener CPU usage in cores."""
+OCP_WORKER_LABEL = "app.kubernetes.io/component=cost-worker-ocp"
+
+
+def get_ocp_worker_cpu_usage(namespace: str) -> Optional[float]:
+    """Get current OCP worker CPU usage in cores, summed across its pods.
+
+    The OCP worker extracts and processes staged uploads, the work the Kafka
+    Listener did before COST-8653.
+    """
     from .helpers import parse_cpu_millicores
 
     result = run_oc_command([
         "adm", "top", "pod", "-n", namespace,
-        "-l", "app.kubernetes.io/component=listener",
+        "-l", OCP_WORKER_LABEL,
         "--no-headers"
     ], check=False)
     
@@ -152,13 +159,12 @@ def get_listener_cpu_usage(namespace: str) -> Optional[float]:
         return None
     
     try:
-        parts = result.stdout.strip().split()
-        if len(parts) >= 2:
-            return parse_cpu_millicores(parts[1])
+        return sum(
+            parse_cpu_millicores(line.split()[1])
+            for line in result.stdout.strip().splitlines()
+        )
     except (ValueError, IndexError):
-        pass
-    
-    return None
+        return None
 
 
 # =============================================================================
@@ -202,14 +208,13 @@ class TestIngestionThroughput:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup,
-        ingress_pod: str,
         koku_api_pod: str,
     ):
         """PERF-ING-001: Single source baseline - 1 source, 1 month data, default config.
         
         Metrics captured:
         - Time to complete full pipeline
-        - Listener CPU utilization
+        - OCP worker CPU utilization
         - Upload throughput (MB/s)
         """
         cluster_id = generate_cluster_id()
@@ -261,13 +266,13 @@ class TestIngestionThroughput:
                 max_wait_seconds=1500,  # test timeout=1800; leave headroom for registration+upload
             )
 
-        # Capture listener CPU at end
-        listener_cpu = get_listener_cpu_usage(self.namespace)
+        # Capture OCP worker CPU at end
+        ocp_worker_cpu = get_ocp_worker_cpu_usage(self.namespace)
 
         perf_result.metrics = {
             "profile": profile_name,
             "upload": upload_result,
-            "listener_cpu_cores": listener_cpu,
+            "ocp_worker_cpu_cores": ocp_worker_cpu,
             "processing_completed": proc["complete"],
             "schema_name": proc.get("schema_name"),
         }
@@ -296,18 +301,17 @@ class TestIngestionThroughput:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup,
-        ingress_pod: str,
         koku_api_pod: str,
         request,
     ):
-        """PERF-ING-002: Single source burst - 1 source, N days data, max listener CPU.
+        """PERF-ING-002: Single source burst - 1 source, N days data, max OCP worker CPU.
         
         Tests processing throughput with varying data volumes (30, 60, 90 days).
         
         Metrics captured:
         - Total processing time
         - Throughput (MB/s)
-        - Listener CPU over time
+        - OCP worker CPU over time
         """
         # Apply dynamic timeout based on data volume
         # pytest-timeout doesn't support parametrized timeouts directly,
@@ -341,7 +345,7 @@ class TestIngestionThroughput:
         jwt_token = self._get_fresh_token()
         
         # Capture baseline CPU
-        baseline_cpu = get_listener_cpu_usage(self.namespace)
+        baseline_cpu = get_ocp_worker_cpu_usage(self.namespace)
         cpu_samples = [baseline_cpu] if baseline_cpu else []
         
         with perf_timer.measure("data_generation_and_upload"):
@@ -372,7 +376,7 @@ class TestIngestionThroughput:
         # Monitor processing; sample CPU on each poll cycle.
         with perf_timer.measure("processing_wait"):
             def _sample_cpu():
-                cpu = get_listener_cpu_usage(self.namespace)
+                cpu = get_ocp_worker_cpu_usage(self.namespace)
                 if cpu:
                     cpu_samples.append(cpu)
 
@@ -423,7 +427,6 @@ class TestIngestionThroughput:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup,
-        ingress_pod: str,
         koku_api_pod: str,
         perf_config,
     ):
@@ -575,7 +578,6 @@ class TestIngestionThroughput:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup,
-        ingress_pod: str,
         koku_api_pod: str,
     ):
         """PERF-ING-004: Large file upload (50MB+).
@@ -639,7 +641,7 @@ class TestIngestionThroughput:
         jwt_token = self._get_fresh_token()
         
         # Capture baseline CPU
-        baseline_cpu = get_listener_cpu_usage(self.namespace)
+        baseline_cpu = get_ocp_worker_cpu_usage(self.namespace)
         cpu_samples = [baseline_cpu] if baseline_cpu else []
         
         # Generate and upload data using standard helper
@@ -671,7 +673,7 @@ class TestIngestionThroughput:
         # Wait for manifest processing — no manual time ceiling; @pytest.mark.timeout guards.
         with perf_timer.measure("processing_wait"):
             def _sample_cpu():
-                cpu = get_listener_cpu_usage(self.namespace)
+                cpu = get_ocp_worker_cpu_usage(self.namespace)
                 if cpu:
                     cpu_samples.append(cpu)
 
@@ -735,7 +737,6 @@ class TestIngestionThroughput:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup,
-        ingress_pod: str,
         koku_api_pod: str,
     ):
         """PERF-ING-005: High frequency uploads - Upload every 5 min for 1 hour.
@@ -840,7 +841,6 @@ class TestIngestionThroughput:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup,
-        ingress_pod: str,
         koku_api_pod: str,
         profile_name: str,
     ):

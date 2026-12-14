@@ -27,7 +27,7 @@ and reconciles the application when you change its configuration.
 ## Prerequisites
 
 Provide PostgreSQL with separate application databases for Koku and RBAC,
-a Redis-compatible cache, Kafka, S3-compatible storage with the required
+a Redis-compatible cache, S3-compatible storage with the required
 buckets, and an OpenID Connect provider. Create the referenced Secrets in
 the same namespace as the `CostManagementServiceConfig`.
 

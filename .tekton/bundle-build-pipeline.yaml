@@ -154,7 +154,9 @@ spec:
         set -eu
         csv=bundle/manifests/koku-service-operator.clusterserviceversion.yaml
         release=hack/bundle/downstream.yaml
-        OPERATOR=$(yq -r '.operator' "$release")
+        # Same digest as the nudged Konflux build, at its release repository.
+        build=$(yq -r '.operator' "$release")
+        OPERATOR="$(yq -r '.operatorRepository' "$release")@${build##*@}"
         PACKAGE=$(yq -r '.package' "$release")
         export OPERATOR PACKAGE RELEASE="$release" IMAGES=/tmp/operands.yaml
         # The package annotation and bundle image label must match.

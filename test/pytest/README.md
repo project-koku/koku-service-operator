@@ -6,7 +6,6 @@ Pytest-based test suite for validating Cost On-Prem deployments on OpenShift.
 
 - **Python 3.10+** (CI uses Python 3.11)
 - OpenShift CLI (`oc`) with cluster access
-- Helm 3.x
 
 ## Test Architecture
 
@@ -22,9 +21,8 @@ tests/
 ├── requirements.txt         # Python dependencies
 ├── reports/                 # JUnit XML reports (generated)
 └── suites/                  # Test suites organized by subject
-    ├── helm/                # Helm chart validation
     ├── auth/                # JWT authentication
-    ├── infrastructure/      # Infrastructure health (DB, S3, Kafka) → [README](suites/infrastructure/README.md)
+    ├── infrastructure/      # Infrastructure health (DB, S3) → [README](suites/infrastructure/README.md)
     ├── cost_management/     # Koku pipeline validation → [README](suites/cost_management/README.md)
     └── e2e/                 # Complete end-to-end pipeline → [README](suites/e2e/README.md)
 ```
@@ -35,7 +33,7 @@ Each suite has its own README with detailed test descriptions:
 
 | Suite | README | Highlights |
 |-------|--------|------------|
-| **infrastructure** | [suites/infrastructure/README.md](suites/infrastructure/README.md) | Kafka validation, S3/Storage preflight |
+| **infrastructure** | [suites/infrastructure/README.md](suites/infrastructure/README.md) | S3/Storage preflight |
 | **cost_management** | [suites/cost_management/README.md](suites/cost_management/README.md) | Cost calculation validation, Processing state |
 | **e2e** | [suites/e2e/README.md](suites/e2e/README.md) | YAML-driven scenario tests |
 
@@ -43,10 +41,9 @@ Each suite has its own README with detailed test descriptions:
 
 | Suite | Purpose | What It Tests |
 |-------|---------|---------------|
-| **helm** | Chart validation | Lint, template rendering, deployment health |
 | **auth** | Authentication | Keycloak, JWT ingress/backend auth |
-| **infrastructure** | Infrastructure health | Database, S3, Kafka connectivity |
-| **cost_management** | Koku health | Sources API, Listener, MASU health |
+| **infrastructure** | Infrastructure health | Database, S3 connectivity |
+| **cost_management** | Koku health | Sources API, MASU health |
 | **e2e** | Complete pipeline | **Full flow: Data → Ingress → Koku** |
 
 ### Test Type Markers
@@ -64,7 +61,6 @@ Tests are categorized by scope:
 
 | Suite | Test File | Tests | Description |
 |-------|-----------|-------|-------------|
-| infrastructure | `test_kafka.py` | 10 | Kafka cluster, topics, listener validation |
 | infrastructure | `test_storage.py` | 6 | S3 endpoint, buckets, connectivity (uses boto3) |
 | cost_management | `test_cost_validation.py` | 14 | Cost metrics vs NISE expected values |
 | cost_management | `test_processing_state.py` | 12 | Manifest/file processing state validation |
@@ -83,15 +79,15 @@ The `e2e` suite validates the **complete production data flow**:
 │                                                                         │
 │  1. Source Registration                                                 │
 │     └── Register OCP source via Sources API                            │
-│     └── Verify provider created in Koku DB (via Kafka)                 │
+│     └── Verify provider created in Koku DB                             │
 │                                                                         │
-│  2. Data Upload (via Ingress)                                          │
+│  2. Data Upload (via the gateway to the Koku API)                      │
 │     └── Generate test CSV with realistic metrics                       │
 │     └── Package into tar.gz with manifest                              │
-│     └── Upload via JWT-authenticated ingress                           │
+│     └── Upload via JWT-authenticated /api/ingress/v1/upload            │
 │                                                                         │
 │  3. Koku Processing                                                     │
-│     └── Listener consumes from platform.upload.announce                │
+│     └── OCP worker extracts the staged upload                          │
 │     └── MASU processes cost data from S3                               │
 │     └── Manifest/file status tracked in DB                             │
 │     └── Summary tables populated                                        │
@@ -118,13 +114,11 @@ The `e2e` suite validates the **complete production data flow**:
 ./scripts/run-pytest.sh --all
 
 # Run specific suite
-./scripts/run-pytest.sh --helm
 ./scripts/run-pytest.sh --auth
 ./scripts/run-pytest.sh --infrastructure
 ./scripts/run-pytest.sh --cost-management
 
 # Run specific test files directly
-pytest tests/suites/infrastructure/test_kafka.py -v      # Kafka validation
 pytest tests/suites/infrastructure/test_storage.py -v    # S3/Storage preflight
 pytest tests/suites/cost_management/test_cost_validation.py -v -m extended  # Cost validation
 pytest tests/suites/cost_management/test_processing_state.py -v  # Processing state
@@ -133,17 +127,17 @@ pytest tests/suites/e2e/test_scenarios.py -v -m scenario  # YAML-driven scenario
 
 ## Cluster Bot (operator path)
 
-To run this suite against an **operator-deployed** stack on a Cluster Bot / MCE lab
-(not the Helm chart), follow the full runbook:
+To run this suite against an operator-deployed stack on a Cluster Bot / MCE lab,
+follow the full runbook:
 
 **[docs/development/clusterbot-operator-pytest.md](../../docs/development/clusterbot-operator-pytest.md)**
 
 Summary:
 
 ```bash
-# 1. Infra: RHBK + Kafka + S4 (skip Helm/operator in this script)
+# 1. Infra: RHBK + S4 (this script does not deploy the operator)
 ./scripts/deploy-test-cost-onprem.sh --namespace cost-onprem --deploy-s4 \
-  --skip-helm --skip-chart-tests --skip-tls
+  --skip-chart-tests --skip-tls
 
 # 2. Operator in-cluster (AllNamespaces; suggested NS cost-onprem)
 export IMG=quay.io/<you>/koku-service-operator:<tag>
@@ -157,7 +151,7 @@ export NAMESPACE=cost-onprem HELM_RELEASE_NAME=cost-onprem KEYCLOAK_NAMESPACE=ke
 ```
 
 Pytest `NAMESPACE` is the **CR** namespace (`cost-onprem` in the default
-sample). BYOI (Kafka, Keycloak, S4) may live in other namespaces.
+sample). BYOI (Keycloak, S4) may live in other namespaces.
 
 ### macOS notes
 
@@ -166,7 +160,7 @@ sample). BYOI (Kafka, Keycloak, S4) may live in other namespaces.
   `SSLCertVerificationError` even when tests set `verify=False`. Until the
   `trust_env` fix lands, run: `unset REQUESTS_CA_BUNDLE SSL_CERT_FILE` before pytest.
 - UI tests: install Playwright browsers manually (`playwright install chromium`);
-  `--no-ui` skips `ui`, `performance`, and `helm` markers.
+  `--no-ui` skips `ui` and `performance` markers.
 
 ## Running Tests
 
@@ -177,7 +171,6 @@ sample). BYOI (Kafka, Keycloak, S4) may live in other namespaces.
 ./scripts/run-pytest.sh
 
 # Single suite
-./scripts/run-pytest.sh --helm
 ./scripts/run-pytest.sh --auth
 ./scripts/run-pytest.sh --infrastructure
 ./scripts/run-pytest.sh --cost-management
@@ -232,13 +225,11 @@ pytest
 pytest -m "not ui"
 
 # By marker
-pytest -m helm
 pytest -m "auth and smoke"
 pytest -m "not slow"
 pytest -m e2e
 
 # By directory
-pytest suites/helm/
 pytest suites/e2e/
 
 # By file
@@ -263,7 +254,6 @@ pytest -x
 ### Suite Markers
 | Marker | Description |
 |--------|-------------|
-| `helm` | Helm chart validation tests |
 | `auth` | JWT authentication tests |
 | `infrastructure` | Infrastructure health tests |
 | `cost_management` | Koku component tests |
@@ -289,9 +279,8 @@ pytest -x
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `NAMESPACE` | `cost-onprem` | Target Kubernetes namespace |
-| `HELM_RELEASE_NAME` | `cost-onprem` | Helm release name |
+| `HELM_RELEASE_NAME` | `cost-onprem` | CostManagementServiceConfig name (resource prefix) |
 | `KEYCLOAK_NAMESPACE` | `keycloak` | Keycloak namespace |
-| `KAFKA_NAMESPACE` | `kafka` | Kafka cluster namespace |
 | `PLATFORM` | `openshift` | Platform type |
 | `PYTHON` | `python3` | Python interpreter |
 | `E2E_COST_TOLERANCE` | `0.05` | Tolerance for cost validation (5%) |
@@ -334,7 +323,7 @@ NAMESPACE=<cr-namespace> HELM_RELEASE_NAME=<cr-name> KEYCLOAK_NAMESPACE=<keycloa
 Flags: `--days N` (default 3), `--clusters N`, `--source-name NAME`,
 `--org-id ID` (default: the JWT `org_id` claim), `--no-venv`. `oc` must be
 logged in. With `--no-venv`, install `requirements.txt` into the active Python
-environment first. masu processes the upload asynchronously off Kafka.
+environment first. The OCP worker processes the upload asynchronously.
 
 ### Alternative: the E2E suite
 
@@ -365,7 +354,7 @@ incomplete instead of claiming success.
 
 The downstream steps verify processing by querying the Koku database pod when
 it is discoverable. They skip when the database pod cannot be located; MASU
-still processes the upload from Kafka.
+still processes the upload.
 
 ### NISE Data Generation (Default)
 Uses [koku-nise](https://github.com/project-koku/nise) to generate realistic OCP cost data:
@@ -407,36 +396,17 @@ Both tools validate the same pipeline, but:
 
 ### OpenShift CI Execution
 
-In OpenShift CI, tests are executed via the `insights-onprem-cost-onprem-chart-e2e` step:
+OpenShift CI runs the operator path in [`scripts/ci/e2e.sh`](../../scripts/ci/e2e.sh) against an
+installed operator and a BYOI CostManagementServiceConfig. The jobs, steps and mark expressions are
+described in [docs/openshift-ci/openshift-ci-jobs.md](../../docs/openshift-ci/openshift-ci-jobs.md).
 
-```
-release/ci-operator/step-registry/insights-onprem/cost-onprem-chart/e2e/
-├── insights-onprem-cost-onprem-chart-e2e-commands.sh  # Main CI script
-├── insights-onprem-cost-onprem-chart-e2e-ref.yaml     # Step definition
-```
-
-**CI Execution Sequence:**
-1. Dependencies installed (yq, kubectl, helm, oc)
-2. S4 configured from `insights-onprem-s4-deploy` step
-3. Cost Management Metrics Operator installed via OLM
-4. Helm wrapper injects S4 storage config
-5. `scripts/deploy-test-cost-onprem.sh` runs:
-   - Deploys RHBK (Keycloak)
-   - Deploys AMQ Streams/Kafka
-   - Installs cost-onprem Helm chart
-   - Configures TLS
-   - **Runs `scripts/run-pytest.sh`** (CI mode)
-
-**Default CI Test Run:**
+**Default test run:**
 ```bash
-# What CI executes (via deploy-test-cost-onprem.sh):
 NAMESPACE=cost-onprem ./scripts/run-pytest.sh
 
 # Equivalent to:
 pytest -m "not extended" --junit-xml=reports/junit.xml
 ```
-
-**CI runs ~88 tests in ~3 minutes** (excludes extended tests that require ODF/S3).
 
 ### JUnit Reports
 
@@ -465,7 +435,7 @@ Tests automatically generate JUnit XML reports at `tests/reports/junit.xml`.
 ### Common Issues
 
 **Tests skip with "route not found":**
-- Verify the Helm release is deployed
+- Verify the CostManagementServiceConfig reports `Available=True`
 - Check route names match expected patterns
 
 **Authentication failures:**

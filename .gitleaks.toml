@@ -23,8 +23,6 @@ paths = [
 regexes = [
   '''byoi-postgres-password''',
   '''byoi-koku-password''',
-  '''byoi-ros-password''',
-  '''byoi-kruize-password''',
   '''byoi-rbac-password''',
   '''byoi-valkey-password''',
   '''byoi-minio-access''',

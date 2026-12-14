@@ -93,7 +93,7 @@ Prow YAML lives only in `openshift/release`. This checkout has **no** `openshift
 | [`Dockerfile`](../../Dockerfile) | Operator image (`manager` + `wait-for`; CSV substitution) |
 | [`bundle.Dockerfile`](../../bundle.Dockerfile) + committed [`bundle/`](../../bundle/) | Bundle image (`e2e-olm`, catalog input) |
 | [`scripts/ci/e2e.sh`](../../scripts/ci/e2e.sh) | `stack` step (`SKIP_PYTEST=1`) |
-| [`scripts/deploy-byoi.sh`](../../scripts/deploy-byoi.sh) + [`scripts/deploy-rhbk.sh`](../../scripts/deploy-rhbk.sh) | Kafka / Postgres / Valkey / MinIO / RHBK. Prow does **not** clone `cost-onprem-chart`; RHBK is this repo’s script |
+| [`scripts/deploy-byoi.sh`](../../scripts/deploy-byoi.sh) + [`scripts/deploy-rhbk.sh`](../../scripts/deploy-rhbk.sh) | Postgres / Valkey / MinIO / RHBK. Prow does **not** clone `cost-onprem-chart`; RHBK is this repo’s script |
 | [`config/samples/byoi/`](../../config/samples/byoi/) | Infra + CMSC sample (rewritten for `cost-onprem`) |
 | [`scripts/run-pytest.sh`](../../scripts/run-pytest.sh), [`scripts/run-iqe-tests.sh`](../../scripts/run-iqe-tests.sh) | smoke / pytest / iqe steps |
 | Root [`OWNERS`](../../OWNERS) | Mirrored into `openshift/release` |

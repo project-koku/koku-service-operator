@@ -1,8 +1,10 @@
 """
-External API tests for ingress upload endpoint.
+External API tests for the upload endpoint.
 
 These tests validate the data upload API contract by making direct HTTP calls
-through the gateway with JWT authentication.
+through the gateway with JWT authentication. The gateway routes
+/api/ingress/v1/upload to the Koku API (koku/api/onprem_upload.py); the
+insights-ingress-go service was retired with Kafka (COST-8653).
 
 Jira Test Cases:
 - FLPATH-3171: Verify ingress upload endpoint accepts valid payloads
@@ -19,15 +21,16 @@ import pytest
 import requests
 
 
-# MIME type expected by insights-ingress-go for cost management uploads
-UPLOAD_MIME_TYPE = "application/vnd.redhat.hccm.filename+tgz"
+# Report media type the Koku upload endpoint accepts (REPORT_MEDIA_TYPE in
+# koku/api/onprem_upload.py); the cost-management-metrics-operator sends it.
+UPLOAD_MIME_TYPE = "application/vnd.redhat.hccm.tar+tgz"
 
 
 def create_upload_package(cluster_id: str) -> bytes:
-    """Create a valid upload tarball matching the format expected by ingress.
+    """Create a valid upload tarball matching the format the Koku API expects.
     
-    The ingress service (insights-ingress-go) expects:
-    - MIME type: application/vnd.redhat.hccm.filename+tgz
+    The upload endpoint expects:
+    - MIME type: application/vnd.redhat.hccm.tar+tgz
     - Tarball containing manifest.json and CSV files
     - Manifest with specific fields including cluster_id, files, start, end
     
@@ -80,23 +83,27 @@ def create_upload_package(cluster_id: str) -> bytes:
 @pytest.mark.api
 @pytest.mark.component
 class TestIngressUpload:
-    """Test ingress upload endpoint via external gateway route."""
+    """Test the upload endpoint via the external gateway route."""
 
     def test_upload_endpoint_accessible(
         self,
         authenticated_session: requests.Session,
         gateway_url: str,
     ):
-        """Verify ingress upload endpoint accepts valid payloads.
+        """Verify the upload endpoint validates a well-formed report.
         
-        FLPATH-3171: Verify ingress upload endpoint accepts valid payloads
+        FLPATH-3171: Verify the upload endpoint accepts valid payloads
         
-        The ingress service (insights-ingress-go) accepts cost management data
-        uploads and returns 202 Accepted when the file is queued for processing.
+        The Koku API stages a report only for a cluster with a ready source
+        and answers 409 Conflict otherwise; ingress-go accepted any cluster.
+        This test sends a valid archive for an unregistered cluster, so 409
+        proves the request passed the media-type and archive/manifest checks
+        (those fail with 415 and 400). The 202 path with a registered source
+        is covered by suites/e2e/test_complete_flow.py (test_03).
         
         Tests:
-        - Endpoint accepts valid tarball with correct MIME type
-        - Returns 202 Accepted
+        - Endpoint parses a valid tarball with the correct MIME type
+        - Returns 409 Conflict for a cluster without a source
         """
         cluster_id = f"api-test-{uuid.uuid4().hex[:8]}"
         payload = create_upload_package(cluster_id)
@@ -107,8 +114,9 @@ class TestIngressUpload:
             timeout=60,
         )
         
-        assert response.status_code == 202, (
-            f"Expected 202 Accepted, got {response.status_code}: {response.text}"
+        assert response.status_code == 409, (
+            f"Expected 409 Conflict (no source for {cluster_id}), got "
+            f"{response.status_code}: {response.text}"
         )
 
 
@@ -116,7 +124,7 @@ class TestIngressUpload:
 @pytest.mark.api
 @pytest.mark.component
 class TestIngressValidation:
-    """Test ingress upload validation."""
+    """Test upload request validation."""
 
     def test_upload_invalid_content_type(
         self,
@@ -125,14 +133,14 @@ class TestIngressValidation:
     ):
         """Verify upload with invalid content type is rejected.
         
-        FLPATH-3172: Verify ingress upload rejects invalid payloads
+        FLPATH-3172: Verify the upload endpoint rejects invalid payloads
         
-        The ingress service returns 400 Bad Request when the payload
-        is not a valid multipart form with a file attachment.
+        The Koku API returns 415 Unsupported Media Type when the request is
+        not a multipart form (ingress-go returned 400 here).
         
         Tests:
         - Invalid content type is rejected
-        - Returns 400 Bad Request
+        - Returns 415 Unsupported Media Type
         """
         response = authenticated_session.post(
             f"{gateway_url}/ingress/v1/upload",
@@ -141,9 +149,8 @@ class TestIngressValidation:
             timeout=60,
         )
         
-        # Ingress returns 400 for invalid content type
-        assert response.status_code == 400, (
-            f"Expected 400 Bad Request, got {response.status_code}: {response.text}"
+        assert response.status_code == 415, (
+            f"Expected 415 Unsupported Media Type, got {response.status_code}: {response.text}"
         )
 
     def test_upload_wrong_mime_type(
@@ -153,9 +160,9 @@ class TestIngressValidation:
     ):
         """Verify upload with wrong MIME type is rejected.
         
-        The ingress service returns 415 Unsupported Media Type when a file
-        is submitted with an incorrect MIME type (application/gzip instead of
-        the required application/vnd.redhat.hccm.filename+tgz).
+        The Koku API returns 415 Unsupported Media Type when a file is
+        submitted with an incorrect MIME type (application/gzip instead of
+        the required application/vnd.redhat.hccm.tar+tgz).
         
         Tests:
         - Invalid MIME type is rejected
@@ -167,7 +174,6 @@ class TestIngressValidation:
             timeout=60,
         )
         
-        # Ingress returns 415 for invalid MIME type
         assert response.status_code == 415, (
             f"Expected 415 Unsupported Media Type, got {response.status_code}: {response.text}"
         )

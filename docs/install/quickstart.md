@@ -5,7 +5,7 @@ is `Available`. This walkthrough assumes
 [prerequisites](prerequisites.md) are already met.
 
 **Time:** under 30 minutes after the operator is running and Secrets/buckets
-exist. Provisioning Postgres, Kafka, S3, and Keycloak is **not** part of this
+exist. Provisioning Postgres, cache, S3, and Keycloak is **not** part of this
 clock.
 
 ## Install the operator
@@ -59,8 +59,7 @@ oc get ns "$NAMESPACE" >/dev/null 2>&1 || oc new-project "$NAMESPACE"
 
 Create the Secrets from [prerequisites](prerequisites.md) in `$NAMESPACE`
 (`my-db-credentials`, `my-cache-credentials`, `my-s3-credentials`, and the UI
-OAuth client Secret). Kafka SASL/TLS Secrets are only needed if you enabled
-those protocols.
+OAuth client Secret).
 
 ## 2. Copy and edit the minimal CR
 
@@ -74,7 +73,6 @@ Replace at least:
   `status.discoveredConfig.clusterDomain` from the cluster Ingress)
 - `spec.database.host` / `secretName`
 - `spec.cache.host` / `auth.secretName`
-- `spec.kafka.bootstrapServers`
 - `spec.objectStorage.endpoint` / `secretName`
 - `spec.objectStorage.buckets.koku` (required; name of your pre-created cost
   bucket — the operator does not create buckets)
@@ -108,8 +106,6 @@ spec:
     auth:
       enabled: true
       secretName: "my-cache-credentials"
-  kafka:
-    bootstrapServers: "kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
   objectStorage:
     endpoint: "s3.openshift-storage.svc.cluster.local"
     port: 443
@@ -148,7 +144,7 @@ oc -n "$NAMESPACE" describe cmsc cost-management-minimal
 |-----------|----------------|
 | `DiscoveryComplete` | True |
 | `DatabaseReady`, `CacheReady` | True (blocking if False) |
-| `StorageReady`, `KafkaReady` | True for a working upload path |
+| `StorageReady` | True for a working upload path |
 | `SchemaUpToDate` | True (migrations finished) |
 | `RBACReady`, `IngressReady`, `GatewayReady` | True |
 | `CoreServicesReady` | True (`CoreServicesAvailable`) — core Deployments up; checkpoint only |

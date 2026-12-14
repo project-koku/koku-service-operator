@@ -99,9 +99,6 @@ func TestSampleCRs_DefaultLeavesObjectStorageValuesBlank(t *testing.T) {
 	if cfg.Spec.ObjectStorage.Buckets.Koku != "" {
 		t.Fatalf("default sample objectStorage.buckets.koku = %q, want empty string", cfg.Spec.ObjectStorage.Buckets.Koku)
 	}
-	if cfg.Spec.ObjectStorage.Buckets.Ingress != "" {
-		t.Fatalf("default sample objectStorage.buckets.ingress = %q, want empty string", cfg.Spec.ObjectStorage.Buckets.Ingress)
-	}
 }
 
 func TestSampleCRs_DefaultShowsObjectStorageBucketsShape(t *testing.T) {
@@ -113,7 +110,7 @@ func TestSampleCRs_DefaultShowsObjectStorageBucketsShape(t *testing.T) {
 	}
 	// Decode into a generic mapping so key *presence* is distinguishable from an
 	// empty value: the default template must show koku as an explicit blank
-	// field while omitting the optional ingress bucket. A typed decode
+	// field. A typed decode
 	// collapses "" and omitted into the same zero value, so this inspects the
 	// parsed mapping keys rather than the raw text.
 	var doc map[string]any
@@ -129,13 +126,11 @@ func TestSampleCRs_DefaultShowsObjectStorageBucketsShape(t *testing.T) {
 	if koku != "" {
 		t.Fatalf("%s objectStorage.buckets.koku = %v, want an explicit blank field", sampleDefault, koku)
 	}
-	// ingress is optional (it inherits koku). The default template omits it to
-	// avoid suggesting fields
-	// users would blindly fill in.
+	// The separate upload bucket and the legacy bucket fields are gone; Koku
+	// stores uploads in buckets.koku.
 	if _, ok := buckets["ingress"]; ok {
-		t.Fatalf("%s must omit objectStorage.buckets.ingress (optional, inherits koku)", sampleDefault)
+		t.Fatalf("%s must not set objectStorage.buckets.ingress", sampleDefault)
 	}
-	// Legacy bucket fields are removed in favor of objectStorage.buckets.
 	if ingress := optionalMap(doc, "spec", "ingress"); ingress != nil {
 		if _, ok := ingress["stagingBucket"]; ok {
 			t.Fatalf("%s must not use legacy ingress.stagingBucket", sampleDefault)
@@ -173,12 +168,9 @@ func nestedMap(t *testing.T, doc map[string]any, path ...string) map[string]any 
 	return m
 }
 
-func TestSampleCRs_MinimalAndProductionOmitDistinctIngressBucket(t *testing.T) {
+func TestSampleCRs_MinimalAndProductionSetKokuBucket(t *testing.T) {
 	t.Parallel()
-	// buckets.ingress inherits buckets.koku; the minimal and production samples
-	// must not reintroduce a distinct upload bucket (only the _byoi sample
-	// documents that override). They must still set buckets.koku so uploads and
-	// reads resolve to a real bucket.
+	// Uploads and reads share buckets.koku, so the external samples must name it.
 	for _, name := range []string{sampleMinimal, sampleProduction} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -186,19 +178,7 @@ func TestSampleCRs_MinimalAndProductionOmitDistinctIngressBucket(t *testing.T) {
 			if cfg.Spec.ObjectStorage.Buckets.Koku == "" {
 				t.Errorf("%s objectStorage.buckets.koku is empty, want a koku bucket", name)
 			}
-			if cfg.Spec.ObjectStorage.Buckets.Ingress != "" {
-				t.Errorf("%s objectStorage.buckets.ingress = %q, want empty (inherits koku)",
-					name, cfg.Spec.ObjectStorage.Buckets.Ingress)
-			}
 		})
-	}
-}
-
-func TestSampleCRs_DefaultLeavesKafkaBootstrapBlank(t *testing.T) {
-	t.Parallel()
-	cfg := loadSampleCR(t, sampleDefault)
-	if cfg.Spec.Kafka.BootstrapServers != "" {
-		t.Fatalf("default sample kafka.bootstrapServers = %q, want empty string", cfg.Spec.Kafka.BootstrapServers)
 	}
 }
 
@@ -209,16 +189,16 @@ func TestProductionSampleUsesLargeProfile(t *testing.T) {
 		t.Errorf("profile = %q, want %q", cfg.Spec.Profile, ProfileLarge)
 	}
 	// One explicit resources override remains as the precedence example.
-	res := cfg.Spec.CostManagement.Listener.Resources
+	res := cfg.Spec.CostManagement.Masu.Resources
 	if len(res.Requests) == 0 && len(res.Limits) == 0 {
-		t.Error("listener resources override missing; sample should demonstrate precedence over the profile")
+		t.Error("masu resources override missing; sample should demonstrate precedence over the profile")
 	}
 	// The override replaces the profile whole, so it must not downgrade memory.
-	if got, min := res.Requests.Memory(), resource.MustParse("2Gi"); got.Cmp(min) < 0 {
-		t.Errorf("listener memory request = %s, want >= %s", got, &min)
+	if got, min := res.Requests.Memory(), resource.MustParse("1Gi"); got.Cmp(min) < 0 {
+		t.Errorf("masu memory request = %s, want >= %s", got, &min)
 	}
-	if got, min := res.Limits.Memory(), resource.MustParse("4Gi"); got.Cmp(min) < 0 {
-		t.Errorf("listener memory limit = %s, want >= %s", got, &min)
+	if got, min := res.Limits.Memory(), resource.MustParse("2Gi"); got.Cmp(min) < 0 {
+		t.Errorf("masu memory limit = %s, want >= %s", got, &min)
 	}
 	// Overrides that merely duplicate the profile were dropped.
 	api := cfg.Spec.CostManagement.API

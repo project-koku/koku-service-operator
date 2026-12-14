@@ -16,8 +16,9 @@
 #   KEYCLOAK_NAMESPACE  Keycloak namespace          (default: keycloak)
 #   PYTHON             Python interpreter           (default: python3)
 #
-# `oc` must be logged in to the target cluster. masu processes the upload
-# asynchronously off the Kafka topic; data appears in the UI a few minutes later.
+# `oc` must be logged in to the target cluster. The Koku API accepts the upload
+# and the OCP worker processes it asynchronously; data appears in the UI a few
+# minutes later.
 # `--no-venv` requires test/pytest/requirements.txt to be installed in the
 # active Python environment.
 # Set REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE when the OpenShift routes use a

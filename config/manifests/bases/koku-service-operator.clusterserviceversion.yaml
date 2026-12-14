@@ -48,9 +48,6 @@ metadata:
           "global": {
             "clusterDomain": "apps.cluster.local"
           },
-          "kafka": {
-            "bootstrapServers": ""
-          },
           "monitoring": {
             "enabled": true
           },

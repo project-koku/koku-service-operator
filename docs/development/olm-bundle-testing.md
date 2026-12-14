@@ -58,6 +58,10 @@ operator pullspec (`OPERATOR`) to the CSV's `relatedImages` and
   `costmanagement-service-operator` downstream) in `bundle/metadata`, the
   `bundle.Dockerfile` label and the CSV name. It preserves the checked-in CSV
   version generated from the Makefile. Check downstream image labels separately.
+  The operator pullspec is `operatorRepository` at the digest of `operator`,
+  the Konflux build that operator-to-bundle nudge PRs keep current. Release
+  EC (`olm.unmapped_references`) then finds it in the same snapshot.
+  Operands must already be released to registry.redhat.io.
   `TestDownstreamRelease` checks that file in CI. To reproduce, run the task's
   `SCRIPT` on a scratch copy of the repository (it edits `bundle/` in place).
 
@@ -201,11 +205,11 @@ oc get cmsc -n cost-onprem
 oc describe cmsc cost-onprem -n cost-onprem
 ```
 
-Without PostgreSQL, cache, Kafka, S3 credentials, and Keycloak reachable at the
+Without PostgreSQL, cache, S3 credentials, and Keycloak reachable at the
 hosts in that file, expect `phase: Progressing` with conditions such as:
 
 - `StorageReady=False` (missing `my-s3-credentials`)
-- `DatabaseReady=False` / `CacheReady=False` / `KafkaReady=False`
+- `DatabaseReady=False` / `CacheReady=False`
 - `AuthenticationReady=False`
 
 That still confirms the operator is reconciling. For a fuller BYOI fixture, see

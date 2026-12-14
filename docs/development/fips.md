@@ -154,7 +154,7 @@ After the checker scan passes, deploy the same image to a cluster installed
 with `fips: true`. Record host FIPS state and confirm it is visible in the
 operator and helper containers. Inspect `--fips-status` from both executables,
 startup logs, webhook TLS, initial and subsequent reconciliation, generated
-credentials, and secured Kafka, S3, and Keycloak JWKS connections. Confirm
+credentials, and secured S3 and Keycloak JWKS connections. Confirm
 helper-based init containers complete. Test failure and recovery with the
 supported dependency configuration; a TCP-only readiness check does not prove
 application TLS or authentication works.

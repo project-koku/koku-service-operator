@@ -34,9 +34,6 @@ metadata:
             "global": {
               "clusterDomain": "apps.cluster.local"
             },
-            "kafka": {
-              "bootstrapServers": ""
-            },
             "monitoring": {
               "enabled": true
             },
@@ -100,9 +97,6 @@ metadata:
           },
           "global": {
             "clusterDomain": "apps.cluster.local"
-          },
-          "kafka": {
-            "bootstrapServers": ""
           },
           "monitoring": {
             "enabled": true
@@ -182,7 +176,7 @@ spec:
     ## Prerequisites
 
     Provide PostgreSQL with separate application databases for Koku and RBAC,
-    a Redis-compatible cache, Kafka, S3-compatible storage with the required
+    a Redis-compatible cache, S3-compatible storage with the required
     buckets, and an OpenID Connect provider. Create the referenced Secrets in
     the same namespace as the `CostManagementServiceConfig`.
 
@@ -439,10 +433,8 @@ spec:
                     env:
                       - name: RELATED_IMAGE_GATEWAY
                         value: "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9:2.6"
-                      - name: RELATED_IMAGE_INGRESS
-                        value: "quay.io/iop/ingress:sha-6dde23d"
                       - name: RELATED_IMAGE_KOKU
-                        value: "quay.io/project-koku/koku:422f758"
+                        value: "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku@sha256:206e5d82c9f70cd864838983cd9deb9fb65acac8944bcdfe455a521116770572"
                       - name: RELATED_IMAGE_OAUTH_PROXY
                         value: "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0"
                       - name: RELATED_IMAGE_UI
@@ -571,10 +563,8 @@ spec:
       image: quay.io/project-koku/koku-service-operator@sha256:7a9b1505cbc94ae0005a05b8eeb6feea0124fb9ea2c852eaaff5efc6a9d29fe2
     - name: "gateway"
       image: "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9:2.6"
-    - name: "ingress"
-      image: "quay.io/iop/ingress:sha-6dde23d"
     - name: "koku"
-      image: "quay.io/project-koku/koku:422f758"
+      image: "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku@sha256:206e5d82c9f70cd864838983cd9deb9fb65acac8944bcdfe455a521116770572"
     - name: "oauthProxy"
       image: "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0"
     - name: "ui"

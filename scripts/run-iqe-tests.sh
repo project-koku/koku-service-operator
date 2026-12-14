@@ -337,18 +337,6 @@ else
     S3_USE_SSL="true"
 fi
 
-# Get Kafka bootstrap servers from Kafka CR (Strimzi)
-# The container runs inside the cluster so it can use the internal service name
-KAFKA_NAMESPACE=${KAFKA_NAMESPACE:-kafka}
-KAFKA_BOOTSTRAP=$(kubectl get kafka -n "$KAFKA_NAMESPACE" -o jsonpath='{.items[0].status.listeners[?(@.name=="plain")].bootstrapServers}' 2>/dev/null || echo "")
-if [ -z "$KAFKA_BOOTSTRAP" ]; then
-    # Fallback to service name
-    KAFKA_BOOTSTRAP="cost-onprem-kafka-kafka-bootstrap.${KAFKA_NAMESPACE}.svc:9092"
-fi
-# Parse hostname and port
-KAFKA_HOSTNAME="${KAFKA_BOOTSTRAP%%:*}"
-KAFKA_PORT="${KAFKA_BOOTSTRAP##*:}"
-
 # Get Keycloak credentials from the auth secret
 # Try uppercase keys first (keycloak-client-secret-*), then lowercase (cost-management-auth-secret)
 KEYCLOAK_CLIENT_ID=$(kubectl get secret "$KEYCLOAK_SECRET_NAME" -n "$KEYCLOAK_SECRET_NS" -o jsonpath='{.data.CLIENT_ID}' 2>/dev/null | base64 -d || \
@@ -363,8 +351,8 @@ KEYCLOAK_HOST=$(kubectl get route keycloak -n keycloak -o jsonpath='{.spec.host}
 OAUTH_URL="https://${KEYCLOAK_HOST}/realms/kubernetes/protocol/openid-connect"
 
 # Get org_id and account_number from Keycloak admin user.
-# Canonical source of truth: jwtAuth.realmUsers in values.yaml — these values
-# are provisioned into Keycloak by deploy-rhbk.sh and read back here dynamically.
+# deploy-rhbk.sh provisions the realm users (built-in defaults, or
+# jwtAuth.realmUsers from its -f file); the values are read back here dynamically.
 ORG_ID="1234567"
 ACCOUNT_NUMBER="7890123"
 if [ -n "$KEYCLOAK_HOST" ]; then
@@ -499,7 +487,6 @@ echo "  MASU (in-cluster): ${MASU_HOSTNAME}:${MASU_PORT}"
 echo "  S3 Endpoint: ${S3_ENDPOINT}"
 echo "  S3 Port: ${S3_PORT} (SSL: ${S3_USE_SSL})"
 echo "  S3 Bucket: ${S3_BUCKET_NAME}"
-echo "  Kafka: ${KAFKA_BOOTSTRAP}"
 echo "  OAuth URL: ${OAUTH_URL}"
 echo "  Keycloak Client ID: ${KEYCLOAK_CLIENT_ID}"
 
@@ -1058,15 +1045,6 @@ spec:
       value: "${S3_SECRET_NAME}"
     - name: S3_KOKU_BUCKET
       value: "${S3_BUCKET_NAME}"
-    # Kafka Configuration for the cost_onprem IQE environment
-    # DYNACONF reads these env vars to configure the broker for cost_onprem environment
-    # Note: lowercase after DYNACONF_BROKER__ preserves case in the config dict
-    - name: DYNACONF_BROKER__hostname
-      value: "${KAFKA_HOSTNAME}"
-    - name: DYNACONF_BROKER__port
-      value: "${KAFKA_PORT}"
-    - name: DYNACONF_BROKER__securityProtocol
-      value: "PLAINTEXT"
 ${NISE_VERSION_ENV}
     imagePullPolicy: Always
     resources:

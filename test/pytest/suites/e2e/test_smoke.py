@@ -79,17 +79,3 @@ class TestE2ESmoke:
         assert response.status_code == 200, (
             f"Expected 200 from backend status, got {response.status_code}"
         )
-
-    def test_kafka_cluster_healthy(self, cluster_config):
-        """Verify Kafka cluster is healthy."""
-        # Check for Kafka pods in common namespaces
-        for ns in ["kafka", cluster_config.namespace, "strimzi"]:
-            result = run_oc_command([
-                "get", "kafka", "-n", ns,
-                "-o", "jsonpath={.items[0].status.conditions[?(@.type=='Ready')].status}"
-            ], check=False)
-            
-            if result.stdout.strip() == "True":
-                return
-        
-        pytest.skip("Kafka cluster not found or not ready")

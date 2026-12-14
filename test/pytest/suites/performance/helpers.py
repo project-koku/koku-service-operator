@@ -590,8 +590,8 @@ def register_tracked_source(
     """Register a new source and track it for cleanup.
 
     ``koku_api_pod`` must be a pod that can reach koku-api:8000.  The operator
-    NetworkPolicy blocks ingress pods from that endpoint, so always pass the
-    koku_api_pod fixture (or equivalent) rather than ingress_pod.
+    NetworkPolicy admits only selected pods to that endpoint, so pass the
+    koku_api_pod fixture (or equivalent).
 
     Returns (source, cluster_id, source_name).
     """

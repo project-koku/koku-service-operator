@@ -1,15 +1,13 @@
-# Cost Management On-Premise Helm Chart Scripts
+# Cost Management On-Premise Scripts
 
-Automation scripts for deploying, configuring, and testing the Cost Management On-Premise (CoP) with JWT authentication and TLS certificate handling.
+Automation scripts for deploying the operator and its test infrastructure, and for testing Cost Management On-Premise (CoP) with JWT authentication and TLS certificate handling. The operator replaced the cost-onprem Helm chart; these scripts do not install the chart.
 
 ## 📋 Available Scripts
 
 | Script | Purpose | Environment |
 |--------|---------|-------------|
-| `deploy-test-cost-onprem.sh` | **Full deployment + test orchestration** | OpenShift |
+| `deploy-test-cost-onprem.sh` | Test infrastructure (RHBK, S4, TLS) and test orchestration | OpenShift |
 | `run-pytest.sh` | Run pytest test suite | All environments |
-| `deploy-kafka.sh` | Deploy Kafka infrastructure | All environments |
-| `install-cmsc.sh` | Deploy the Cost Management Service configuration | OpenShift |
 | `deploy-rhbk.sh` | Deploy Red Hat Build of Keycloak | OpenShift |
 | `setup-cost-mgmt-tls.sh` | Configure TLS certificates | OpenShift |
 | `flush-rbac-cache.sh` | Flush the RBAC response cache in Valkey/Redis | OpenShift |
@@ -17,7 +15,7 @@ Automation scripts for deploying, configuring, and testing the Cost Management O
 | `deploy-dev.sh` | Install CRDs and development RBAC for a local or lab namespace | OpenShift |
 | `deploy-incluster.sh` | Deploy the operator in-cluster with webhook TLS | OpenShift |
 | `deploy-test-operator.sh` | Orchestrate operator, infrastructure, CMSC, and optional pytest tests | OpenShift |
-| `clusterbot-smoke.sh` | Provision the Cluster Bot Redpanda smoke path | OpenShift |
+| `clusterbot-smoke.sh` | Provision the Cluster Bot smoke path | OpenShift |
 | `demo-preprod.sh` | Full pre-prod demo installer: prereqs + operator + UI. Sources `registry\|local\|manual` (default: latest stable from quay), version/arch discovery, `--prereqs-only`, `--skip-prereqs --cr-file`, `--profile=single-node`, `--watch`/`--console`, `--reset` | OpenShift / CRC |
 | `deploy-crc.sh` | Compatibility alias for `deploy-dev.sh` | CRC |
 | `push-image-crc.sh` | Push an operator image to the CRC registry | CRC |
@@ -36,88 +34,33 @@ scripts they support.
 
 ## 🚀 Quick Start
 
-### Standard OpenShift Deployment
+### Operator deployment on a fresh cluster
 ```bash
-# 1. Deploy Cost Management Metrics Operator with TLS support
-./setup-cost-mgmt-tls.sh
-
-# 2. Deploy Kafka infrastructure
-./deploy-kafka.sh
-
-# 3. Deploy Cost Management
-./install-cmsc.sh
-
-# 4. Validate the deployment (E2E test)
-NAMESPACE=cost-onprem ./run-pytest.sh
+# RHBK + S4 → in-cluster operator → CostManagementServiceConfig → pytest
+IMG=quay.io/<you>/koku-service-operator:<tag> \
+  ./scripts/deploy-test-operator.sh --namespace cost-onprem --deploy-s4
 ```
 
-
-### JWT Authentication Setup
+### Infrastructure only, then the operator
 ```bash
-# 1. Deploy Red Hat Build of Keycloak
-./deploy-rhbk.sh
+# 1. Deploy Keycloak and S4 (no tests)
+./scripts/deploy-test-cost-onprem.sh --deploy-s4 --skip-chart-tests --skip-tls
 
-# 2. Deploy Kafka infrastructure
-./deploy-kafka.sh
+# 2. Deploy the operator into the target namespace
+IMG=quay.io/<you>/koku-service-operator:<tag> ./scripts/deploy-incluster.sh cost-onprem
 
-# 3. Deploy CoP with JWT authentication
-export JWT_AUTH_ENABLED=true
-./install-cmsc.sh
+# 3. Mirror the UI OAuth client Secret from Keycloak. Without it the UI never
+#    becomes ready and the CMSC stays Available=False.
+NAMESPACE=cost-onprem CR_NAME=cost-onprem ./config/samples/byoi/mirror-ui-oauth-secret.sh
 
-# 4. Configure TLS certificates
-./setup-cost-mgmt-tls.sh
+# 4. Apply the CostManagementServiceConfig and wait for Available=True
+#    (procedure: docs/development/clusterbot-operator-pytest.md)
 
-# 5. Test JWT flow through centralized gateway
-NAMESPACE=cost-onprem ./run-pytest.sh --auth
+# 5. Validate the deployment
+NAMESPACE=cost-onprem ./scripts/run-pytest.sh
 ```
 
 ## 📖 Script Documentation
-
-### `install-cmsc.sh`
-Deploy or upgrade the CoP Helm chart with automatic configuration.
-
-**Key features:**
-- Installs from GitHub releases or local chart
-- Auto-detects OpenShift and configures JWT authentication
-- Manages namespace and deployment lifecycle
-- **Automatically applies Cost Management Metrics Operator label** to namespace
-
-**Namespace Labeling:**
-The script automatically applies the `cost_management_optimizations=true` label to the deployment namespace. This label is **required** by the Cost Management Metrics Operator to collect resource optimization data from the namespace.
-
-To remove the label (if needed):
-```bash
-kubectl label namespace cost-onprem cost_management_optimizations-
-```
-
-**Usage:**
-```bash
-# Basic installation
-./install-cmsc.sh
-
-# Use local chart for development
-export USE_LOCAL_CHART=true
-./install-cmsc.sh
-
-# Custom namespace
-export NAMESPACE=cost-onprem
-./install-cmsc.sh
-
-# Check deployment status
-./install-cmsc.sh status
-
-# Cleanup
-./install-cmsc.sh cleanup
-```
-
-**Environment variables:**
-- `NAMESPACE`: Target namespace (default: `cost-onprem`)
-- `USE_LOCAL_CHART`: Use local chart instead of GitHub (default: `false`)
-- `JWT_AUTH_ENABLED`: Enable JWT authentication (default: auto-detect)
-- `VALUES_FILE`: Custom values file path
-- `KAFKA_BOOTSTRAP_SERVERS`: Use external Kafka (skips verification)
-
----
 
 ### `deploy-rhbk.sh`
 Deploy Red Hat Build of Keycloak (RHBK) with CoP integration.
@@ -170,95 +113,43 @@ Configure Cost Management Metrics Operator with comprehensive CA certificate sup
 
 ---
 
-### `deploy-kafka.sh`
-Deploy AMQ Streams (Streams for Apache Kafka) operator via OLM and a KRaft-based Kafka cluster.
-
-**What it creates:**
-- AMQ Streams Operator via OLM (channel: `amq-streams-3.1.x`)
-- Kafka 4.1.0 cluster in KRaft mode (no ZooKeeper) with separate controller and broker node pools
-- Persistent JBOD storage for both controllers and brokers
-- Required Kafka topics for Cost Management On-Premise
-
-**Usage:**
-```bash
-# Basic deployment
-./deploy-kafka.sh
-
-# Deploy with custom storage class
-STORAGE_CLASS=gp2 ./deploy-kafka.sh
-
-# Deploy into a specific namespace
-KAFKA_NAMESPACE=my-kafka ./deploy-kafka.sh
-
-# Use existing external Kafka
-KAFKA_BOOTSTRAP_SERVERS=my-kafka:9092 ./deploy-kafka.sh
-
-# Validate existing deployment
-./deploy-kafka.sh validate
-
-# Cleanup
-./deploy-kafka.sh cleanup
-```
-
-**Environment variables:**
-- `OPERATOR_NAMESPACE`: Namespace for AMQ Streams operator Subscription (default: `openshift-operators`)
-- `KAFKA_NAMESPACE`: Namespace for Kafka instances (default: `kafka`)
-- `KAFKA_CLUSTER_NAME`: Kafka cluster name (default: `cost-onprem-kafka`)
-- `KAFKA_VERSION`: Kafka version (default: `4.1.0`)
-- `AMQ_STREAMS_CHANNEL`: OLM subscription channel (default: `amq-streams-3.1.x`)
-- `STORAGE_CLASS`: Storage class name (auto-detected if empty)
-- `KAFKA_BROKER_REPLICAS`: Number of broker nodes (default: `3`)
-- `KAFKA_BROKER_STORAGE`: Broker persistent volume size (default: `100Gi`)
-- `KAFKA_CONTROLLER_REPLICAS`: Number of controller nodes (default: `3`)
-- `KAFKA_CONTROLLER_STORAGE`: Controller persistent volume size (default: `20Gi`)
-- `KAFKA_BOOTSTRAP_SERVERS`: Use external Kafka (skips deployment)
-
----
-
 ### `deploy-test-cost-onprem.sh`
-Complete orchestration script for deploying and testing Cost On-Prem with JWT authentication.
-
-**OpenShift CI Integration:**
-This script is invoked by the OpenShift CI step `insights-onprem-cost-onprem-chart-e2e`:
-```
-release/ci-operator/step-registry/insights-onprem/cost-onprem-chart/e2e/
-└── insights-onprem-cost-onprem-chart-e2e-commands.sh
-    └── bash ./scripts/deploy-test-cost-onprem.sh --namespace cost-onprem --verbose
-```
+Deploys the test infrastructure and runs the test suites against an operator deployment. It does not install Cost Management.
 
 **What it does:**
 1. Deploys Red Hat Build of Keycloak (RHBK)
-2. Deploys Kafka/AMQ Streams infrastructure
-3. Installs Cost On-Prem Helm chart
-4. Configures TLS certificates
-5. **Runs pytest via `scripts/run-pytest.sh`** (CI mode - excludes extended tests)
-6. Optionally runs IQE integration tests
-7. Optionally saves deployment version info
+2. Optionally deploys S4 (`--deploy-s4`)
+3. Configures TLS certificates
+4. **Runs pytest via `scripts/run-pytest.sh`** (CI mode - excludes extended tests)
+5. Optionally runs IQE integration tests
+6. Optionally saves deployment version info
 
 **Operator path (Cluster Bot / COST-8121):** use this script for infra only
-(`--deploy-s4 --skip-helm --skip-chart-tests --skip-tls`), then deploy the operator with
+(`--deploy-s4 --skip-chart-tests --skip-tls`), then deploy the operator with
 `scripts/deploy-incluster.sh` and apply the CMSC — see
 [docs/development/clusterbot-operator-pytest.md](../docs/development/clusterbot-operator-pytest.md).
+`--skip-helm`, `--skip-kafka` and `--listener-cpu` are still accepted for existing
+invocations and have no effect.
 
 **Common workflows:**
 ```bash
-# Full deployment + chart tests (default)
+# Full deployment + pytest suite (default)
 ./deploy-test-cost-onprem.sh
 
-# Full deployment + chart tests + IQE tests
+# Full deployment + pytest suite + IQE tests
 ./deploy-test-cost-onprem.sh --run-iqe --iqe-profile smoke
 
 # Run only IQE tests against an existing deployment
 ./deploy-test-cost-onprem.sh --iqe-only --iqe-profile smoke
 
-# Run only chart tests against an existing deployment
+# Run only the pytest suite against an existing deployment
 ./deploy-test-cost-onprem.sh --skip-deploy
 
 # Deploy without running any tests
 ./deploy-test-cost-onprem.sh --skip-chart-tests
 
 # Skip specific deployment steps
-./deploy-test-cost-onprem.sh --skip-rhbk --skip-kafka
+./deploy-test-cost-onprem.sh --skip-rhbk --skip-tls
 
 # Dry run to preview what would execute
 ./deploy-test-cost-onprem.sh --dry-run --verbose
@@ -266,7 +157,7 @@ release/ci-operator/step-registry/insights-onprem/cost-onprem-chart/e2e/
 
 **Flag interaction matrix:**
 
-| Flags | Deploy | Chart Tests | IQE Tests |
+| Flags | Deploy | Pytest | IQE Tests |
 |-------|--------|-------------|-----------|
 | *(none)* | yes | yes | no |
 | `--run-iqe` | yes | yes | yes |
@@ -281,18 +172,10 @@ release/ci-operator/step-registry/insights-onprem/cost-onprem-chart/e2e/
 | Preferred | Alias | Description |
 |-----------|-------|-------------|
 | `--skip-deploy` | `--tests-only` | Skip all deployment steps |
-| `--skip-chart-tests` | `--skip-test` | Skip chart pytest suite |
+| `--skip-chart-tests` | `--skip-test` | Skip the pytest suite |
 | `--iqe-only` | `--tests-only --skip-test --run-iqe` | Run only IQE tests |
 
-**Validation:** Flag parsing is tested automatically on PRs by
-`.github/workflows/validate-deploy-test-script.yml`, which runs `--dry-run` for all
-10 flag permutations and asserts the expected output. Run locally with:
-```bash
-./scripts/qe/test-gh-workflow-locally.sh .github/workflows/validate-deploy-test-script.yml
-```
-
 **Version tracking:** The `--save-versions` flag generates a `version_info.json` file containing:
-- Helm chart version (source and deployed)
 - Git SHA and branch
 - Deployment timestamp
 - Component image details
@@ -316,9 +199,8 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 **CI runs ~88 tests in ~3 minutes** (excludes extended tests that require ODF/S3).
 
 **Suite options:**
-- `--helm` - Helm chart validation tests
 - `--auth` - JWT authentication tests
-- `--infrastructure` - Infrastructure health tests (DB, S3, Kafka)
+- `--infrastructure` - Infrastructure health tests (DB, S3)
 - `--cost-management` - Cost Management (Koku) pipeline tests
 - `--e2e` - End-to-end data flow tests
 
@@ -337,7 +219,6 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 ./run-pytest.sh
 
 # Run specific test suites
-./run-pytest.sh --helm
 ./run-pytest.sh --auth
 ./run-pytest.sh --e2e
 
@@ -394,18 +275,14 @@ Use the orchestration script for comprehensive E2E deployment and validation:
 # Full deployment + tests (recommended)
 ./deploy-test-cost-onprem.sh
 
-# Or deploy and test separately:
-# 1. Deploy Cost Management
-./install-cmsc.sh
-
-# 2. Validate Cost Management data flow (~3 minutes)
+# Or validate an existing operator deployment (~3 minutes)
 NAMESPACE=cost-onprem ./run-pytest.sh || exit 1
 ```
 
 The pytest test suite validates:
-- ✅ Sources API → Kafka → Sources Listener integration
+- ✅ Source registration through the Sources API
 - ✅ OCP provider creation via production flow
-- ✅ S3 upload → Kafka → MASU processing
+- ✅ Upload through the gateway → MASU processing
 - ✅ PostgreSQL data tables populated
 - ✅ PostgreSQL summary aggregation
 - ✅ Cost calculations match expected values
@@ -415,7 +292,7 @@ The pytest test suite validates:
 # Run pytest authentication tests
 NAMESPACE=cost-onprem ./run-pytest.sh --auth
 
-# Or run chart tests only on existing deployment (no redeploy)
+# Or run the pytest suite only on an existing deployment (no redeploy)
 ./deploy-test-cost-onprem.sh --skip-deploy
 
 # Or run full pytest suite
@@ -444,7 +321,6 @@ Most scripts support these variables:
 | `VERBOSE` | Enable detailed logging | `false` |
 | `DRY_RUN` | Preview without executing | `false` |
 | `JWT_AUTH_ENABLED` | Enable JWT authentication | Auto-detect |
-| `USE_LOCAL_CHART` | Use local chart for testing | `false` |
 
 ## 🚨 Troubleshooting
 
@@ -470,26 +346,19 @@ oc logs -n cost-onprem -l app.kubernetes.io/component=gateway
 # Check operator logs
 oc logs -n costmanagement-metrics-operator deployment/costmanagement-metrics-operator
 
-# Verify namespace labeling
-oc label namespace <namespace> cost_management_optimizations=true
 ```
 
-For detailed troubleshooting, see [Troubleshooting Guide](../docs/operations/troubleshooting.md)
 
 ## 📚 Related Documentation
 
-- **[Installation Guide](../docs/operations/installation.md)** - Complete installation instructions
+- **[Installation Guide](../docs/install/README.md)** - Operator installation
 - **[JWT Authentication](../docs/install/keycloak.md)** - JWT setup and configuration
-- **[TLS Setup Guide](../docs/operations/cost-management-operator-tls-config-setup.md)** - Detailed TLS configuration
-- **[Configuration Reference](../docs/operations/configuration.md)** - Helm values and configuration options
-- **[Helm Templates Reference](../docs/architecture/helm-templates-reference.md)** - Technical chart details
-- **[Troubleshooting](../docs/operations/troubleshooting.md)** - Detailed troubleshooting guide
+- **[CMMO](../docs/install/cmmo.md)** - Cost Management Metrics Operator upload configuration
 
 ## 📝 Script Maintenance
 
 ### Dependencies
 - `oc` (OpenShift CLI)
-- `helm` (Helm CLI v3+)
 - `jq` (JSON processor)
 - `curl` (HTTP client)
 - `openssl` (Certificate tools)

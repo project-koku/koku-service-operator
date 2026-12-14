@@ -1,1 +1,0 @@
-# Helm chart validation tests

@@ -2,12 +2,12 @@
 #
 # DEV / quickstart starting point — not a full production crypto profile.
 # Enables database.sslMode=require and objectStorage.useSSL; does not enable
-# cache TLS or Kafka SASL_SSL. For required vs recommended TLS and at-rest
+# cache TLS. For required vs recommended TLS and at-rest
 # guidance, copy config/samples/…_production.yaml and read
 # docs/install/production.md.
 #
 # Smallest operationally useful CostManagementServiceConfig for production-style
-# (external DB, cache, Kafka, S3, OIDC). Omits optional tuning: no celery worker
+# (external DB, cache, S3, OIDC). Omits optional tuning: no celery worker
 # overrides (CRD defaults apply, including SaaS queues at replicas: 0),
 # monitoring.enabled: false (CRD default is true), no resource overrides,
 #
@@ -53,9 +53,6 @@ spec:
       enabled: true
       secretName: "my-cache-credentials"
 
-  kafka:
-    bootstrapServers: "kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
-
   objectStorage:
     endpoint: "s3.openshift-storage.svc.cluster.local"
     port: 443
@@ -76,18 +73,12 @@ spec:
   costManagement:
     api:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
     masu:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
-
-  ingress:
-    # Pin a release tag for production — master is mutable (dev-only).
-    image:
-      repository: quay.io/iop/ingress
-      tag: "sha-6dde23d"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
 
   ui:
     app:
