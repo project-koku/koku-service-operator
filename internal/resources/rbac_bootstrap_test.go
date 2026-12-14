@@ -65,6 +65,10 @@ func TestRBACBootstrapJobPassesClientsThroughEnv(t *testing.T) {
 	if c.Image != OperatorImage {
 		t.Fatalf("image = %q, want the operator image", c.Image)
 	}
+	if sc := c.SecurityContext; sc == nil || sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem ||
+		sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
+		t.Fatalf("bootstrap container must run non-root with a read-only root filesystem: %+v", sc)
+	}
 	env := map[string]string{}
 	for _, e := range c.Env {
 		env[e.Name] = e.Value
@@ -129,6 +133,29 @@ func TestRBACBootstrapScriptPassesEachFieldAsOneArgument(t *testing.T) {
 		"bootstrap|--org|100002|--account|2222222|--users|service-account-$(touch${IFS}" + marker + ")|\n"
 	if string(raw) != want {
 		t.Fatalf("rbac-mini argv:\n%s\nwant:\n%s", raw, want)
+	}
+}
+
+// TestRBACBootstrapScriptFailsWhenAClientFails checks that a failed rbac-mini
+// call fails the Job, although the loop runs on the right side of a pipe.
+func TestRBACBootstrapScriptFailsWhenAClientFails(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "rbac-mini")
+	if err := os.WriteFile(stub, []byte("#!/usr/bin/env bash\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.ReplaceAll(rbacBootstrapScript(), "/usr/local/bin/rbac-mini", stub)
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "RBAC_REPORTING_CLIENTS=100001 1111111 cmmo")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("script succeeded although rbac-mini failed:\n%s", out)
+	}
+	if strings.Contains(string(out), "completed") {
+		t.Fatalf("script reported completion after a failed client:\n%s", out)
 	}
 }
 

@@ -162,10 +162,15 @@ func RBACBootstrapJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag st
 		dbPort = 5432
 	}
 	env := append(rbacEnv(cfg), EnvVal("RBAC_REPORTING_CLIENTS", rbacReportingClientsEnv(cfg)))
-	return migrationJob(cfg, NameRBACBootstrap(cfg), OperatorImage, imageTag,
+	job := migrationJob(cfg, NameRBACBootstrap(cfg), OperatorImage, imageTag,
 		"rbac-bootstrap", rbacBootstrapScript(), env, nil, nil,
 		[]corev1.Container{waitForPostgres(host, int32String(dbPort))},
 	)
+	// The container runs rbac-mini, not Django, so the Koku writable-root
+	// exception does not apply. The script pipes its input instead of using a
+	// here-string, which bash may back with a temp file.
+	job.Spec.Template.Spec.Containers[0].SecurityContext = rbacJobContainerSC()
+	return job
 }
 
 // rbacBootstrapScript reads RBAC_REPORTING_CLIENTS and passes each field to
@@ -173,11 +178,11 @@ func RBACBootstrapJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag st
 func rbacBootstrapScript() string {
 	return `set -euo pipefail
 echo "=== rbac-mini reporting client bootstrap ==="
-while read -r org account client; do
+printf '%s\n' "${RBAC_REPORTING_CLIENTS}" | while read -r org account client; do
   [ -n "${org}" ] || continue
   echo "Bootstrapping service-account-${client} in org ${org}"
   /usr/local/bin/rbac-mini bootstrap --org "${org}" --account "${account}" --users "service-account-${client}"
-done <<< "${RBAC_REPORTING_CLIENTS}"
+done
 echo "=== rbac-mini reporting client bootstrap completed ==="`
 }
 
