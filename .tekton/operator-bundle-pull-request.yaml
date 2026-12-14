@@ -14,7 +14,8 @@ metadata:
         ".tekton/operator-bundle-pull-request.yaml".pathChanged() ||
         "bundle/metadata/***".pathChanged() ||
         "bundle/manifests/***".pathChanged() ||
-        "bundle.Dockerfile".pathChanged()
+        "bundle.Dockerfile".pathChanged() ||
+        "hack/bundle/***".pathChanged()
       )
   labels:
     appstudio.openshift.io/application: costmanagement-service-operator

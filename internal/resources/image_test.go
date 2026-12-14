@@ -172,6 +172,9 @@ func TestSampleCRs_RequiredWorkloadImages(t *testing.T) {
 			if err := yaml.Unmarshal(data, &cfg); err != nil {
 				t.Fatalf("unmarshal: %v", err)
 			}
+			if cfg.Spec.Upgrade.ImagePolicy == costv1alpha1.ImagePolicyFollowOperator {
+				t.Skip("images resolve from the operator release; covered by internal/release tests")
+			}
 			if missing := MissingWorkloadImages(&cfg); len(missing) > 0 {
 				t.Errorf("sample is missing required images: %v", missing)
 			}

@@ -1,0 +1,617 @@
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Release
+metadata:
+  labels:
+    release.appstudio.openshift.io/author: "rh-ee-dnakabaa"
+  namespace: cost-mgmt-dev-tenant
+  name: koku-ui-onprem-20261208-163525-000-prod-1
+spec:
+  releasePlan: koku-ui-onprem-prod
+  snapshot: koku-ui-onprem-20261208-163525-000
+  data:
+    releaseNotes:
+      type: RHSA
+      topic: "Cost Management Frontend Image version koku-ui-onprem-20261208-163525-000 release."
+      cves:
+        - key: CVE-2026-113425
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2026-121810
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2026-123007
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2026-123633
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2026-8286
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-8458
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-8927
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-9547
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-12064
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-15176
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2026-66046
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-71199
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-71200
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-74860
+          component: koku-ui-onprem
+          packages:
+            - libxml2
+        - key: CVE-2026-77214
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-86140
+          component: koku-ui-onprem
+          packages:
+            - libxml2
+        - key: CVE-2026-92392
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-93990
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-97205
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2026-107364
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112315
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112316
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112317
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112318
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112319
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112320
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112321
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112322
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112323
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-115506
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-118380
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-118899
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2026-119079
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-119373
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119374
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119379
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119586
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119741
+          component: koku-ui-onprem
+          packages:
+            - rsync
+        - key: CVE-2026-120194
+          component: koku-ui-onprem
+          packages:
+            - json-glib
+        - key: CVE-2026-123634
+          component: koku-ui-onprem
+          packages:
+            - nginx
+            - nginx-core
+            - nginx-filesystem
+            - nginx-mod-http-perl
+            - nginx-mod-stream
+        - key: CVE-2025-14017
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-1965
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-3783
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-3784
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-5545
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-6253
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-6429
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-7168
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-8924
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-8926
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-8932
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-9079
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-10536
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-11856
+          component: koku-ui-onprem
+          packages:
+            - curl
+            - libcurl-minimal
+        - key: CVE-2026-11979
+          component: koku-ui-onprem
+          packages:
+            - libxml2
+        - key: CVE-2026-12345
+          component: koku-ui-onprem
+          packages:
+            - python3
+            - python3-libs
+        - key: CVE-2026-16118
+          component: koku-ui-onprem
+          packages:
+            - glib2
+        - key: CVE-2026-19953
+          component: koku-ui-onprem
+          packages:
+            - perl-URI
+        - key: CVE-2026-42772
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-54872
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-54873
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-54875
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-72897
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-75804
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-75805
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-75806
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-77696
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-78367
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-sign-libs
+        - key: CVE-2026-84233
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-sign-libs
+        - key: CVE-2026-84784
+          component: koku-ui-onprem
+          packages:
+            - openssl-libs
+        - key: CVE-2026-84837
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-sign-libs
+        - key: CVE-2026-84838
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-sign-libs
+        - key: CVE-2026-86142
+          component: koku-ui-onprem
+          packages:
+            - libxml2
+        - key: CVE-2026-86143
+          component: koku-ui-onprem
+          packages:
+            - libxml2
+        - key: CVE-2026-86144
+          component: koku-ui-onprem
+          packages:
+            - libxml2
+        - key: CVE-2026-86805
+          component: koku-ui-onprem
+          packages:
+            - glibc
+            - glibc-common
+            - glibc-langpack-en
+            - glibc-minimal-langpack
+        - key: CVE-2026-92822
+          component: koku-ui-onprem
+          packages:
+            - libmodulemd
+        - key: CVE-2026-92823
+          component: koku-ui-onprem
+          packages:
+            - libmodulemd
+        - key: CVE-2026-92824
+          component: koku-ui-onprem
+          packages:
+            - libmodulemd
+        - key: CVE-2026-95818
+          component: koku-ui-onprem
+          packages:
+            - glibc
+            - glibc-common
+            - glibc-langpack-en
+            - glibc-minimal-langpack
+        - key: CVE-2026-102010
+          component: koku-ui-onprem
+          packages:
+            - libgcc
+            - libgomp
+            - libstdc++
+        - key: CVE-2026-102633
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-103995
+          component: koku-ui-onprem
+          packages:
+            - python3
+            - python3-libs
+        - key: CVE-2026-107708
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-107778
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-107884
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-111423
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-112314
+          component: koku-ui-onprem
+          packages:
+            - krb5-libs
+        - key: CVE-2026-113351
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-114583
+          component: koku-ui-onprem
+          packages:
+            - python3
+            - python3-libs
+        - key: CVE-2026-114690
+          component: koku-ui-onprem
+          packages:
+            - libgcc
+            - libgomp
+            - libstdc++
+        - key: CVE-2026-114691
+          component: koku-ui-onprem
+          packages:
+            - libgcc
+            - libgomp
+            - libstdc++
+        - key: CVE-2026-115455
+          component: koku-ui-onprem
+          packages:
+            - libgcc
+            - libgomp
+            - libstdc++
+        - key: CVE-2026-115557
+          component: koku-ui-onprem
+          packages:
+            - python3
+            - python3-libs
+        - key: CVE-2026-117610
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-118370
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-119371
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119372
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119375
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119376
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119378
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+        - key: CVE-2026-119591
+          component: koku-ui-onprem
+          packages:
+            - sqlite-libs
+
+      references:
+        - https://access.redhat.com/security/updates/classification
+        - https://access.redhat.com/security/cve/CVE-2026-113425
+        - https://access.redhat.com/security/cve/CVE-2026-121810
+        - https://access.redhat.com/security/cve/CVE-2026-123007
+        - https://access.redhat.com/security/cve/CVE-2026-123633
+        - https://access.redhat.com/security/cve/CVE-2026-8286
+        - https://access.redhat.com/security/cve/CVE-2026-8458
+        - https://access.redhat.com/security/cve/CVE-2026-8927
+        - https://access.redhat.com/security/cve/CVE-2026-9547
+        - https://access.redhat.com/security/cve/CVE-2026-12064
+        - https://access.redhat.com/security/cve/CVE-2026-15176
+        - https://access.redhat.com/security/cve/CVE-2026-66046
+        - https://access.redhat.com/security/cve/CVE-2026-71199
+        - https://access.redhat.com/security/cve/CVE-2026-71200
+        - https://access.redhat.com/security/cve/CVE-2026-74860
+        - https://access.redhat.com/security/cve/CVE-2026-77214
+        - https://access.redhat.com/security/cve/CVE-2026-86140
+        - https://access.redhat.com/security/cve/CVE-2026-92392
+        - https://access.redhat.com/security/cve/CVE-2026-93990
+        - https://access.redhat.com/security/cve/CVE-2026-97205
+        - https://access.redhat.com/security/cve/CVE-2026-107364
+        - https://access.redhat.com/security/cve/CVE-2026-112315
+        - https://access.redhat.com/security/cve/CVE-2026-112316
+        - https://access.redhat.com/security/cve/CVE-2026-112317
+        - https://access.redhat.com/security/cve/CVE-2026-112318
+        - https://access.redhat.com/security/cve/CVE-2026-112319
+        - https://access.redhat.com/security/cve/CVE-2026-112320
+        - https://access.redhat.com/security/cve/CVE-2026-112321
+        - https://access.redhat.com/security/cve/CVE-2026-112322
+        - https://access.redhat.com/security/cve/CVE-2026-112323
+        - https://access.redhat.com/security/cve/CVE-2026-115506
+        - https://access.redhat.com/security/cve/CVE-2026-118380
+        - https://access.redhat.com/security/cve/CVE-2026-118899
+        - https://access.redhat.com/security/cve/CVE-2026-119079
+        - https://access.redhat.com/security/cve/CVE-2026-119373
+        - https://access.redhat.com/security/cve/CVE-2026-119374
+        - https://access.redhat.com/security/cve/CVE-2026-119379
+        - https://access.redhat.com/security/cve/CVE-2026-119586
+        - https://access.redhat.com/security/cve/CVE-2026-119741
+        - https://access.redhat.com/security/cve/CVE-2026-120194
+        - https://access.redhat.com/security/cve/CVE-2026-123634
+        - https://access.redhat.com/security/cve/CVE-2025-14017
+        - https://access.redhat.com/security/cve/CVE-2026-1965
+        - https://access.redhat.com/security/cve/CVE-2026-3783
+        - https://access.redhat.com/security/cve/CVE-2026-3784
+        - https://access.redhat.com/security/cve/CVE-2026-5545
+        - https://access.redhat.com/security/cve/CVE-2026-6253
+        - https://access.redhat.com/security/cve/CVE-2026-6429
+        - https://access.redhat.com/security/cve/CVE-2026-7168
+        - https://access.redhat.com/security/cve/CVE-2026-8924
+        - https://access.redhat.com/security/cve/CVE-2026-8926
+        - https://access.redhat.com/security/cve/CVE-2026-8932
+        - https://access.redhat.com/security/cve/CVE-2026-9079
+        - https://access.redhat.com/security/cve/CVE-2026-10536
+        - https://access.redhat.com/security/cve/CVE-2026-11856
+        - https://access.redhat.com/security/cve/CVE-2026-11979
+        - https://access.redhat.com/security/cve/CVE-2026-12345
+        - https://access.redhat.com/security/cve/CVE-2026-16118
+        - https://access.redhat.com/security/cve/CVE-2026-19953
+        - https://access.redhat.com/security/cve/CVE-2026-42772
+        - https://access.redhat.com/security/cve/CVE-2026-54872
+        - https://access.redhat.com/security/cve/CVE-2026-54873
+        - https://access.redhat.com/security/cve/CVE-2026-54875
+        - https://access.redhat.com/security/cve/CVE-2026-72897
+        - https://access.redhat.com/security/cve/CVE-2026-75804
+        - https://access.redhat.com/security/cve/CVE-2026-75805
+        - https://access.redhat.com/security/cve/CVE-2026-75806
+        - https://access.redhat.com/security/cve/CVE-2026-77696
+        - https://access.redhat.com/security/cve/CVE-2026-78367
+        - https://access.redhat.com/security/cve/CVE-2026-84233
+        - https://access.redhat.com/security/cve/CVE-2026-84784
+        - https://access.redhat.com/security/cve/CVE-2026-84837
+        - https://access.redhat.com/security/cve/CVE-2026-84838
+        - https://access.redhat.com/security/cve/CVE-2026-86142
+        - https://access.redhat.com/security/cve/CVE-2026-86143
+        - https://access.redhat.com/security/cve/CVE-2026-86144
+        - https://access.redhat.com/security/cve/CVE-2026-86805
+        - https://access.redhat.com/security/cve/CVE-2026-92822
+        - https://access.redhat.com/security/cve/CVE-2026-92823
+        - https://access.redhat.com/security/cve/CVE-2026-92824
+        - https://access.redhat.com/security/cve/CVE-2026-95818
+        - https://access.redhat.com/security/cve/CVE-2026-102010
+        - https://access.redhat.com/security/cve/CVE-2026-102633
+        - https://access.redhat.com/security/cve/CVE-2026-103995
+        - https://access.redhat.com/security/cve/CVE-2026-107708
+        - https://access.redhat.com/security/cve/CVE-2026-107778
+        - https://access.redhat.com/security/cve/CVE-2026-107884
+        - https://access.redhat.com/security/cve/CVE-2026-111423
+        - https://access.redhat.com/security/cve/CVE-2026-112314
+        - https://access.redhat.com/security/cve/CVE-2026-113351
+        - https://access.redhat.com/security/cve/CVE-2026-114583
+        - https://access.redhat.com/security/cve/CVE-2026-114690
+        - https://access.redhat.com/security/cve/CVE-2026-114691
+        - https://access.redhat.com/security/cve/CVE-2026-115455
+        - https://access.redhat.com/security/cve/CVE-2026-115557
+        - https://access.redhat.com/security/cve/CVE-2026-117610
+        - https://access.redhat.com/security/cve/CVE-2026-118370
+        - https://access.redhat.com/security/cve/CVE-2026-119371
+        - https://access.redhat.com/security/cve/CVE-2026-119372
+        - https://access.redhat.com/security/cve/CVE-2026-119375
+        - https://access.redhat.com/security/cve/CVE-2026-119376
+        - https://access.redhat.com/security/cve/CVE-2026-119378
+        - https://access.redhat.com/security/cve/CVE-2026-119591
+        - https://access.redhat.com/articles/7148128
+        - https://docs.redhat.com/en/documentation/cost_management_service/1-latest/html/getting_started_with_cost_management/steps-to-cost-management

@@ -8,6 +8,16 @@ metadata:
       Kubernetes operator for self-managed (on-premise) Cost Management on OpenShift
       that deploys and manages the Cost Management stack against external infrastructure
       (PostgreSQL, Cache, Kafka, S3, OIDC).
+    features.operators.openshift.io/cnf: "false"
+    features.operators.openshift.io/cni: "false"
+    features.operators.openshift.io/csi: "false"
+    features.operators.openshift.io/disconnected: "true"
+    features.operators.openshift.io/fips-compliant: "true"
+    features.operators.openshift.io/proxy-aware: "true"
+    features.operators.openshift.io/tls-profiles: "false"
+    features.operators.openshift.io/token-auth-aws: "false"
+    features.operators.openshift.io/token-auth-azure: "false"
+    features.operators.openshift.io/token-auth-gcp: "false"
     operatorframework.io/initialization-resource: |-
       {
         "apiVersion": "service.costmanagement.openshift.io/v1alpha1",
@@ -18,12 +28,6 @@ metadata:
         },
         "spec": {
           "auth": {
-            "envoy": {
-              "image": {
-                "repository": "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9",
-                "tag": "2.6"
-              }
-            },
             "keycloak": {
               "url": ""
             }
@@ -36,20 +40,6 @@ metadata:
             "host": "",
             "port": 6379
           },
-          "costManagement": {
-            "api": {
-              "image": {
-                "repository": "quay.io/project-koku/koku",
-                "tag": "422f758"
-              }
-            },
-            "masu": {
-              "image": {
-                "repository": "quay.io/project-koku/koku",
-                "tag": "422f758"
-              }
-            }
-          },
           "database": {
             "host": "",
             "port": 5432,
@@ -58,12 +48,6 @@ metadata:
           },
           "global": {
             "clusterDomain": "apps.cluster.local"
-          },
-          "ingress": {
-            "image": {
-              "repository": "quay.io/iop/ingress",
-              "tag": "sha-6dde23d"
-            }
           },
           "kafka": {
             "bootstrapServers": ""
@@ -81,19 +65,8 @@ metadata:
             "useSSL": true
           },
           "profile": "small",
-          "ui": {
-            "app": {
-              "image": {
-                "repository": "quay.io/insights-onprem/koku-ui-onprem",
-                "tag": "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-              }
-            },
-            "oauthProxy": {
-              "image": {
-                "repository": "registry.redhat.io/rhceph/oauth2-proxy-rhel9",
-                "tag": "v7.6.0"
-              }
-            }
+          "upgrade": {
+            "imagePolicy": "FollowOperator"
           }
         }
       }

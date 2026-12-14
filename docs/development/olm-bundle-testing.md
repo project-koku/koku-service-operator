@@ -27,6 +27,36 @@ For out-of-cluster `go run` / CRC workflows, see
 
 Do **not** set `IMAGE_TAG_BASE` to the `*-bundle` repo name.
 
+## Upstream and Red Hat bundles
+
+`Dockerfile` and `bundle.Dockerfile` are shared by upstream and Red Hat
+(Konflux) builds; only the bundle content differs.
+
+The operator reads its operand images from `RELATED_IMAGE_<KEY>` variables on
+the manager Deployment (`oauthProxy` → `RELATED_IMAGE_OAUTH_PROXY`). With none
+set (`make run`, `make deploy`) it uses the embedded
+`internal/release/images.json`; with any set they are the complete release,
+and a partial set fails at startup.
+
+`hack/bundle/images.yq` is the only mapping from an operand map (`IMAGES`) and
+operator pullspec (`OPERATOR`) to the CSV's `relatedImages` and
+`RELATED_IMAGE_*` variables.
+
+- **Upstream:** `make bundle` runs it with `images.json`, so the committed
+  `bundle/` is the upstream release. GitHub Actions publishes it to quay.io.
+- **Red Hat:** the `prepare-bundle` task in `.tekton/bundle-build-pipeline.yaml`
+  (pull request and push PipelineRuns) runs it with the operands in
+  `hack/bundle/downstream.yaml`, then sets `containerImage`, the manager image,
+  `--operator-image` and the extra annotations before the image build. It also
+  renames the OLM package (`koku-service-operator` upstream,
+  `costmanagement-service-operator` downstream) in `bundle/metadata`, the
+  `bundle.Dockerfile` label and the CSV name.
+  `TestDownstreamRelease` checks that file in CI. To reproduce, run the task's
+  `SCRIPT` on a scratch copy of the repository (it edits `bundle/` in place).
+
+Changes limited to `hack/bundle/` trigger the bundle build only, not the
+operator build.
+
 ## Build and push (personal Quay)
 
 Use a test version tag so you do not overwrite shared tags. Match the cluster

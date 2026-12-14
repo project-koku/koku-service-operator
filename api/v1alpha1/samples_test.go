@@ -43,9 +43,10 @@ func loadSampleCR(t *testing.T, name string) *CostManagementServiceConfig {
 	return &cfg
 }
 
-func TestSampleCRs_DefaultAndProductionOauthAndEnvoyImages(t *testing.T) {
+func TestSampleCRs_ProductionOauthAndEnvoyImages(t *testing.T) {
+	// The default sample pins no operand images; they resolve from the operator release.
 	t.Parallel()
-	for _, name := range []string{sampleDefault, sampleProduction} {
+	for _, name := range []string{sampleProduction} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cfg := loadSampleCR(t, name)

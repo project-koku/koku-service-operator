@@ -29,7 +29,7 @@ golangci-lint run ./...
 govulncheck ./...
 ```
 
-The `bin/controller-gen` binary is checked in (v0.18.0 arm64). CI
+`make controller-gen` installs `bin/controller-gen` at `CONTROLLER_TOOLS_VERSION`. CI
 (`.github/workflows/ci.yml`) runs lint, govulncheck, build, `make test`,
 generated-file drift checks, link checks, container build, and Kind e2e.
 
