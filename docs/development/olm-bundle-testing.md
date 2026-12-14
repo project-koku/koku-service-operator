@@ -51,6 +51,10 @@ operator pullspec (`OPERATOR`) to the CSV's `relatedImages` and
   renames the OLM package (`koku-service-operator` upstream,
   `costmanagement-service-operator` downstream) in `bundle/metadata`, the
   `bundle.Dockerfile` label and the CSV name.
+  The operator pullspec is `operatorRepository` at the digest of `operator`,
+  the Konflux build that operator-to-bundle nudge PRs keep current. Release
+  EC (`olm.unmapped_references`) then finds it in the same snapshot.
+  Operands must already be released to registry.redhat.io.
   `TestDownstreamRelease` checks that file in CI. To reproduce, run the task's
   `SCRIPT` on a scratch copy of the repository (it edits `bundle/` in place).
 
