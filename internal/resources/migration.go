@@ -123,6 +123,64 @@ echo "✓ Seeding complete"
 echo "=== rbac-mini migration job completed ==="`
 }
 
+// NameRBACBootstrap returns the reporting-client bootstrap Job name.
+func NameRBACBootstrap(cfg *costv1alpha1.CostManagementServiceConfig) string {
+	return cfg.Name + "-rbac-bootstrap"
+}
+
+// ReportingClientUsername is the principal name the gateway forwards for a
+// reporting client's ServiceAccount identity.
+func ReportingClientUsername(clientID string) string {
+	return "service-account-" + clientID
+}
+
+// rbacReportingClientsEnv is RBAC_REPORTING_CLIENTS: one "org account client"
+// line per spec.rbac.reportingClients entry. The CRD restricts every field to
+// [a-zA-Z0-9._-], so a space separates them unambiguously.
+func rbacReportingClientsEnv(cfg *costv1alpha1.CostManagementServiceConfig) string {
+	lines := make([]string, 0, len(cfg.Spec.RBAC.ReportingClients))
+	for _, c := range cfg.Spec.RBAC.ReportingClients {
+		lines = append(lines, c.OrgID+" "+c.AccountNumber+" "+c.ClientID)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// RBACBootstrapJob runs `rbac-mini bootstrap` for every reporting client.
+// It is separate from the migration Job so that changing the client list
+// re-runs only this Job, not the upgrade lifecycle. Returns nil when no
+// reporting client is configured or OperatorImage is empty.
+func RBACBootstrapJob(cfg *costv1alpha1.CostManagementServiceConfig, imageTag string) *batchv1.Job {
+	if OperatorImage == "" || len(cfg.Spec.RBAC.ReportingClients) == 0 {
+		return nil
+	}
+	if imageTag == "" {
+		imageTag = OperatorImage
+	}
+	host := DatabaseHost(cfg)
+	dbPort := cfg.Spec.Database.Port
+	if dbPort == 0 {
+		dbPort = 5432
+	}
+	env := append(rbacEnv(cfg), EnvVal("RBAC_REPORTING_CLIENTS", rbacReportingClientsEnv(cfg)))
+	return migrationJob(cfg, NameRBACBootstrap(cfg), OperatorImage, imageTag,
+		"rbac-bootstrap", rbacBootstrapScript(), env, nil, nil,
+		[]corev1.Container{waitForPostgres(host, int32String(dbPort))},
+	)
+}
+
+// rbacBootstrapScript reads RBAC_REPORTING_CLIENTS and passes each field to
+// rbac-mini as a separate quoted argument; CR values never become script text.
+func rbacBootstrapScript() string {
+	return `set -euo pipefail
+echo "=== rbac-mini reporting client bootstrap ==="
+while read -r org account client; do
+  [ -n "${org}" ] || continue
+  echo "Bootstrapping service-account-${client} in org ${org}"
+  /usr/local/bin/rbac-mini bootstrap --org "${org}" --account "${account}" --users "service-account-${client}"
+done <<< "${RBAC_REPORTING_CLIENTS}"
+echo "=== rbac-mini reporting client bootstrap completed ==="`
+}
+
 // -----------------------------------------------------------------------------
 // Shared job builder
 // -----------------------------------------------------------------------------
