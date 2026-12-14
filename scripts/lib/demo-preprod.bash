@@ -1299,7 +1299,7 @@ if text.count(needle) != 1:
     raise SystemExit("add_reporting_client: expected exactly one top-level spec.rbac block in the CR")
 block = (
     "    reportingClients:\n"
-    f"      - clientId: {client}\n"
+    f'      - clientId: "{client}"\n'
     f'        orgId: "{org_id}"\n'
     f'        accountNumber: "{account}"\n'
 )

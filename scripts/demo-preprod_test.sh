@@ -1759,24 +1759,27 @@ assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "typed iden
 
 rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
 assert_eq "$rc_out" "added cost-management-operator" "supported CRD: reporting client added"
-rc_parsed="$(python3 - "${tdrc}/cr.yaml" <<'PY2'
-import sys
-lines = open(sys.argv[1]).read().splitlines()
-start = lines.index("  rbac:")
-block = []
-for line in lines[start + 1:]:
-    if line and not line.startswith("   "):
-        break
-    block.append(line)
-print("\n".join(block))
-PY2
-)"
-assert_contains "$rc_parsed" $'    reportingClients:\n      - clientId: cost-management-operator\n        orgId: "1234567"\n        accountNumber: "7890123"' "reporting client sits under spec.rbac with quoted IDs"
-assert_contains "$rc_parsed" $'    api:\n      replicas: 1' "existing spec.rbac.api kept"
+# Decode the CR as YAML, as the API server does, and check structure and types.
+command -v yq >/dev/null 2>&1 || { echo "FAIL: yq is required to decode the rendered CR" >&2; fail=1; }
+rbac_json() {
+  yq -o=json '.spec.rbac' "$1" | python3 -c '
+import json, sys
+rbac = json.load(sys.stdin)
+print(json.dumps({"reportingClients": rbac.get("reportingClients"), "apiReplicas": rbac.get("api", {}).get("replicas")}, sort_keys=True))'
+}
+assert_eq "$(rbac_json "${tdrc}/cr.yaml")" \
+  '{"apiReplicas": 1, "reportingClients": [{"accountNumber": "7890123", "clientId": "cost-management-operator", "orgId": "1234567"}]}' \
+  "reporting client sits under spec.rbac as strings; spec.rbac.api kept"
 
 rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
 assert_contains "$rc_out" "skipped: the CR already lists reporting clients" "second run is a no-op"
 assert_eq "$(grep -c "clientId:" "${tdrc}/cr.yaml")" "1" "second run adds no duplicate"
+
+cp "${tdrc}/cr-orig.yaml" "${tdrc}/cr.yaml"
+add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" 12345 1234567 7890123 1 >/dev/null
+assert_eq "$(rbac_json "${tdrc}/cr.yaml")" \
+  '{"apiReplicas": 1, "reportingClients": [{"accountNumber": "7890123", "clientId": "12345", "orgId": "1234567"}]}' \
+  "numeric-looking client ID stays a string"
 
 cp "${tdrc}/cr-orig.yaml" "${tdrc}/cr.yaml"
 rc_bad_rc=0
