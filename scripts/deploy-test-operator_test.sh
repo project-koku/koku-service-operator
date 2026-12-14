@@ -62,6 +62,7 @@ assert_contains "$out" "pytest" "plans pytest"
 out="$(IMG=quay.io/example/op:test "$SCRIPT" --dry-run --verbose 2>&1)"
 assert_contains "$out" "ODF S3 CA" "plan shows ODF service CA"
 assert_contains "$out" "OpenShift service CA" "dry-run would ensure service CA secret"
+assert_contains "$out" "would mirror the UI OAuth client Secret into cost-onprem/cost-onprem-ui-oauth-client" "dry-run mirrors the UI OAuth Secret before the readiness wait"
 
 # --- parse duration helper ---
 # shellcheck disable=SC1091

@@ -136,7 +136,6 @@ dto_create_app_namespace() {
     dto_kubectl_mutate create namespace "${NAMESPACE}"
     dto_log_success "created namespace ${NAMESPACE}"
   fi
-  dto_kubectl label namespace "${NAMESPACE}" cost_management_optimizations=true --overwrite >/dev/null
 }
 
 dto_deploy_rhbk() {
@@ -278,12 +277,31 @@ dto_ensure_odf_s3_ca_secret() {
     --dry-run=client -o yaml | dto_kubectl_mutate apply -f -
 }
 
+# The UI needs {CR_NAME}-ui-oauth-client before the CMSC can reach
+# Available=True, which dto_wait_cmsc_day_one waits for. RHBK creates the
+# source Secret; an existing target Secret is left unchanged.
+dto_mirror_ui_oauth_secret() {
+  if [[ "${SKIP_CMSC:-false}" == "true" ]]; then
+    return 0
+  fi
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then
+    dto_log_info "DRY RUN: would mirror the UI OAuth client Secret into ${NAMESPACE}/${CR_NAME}-ui-oauth-client"
+    return 0
+  fi
+  dto_log_info "Mirroring the UI OAuth client Secret into ${NAMESPACE}"
+  if ! NAMESPACE="${NAMESPACE}" CR_NAME="${CR_NAME}" KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE}" \
+    "${ROOT}/config/samples/byoi/mirror-ui-oauth-secret.sh"; then
+    dto_log_warning "UI OAuth client Secret not mirrored; UIReady and Available stay False until ${NAMESPACE}/${CR_NAME}-ui-oauth-client exists"
+  fi
+}
+
 dto_apply_cmsc() {
   if [[ "${SKIP_CMSC:-false}" == "true" ]]; then
     dto_log_warning "skipping CMSC (--skip-cmsc)"
     return 0
   fi
   dto_log_step "Applying CostManagementServiceConfig (5/5)"
+  dto_mirror_ui_oauth_secret
 
   if [[ "${DRY_RUN:-false}" == "true" ]]; then
     dto_log_info "DRY RUN: would apply ${CMSC_SAMPLE} and patch lab endpoints"
