@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests for safe_curl in scripts/deploy-rhbk.sh (no cluster required).
+# Unit tests for scripts/deploy-rhbk.sh helpers: safe_curl and the
+# reporting-client mapper step (no cluster required).
 #
 # Prow e2e-pytest failed in assign_sync_client_realm_roles: curl exit 6
 # (Could not resolve host) under `set -e` aborted the script with no log
@@ -289,6 +290,61 @@ case "$tls_out" in
   *"TLS verification failed"*) : ;;
   *) echo "FAIL: TLS failure is named as such" >&2; fail=1 ;;
 esac
+
+# ensure_reporting_client_mapper: an existing realm (no realm import) still
+# gets the rh_service_account mapper on the CMMO client, exactly once.
+kc_state="${stub_dir}/kc"
+mkdir -p "$kc_state"
+cat >"${stub_dir}/curl" <<EOF
+#!/usr/bin/env bash
+method=GET url=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -X) method="\$2"; shift 2 ;;
+    --header|-H|--data|-d|--max-time|--cacert|-o|-w) shift 2 ;;
+    -*) shift ;;
+    *) url="\$1"; shift ;;
+  esac
+done
+echo "\$method \$url" >> "${kc_state}/calls"
+case "\$url" in
+  */protocol/openid-connect/token) printf '{"access_token":"tok"}' ;;
+  *"/clients?clientId=cost-management-operator") printf '[{"id":"uuid-1","clientId":"cost-management-operator"}]' ;;
+  *"/clients?clientId="*) printf '[]' ;;
+  */clients/uuid-1/protocol-mappers/models)
+    if [ "\$method" = POST ]; then
+      [ -f "${kc_state}/ignore-post" ] || touch "${kc_state}/mapper"
+    elif [ -f "${kc_state}/mapper" ]; then
+      printf '[{"name":"reporting-service-account","config":{"claim.name":"rh_service_account"}}]'
+    else
+      printf '[]'
+    fi ;;
+  *) printf '{}' ;;
+esac
+EOF
+chmod +x "${stub_dir}/curl"
+get_admin_credentials() { ADMIN_USERNAME=admin; ADMIN_PASSWORD=pw; }
+posts() { grep -c "^POST .*/protocol-mappers/models" "${kc_state}/calls" 2>/dev/null || true; }
+mapper_rc() {
+  local rc=0
+  ( KEYCLOAK_ADMIN_BASE=https://kc.example CMMO_TYPED_IDENTITY="$1" COST_MGMT_OPERATOR_CLIENT_ID="${2:-cost-management-operator}" \
+      ensure_reporting_client_mapper ) >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+
+: >"${kc_state}/calls"
+assert_eq "$(mapper_rc 0)" "0" "typed identity off: mapper step succeeds"
+assert_eq "$(wc -l <"${kc_state}/calls" | tr -d ' ')" "0" "typed identity off: no Keycloak calls"
+
+assert_eq "$(mapper_rc 1)" "0" "existing realm: mapper added"
+assert_eq "$(posts)" "1" "existing realm: one mapper POST"
+assert_eq "$(mapper_rc 1)" "0" "second run succeeds"
+assert_eq "$(posts)" "1" "second run adds no duplicate mapper"
+
+rm -f "${kc_state}/mapper"; : >"${kc_state}/calls"; touch "${kc_state}/ignore-post"
+assert_eq "$(mapper_rc 1)" "1" "a mapper that does not read back fails the step"
+rm -f "${kc_state}/ignore-post"
+assert_eq "$(mapper_rc 1 missing-client)" "1" "a missing CMMO client fails the step"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2

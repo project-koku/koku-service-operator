@@ -1944,6 +1944,74 @@ create_or_update_user() {
 # Args: $1=keycloak_url $2=admin_username $3=admin_password
 # Always uses safe_curl: Prow DNS to the Keycloak Route (curl 6/7/28) must
 # not abort `set -e` or return empty after a single NXDOMAIN.
+# Ensure the rh_service_account claim mapper on the CMMO client when
+# CMMO_TYPED_IDENTITY=1. The realm import adds it only to a new realm; this
+# step also covers a realm that already existed, through the Admin API.
+# safe_curl does not report HTTP errors, so the result is read back.
+ensure_reporting_client_mapper() {
+    if [ "$CMMO_TYPED_IDENTITY" != "1" ]; then
+        echo_info "CMMO_TYPED_IDENTITY=$CMMO_TYPED_IDENTITY: the CMMO client keeps the User identity (no rh_service_account mapper)"
+        return 0
+    fi
+    echo_header "ENSURING THE REPORTING-CLIENT MAPPER ON THE CMMO CLIENT"
+
+    local kc_url token clients client_uuid mappers_url
+    ensure_keycloak_admin_base
+    kc_url="$(keycloak_admin_base || true)"
+    if [ -z "$kc_url" ]; then
+        echo_error "Could not determine the Keycloak URL; the CMMO client has no rh_service_account mapper"
+        return 1
+    fi
+    get_admin_credentials
+    token="$(_obtain_admin_token "$kc_url" "$ADMIN_USERNAME" "$ADMIN_PASSWORD")"
+    if [ -z "$token" ]; then
+        echo_error "Could not obtain a Keycloak admin token; the CMMO client has no rh_service_account mapper"
+        return 1
+    fi
+
+    clients="$(safe_curl "$kc_url/admin/realms/$REALM_NAME/clients?clientId=$COST_MGMT_OPERATOR_CLIENT_ID" \
+        -H "Authorization: Bearer $token")"
+    client_uuid="$(safe_jq --arg cid "$COST_MGMT_OPERATOR_CLIENT_ID" '[.[] | select(.clientId == $cid) | .id][0] // empty' "$clients")"
+    if [ -z "$client_uuid" ]; then
+        echo_error "Client '$COST_MGMT_OPERATOR_CLIENT_ID' not found in realm '$REALM_NAME'"
+        return 1
+    fi
+    mappers_url="$kc_url/admin/realms/$REALM_NAME/clients/$client_uuid/protocol-mappers/models"
+
+    _reporting_mapper_present() {
+        local mappers
+        mappers="$(safe_curl "$mappers_url" -H "Authorization: Bearer $token")"
+        [ "$(safe_jq 'any(.[]; .config["claim.name"] == "rh_service_account")' "$mappers")" = "true" ]
+    }
+    if _reporting_mapper_present; then
+        echo_success "✓ Client '$COST_MGMT_OPERATOR_CLIENT_ID' already has the rh_service_account mapper"
+        return 0
+    fi
+
+    echo_info "Adding the rh_service_account mapper to client '$COST_MGMT_OPERATOR_CLIENT_ID'..."
+    safe_curl -X POST "$mappers_url" \
+        -H "Authorization: Bearer $token" \
+        -H "Content-Type: application/json" \
+        -d '{
+            "name": "reporting-service-account",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-hardcoded-claim-mapper",
+            "config": {
+                "access.token.claim": "true",
+                "id.token.claim": "false",
+                "userinfo.token.claim": "false",
+                "claim.name": "rh_service_account",
+                "claim.value": "true",
+                "jsonType.label": "boolean"
+            }
+        }' >/dev/null
+    if ! _reporting_mapper_present; then
+        echo_error "Could not add the rh_service_account mapper to client '$COST_MGMT_OPERATOR_CLIENT_ID'"
+        return 1
+    fi
+    echo_success "✓ Added the rh_service_account mapper to client '$COST_MGMT_OPERATOR_CLIENT_ID'"
+}
+
 _obtain_admin_token() {
     local url="$1" user="$2" pass="$3"
     local body
@@ -2380,6 +2448,7 @@ main() {
     create_kubernetes_realm
     configure_admin_console
     extract_client_secret
+    ensure_reporting_client_mapper || exit 1
     assign_sync_client_realm_roles
     if [ "$SKIP_REALM_USERS" = "1" ]; then
         echo_info "Skipping realm user and org group provisioning (SKIP_REALM_USERS=1)"
