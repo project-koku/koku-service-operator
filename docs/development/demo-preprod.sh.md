@@ -54,12 +54,10 @@ built locally.
   warning** — expected for personal dev repos, never silent.
 - An explicit version that does not exist is an error listing available tags.
 
-> **Version-switching caveat:** every published bundle currently shares CSV
-> version `0.0.1` (upstream
-> [project-koku/koku-service-operator#220](https://github.com/project-koku/koku-service-operator/issues/220)),
-> so OLM will not treat a different catalog tag as an upgrade. Re-running with
-> a different `--version` on an installed cluster warns and points at
-> `--reset`.
+> **Version-switching caveat:** different catalog tags can contain the same
+> CSV version. OLM needs an upgrade edge to move an existing installation.
+> Check the installed CSV before switching builds. The demo warns about
+> existing installations and offers `--reset` for a fresh install.
 
 ## Architecture handling
 

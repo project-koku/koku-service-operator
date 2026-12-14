@@ -18,6 +18,7 @@ existing external infrastructure (PostgreSQL, Kafka, S3, OIDC).
 | [docs/development/demo-preprod.sh.md](docs/development/demo-preprod.sh.md) | Pre-prod demo runbook: one script, three operator install sources (registry/local/manual), version and architecture discovery |
 | [docs/development/allnamespaces.md](docs/development/allnamespaces.md) | AllNamespaces install/watch model and RBAC shape |
 | [docs/development/crc-testing.md](docs/development/crc-testing.md) | Local development and CRC testing guide |
+| [Community releases](docs/development/community-release.md) | Verify public images, export a beta bundle and qualify FBC upgrades |
 | [docs/development/olm-bundle-testing.md](docs/development/olm-bundle-testing.md) | Build/push/run OLM bundle via `operator-sdk run bundle` |
 | [docs/development/fips.md](docs/development/fips.md) | Native Go FIPS build, check-payload scan, and cluster verification |
 | [docs/openshift-ci/openshift-ci.md](docs/openshift-ci/openshift-ci.md) | OpenShift CI (Prow): jobs, this repo’s scripts/images, redaction |

@@ -131,14 +131,14 @@ Defined under `images:` and `operator.bundles:` in the [ci-operator config](http
 
 | Pipeline image | Built from | Used by |
 |----------------|------------|---------|
-| `koku-service-operator` | [`Dockerfile`](../../Dockerfile) | Substituted into the CSV (`quay.io/project-koku/koku-service-operator:v0.0.1` → this build) |
+| `koku-service-operator` | [`Dockerfile`](../../Dockerfile) | Replaces both versioned and digest-pinned Koku operator references in the CSV |
 | `koku-service-operator-bundle` | [`bundle.Dockerfile`](../../bundle.Dockerfile) | `e2e-olm` (`OO_BUNDLE`); catalog build |
 | `koku-service-operator-catalog` | Inline Dockerfile in `openshift/release` (not in this repo): `opm render` the bundle, `olm.package` + `beta` channel, `opm serve` | `e2e-pytest` / `e2e-iqe` CatalogSource |
 | `koku-service-operator-e2e` | `FROM src` + Python 3.11, pytest, kubernetes, boto3, koku-nise (defined in `openshift/release`, not a Dockerfile here) | Sanitize + install + stack + test steps |
 
-Build root: OpenShift RHEL 9 golang 1.26 image (`rhel-9-release-golang-1.26-openshift-4.23`). Target cluster release: **OCP 4.20** (`channel: fast`).
+Build root: OpenShift RHEL 9 golang 1.26 image (`rhel-9-release-golang-1.26-openshift-4.23`). Check the release configuration for the current amd64 and arm64 targets.
 
-The catalog Dockerfile pins CSV `koku-service-operator.v0.0.1` on channel `beta`. That must match the generated bundle’s version and [`bundle/metadata/annotations.yaml`](../../bundle/metadata/annotations.yaml).
+The catalog Dockerfile reads the CSV name from `opm render` and adds it to channel `beta`. The channel must match [`bundle/metadata/annotations.yaml`](../../bundle/metadata/annotations.yaml).
 
 ## GitHub Actions vs Prow (do not confuse them)
 

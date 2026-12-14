@@ -325,14 +325,12 @@ olm_existing_csvs() {
   "$kubectl" get csv -n "$namespace" -o name 2>/dev/null | grep 'koku-service-operator' || true
 }
 
-# Loud warning for an existing install: every published bundle currently
-# shares CSV version 0.0.1 (upstream #220), so OLM will not treat a different
-# catalog tag as an upgrade — the installed operator stays as-is.
+# Different catalog builds can ship the same CSV.
 warn_existing_install() {
   local namespace="${1:?namespace required}"
   echo "  warning: a koku-service-operator CSV already exists in ${namespace}." >&2
-  echo "  Every published bundle currently shares CSV version 0.0.1, so OLM will not" >&2
-  echo "  treat a different catalog tag as an upgrade — the installed operator stays." >&2
+  echo "  Changing catalog tags alone does not upgrade an installed operator." >&2
+  echo "  Builds with the same CSV version have no upgrade edge." >&2
   echo "  Run --reset first when you want a different version." >&2
 }
 

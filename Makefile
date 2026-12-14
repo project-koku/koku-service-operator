@@ -3,7 +3,7 @@
 # To re-generate a bundle for another specific version without changing the standard setup, you can:
 # - use the VERSION as arg of the bundle target (e.g make bundle VERSION=0.0.2)
 # - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
-VERSION ?= 0.0.1
+VERSION ?= 0.0.2
 
 # CHANNELS define the bundle channels used in the bundle.
 # Beta is the pre-GA stream; add stable at GA (e.g. CHANNELS = "beta,stable").
@@ -26,7 +26,8 @@ BUNDLE_METADATA_OPTS ?= $(BUNDLE_CHANNELS) $(BUNDLE_DEFAULT_CHANNEL)
 #
 # For example, running 'make bundle-build bundle-push catalog-build catalog-push' will build and push both
 # openshift.io/koku-service-operator-bundle:$VERSION and openshift.io/koku-service-operator-catalog:$VERSION.
-IMAGE_TAG_BASE ?= quay.io/project-koku/koku-service-operator
+OPERATOR_REPO := quay.io/project-koku/koku-service-operator
+IMAGE_TAG_BASE ?= $(OPERATOR_REPO)
 
 # BUNDLE_IMG defines the image:tag used for the bundle.
 # You can use it as an arg. (E.g make bundle-build BUNDLE_IMG=<some-registry>/<project-name-bundle>:<tag>)
@@ -46,9 +47,14 @@ endif
 # Set the Operator SDK version to use. By default, what is installed on the system is used.
 # This is useful for CI or a project to utilize a specific version of the operator-sdk toolkit.
 OPERATOR_SDK_VERSION ?= v1.42.3
-# Image URL to use all building/pushing image targets.
-# Defaults to the versioned quay.io image so `make bundle` embeds a pullable IMG in the CSV.
-IMG ?= $(IMAGE_TAG_BASE):v$(VERSION)
+# Local runs and installs can precede publication of the next version.
+# Custom registries retain the versioned development build convention.
+VERSIONED_IMG = $(IMAGE_TAG_BASE):v$(VERSION)
+ifeq ($(origin IMAGE_TAG_BASE),file)
+IMG ?= $(IMAGE_TAG_BASE):main
+else
+IMG ?= $(VERSIONED_IMG)
+endif
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -243,6 +249,13 @@ docker-build: prepare-rbac-mini-src ## Build docker image with the manager.
 verify-fips: ## Verify native FIPS activation and strict startup in an already-built IMG.
 	CONTAINER_TOOL=$(CONTAINER_TOOL) bash ./scripts/verify-fips.sh $(IMG)
 
+# Reserve the shared development and version tags for verified CI builds.
+ifneq ($(filter docker-push docker-buildx,$(MAKECMDGOALS)),)
+ifneq ($(filter $(OPERATOR_REPO):main $(OPERATOR_REPO):latest $(OPERATOR_REPO):v%,$(IMG)),)
+$(error CI owns $(IMG). Set IMG or IMAGE_TAG_BASE to a development destination)
+endif
+endif
+
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
@@ -390,8 +403,10 @@ endif
 
 
 YQ_VERSION ?= v4.53.6
-IMG_BASE = $(shell echo $(IMG) | cut -d: -f1)
-IMAGE_SHA := $(or $(IMAGE_SHA),$(IMG))
+# Explicit development images and CI drift checks need no registry lookup.
+ifneq ($(filter-out file,$(origin IMG) $(origin IMAGE_TAG_BASE)),)
+IMAGE_SHA ?= $(IMG)
+endif
 OCP_VERSION ?= v4.22
 MIN_KUBE_VERSION = 1.25.0
 
@@ -411,19 +426,35 @@ endif
 .PHONY: bundle
 bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and metadata, then validate generated files.
 	$(OPERATOR_SDK) generate kustomize manifests -q
-	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMG)
-	$(KUSTOMIZE) build config/manifests | $(OPERATOR_SDK) generate bundle $(BUNDLE_GEN_FLAGS)
-	$(OPERATOR_SDK) bundle validate ./bundle
-
+	# Kustomize propagates the image into --operator-image for /wait-for.
+	# Keep the release digest out of the development manager overlay.
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	operator="$(IMAGE_SHA)"; \
+	if [[ -z "$$operator" ]]; then \
+		echo "Resolving $(VERSIONED_IMG)"; \
+		skopeo inspect --no-creds --raw "docker://$(VERSIONED_IMG)" > "$$tmp/index.json"; \
+		for arch in amd64 arm64; do \
+			ARCH="$$arch" $(YQ) -e '.manifests[] | select(.platform.os == "linux" and .platform.architecture == strenv(ARCH))' "$$tmp/index.json" >/dev/null || \
+				{ echo "Missing linux/$$arch in $(VERSIONED_IMG)" >&2; exit 1; }; \
+		done; \
+		digest=$$(skopeo manifest-digest "$$tmp/index.json"); \
+		[[ "$$digest" =~ ^sha256:[a-f0-9]{64}$$ ]] || exit 1; \
+		operator="$(IMAGE_TAG_BASE)@$$digest"; \
+	fi; \
+	cp -R config "$$tmp/config"; \
+	(cd "$$tmp/config/manager" && $(KUSTOMIZE) edit set image "controller=$$operator"); \
+	$(KUSTOMIZE) build "$$tmp/config/manifests" | $(OPERATOR_SDK) generate bundle $(BUNDLE_GEN_FLAGS); \
+	csv=bundle/manifests/koku-service-operator.clusterserviceversion.yaml; \
+	OPERATOR="$$operator" $(YQ) -i '.metadata.annotations.containerImage = strenv(OPERATOR)' "$$csv"; \
+	$(YQ) -i '.spec.minKubeVersion = "$(MIN_KUBE_VERSION)"' "$$csv"; \
+	IMAGES=internal/release/images.json OPERATOR="$$operator" $(YQ) -i --from-file hack/bundle/images.yq "$$csv"
 	$(YQ) -i '.annotations."com.redhat.openshift.versions" = "$(OCP_VERSION)"' bundle/metadata/annotations.yaml
 	$(YQ) -i '(.annotations."com.redhat.openshift.versions" | key) head_comment="OpenShift specific annotations."' bundle/metadata/annotations.yaml
-	$(YQ) -i '.metadata.annotations.containerImage = "$(IMAGE_SHA)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/arch.amd64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/arch.arm64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/os.linux"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
-	$(YQ) -i '.spec.minKubeVersion = "$(MIN_KUBE_VERSION)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.spec.description |= load_str("docs/csv-description.md")' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
-	IMAGES=internal/release/images.json OPERATOR="$(IMAGE_SHA)" $(YQ) -i --from-file hack/bundle/images.yq bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+	$(OPERATOR_SDK) bundle validate ./bundle
 
 .PHONY: bundle-build
 bundle-build: ## Build the bundle image.

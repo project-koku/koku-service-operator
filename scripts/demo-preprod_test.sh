@@ -298,7 +298,7 @@ assert_contains "$mans" "source: koku-service-operator-catalog" "Subscription po
 
 warn_out="$(warn_existing_install cost-demo 2>&1)"
 assert_contains "$warn_out" "--reset" "existing-install warning names --reset"
-assert_contains "$warn_out" "0.0.1" "existing-install warning explains the equal-version trap"
+assert_contains "$warn_out" "same CSV version" "existing-install warning explains the equal-version trap"
 
 stub_dir="$(mktemp -d)"
 cat >"${stub_dir}/oc-csv" <<'EOF'

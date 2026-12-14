@@ -42,15 +42,22 @@ and a partial set fails at startup.
 operator pullspec (`OPERATOR`) to the CSV's `relatedImages` and
 `RELATED_IMAGE_*` variables.
 
-- **Upstream:** `make bundle` runs it with `images.json`, so the committed
-  `bundle/` is the upstream release. GitHub Actions publishes it to quay.io.
+- **Upstream:** `make bundle` runs it with `internal/release/images.json`.
+  Plain `make bundle` resolves the published version tag using Skopeo.
+  Local runs and deployments default to the published `main` image.
+  Set `IMG` or `IMAGE_TAG_BASE` to your own repository for local pushes.
+  CI owns `main`, `latest` and `v*` on the shared operator repository.
+  A custom base defaults to the versioned tag in that repository. The CI
+  drift check supplies the checked-in `IMAGE_SHA` so it can run before the
+  release tag exists. See the [community release procedure](community-release.md).
 - **Red Hat:** the `prepare-bundle` task in `.tekton/bundle-build-pipeline.yaml`
   (pull request and push PipelineRuns) runs it with the operands in
   `hack/bundle/downstream.yaml`, then sets `containerImage`, the manager image,
   `--operator-image` and the extra annotations before the image build. It also
   renames the OLM package (`koku-service-operator` upstream,
   `costmanagement-service-operator` downstream) in `bundle/metadata`, the
-  `bundle.Dockerfile` label and the CSV name.
+  `bundle.Dockerfile` label and the CSV name. It preserves the checked-in CSV
+  version generated from the Makefile. Check downstream image labels separately.
   `TestDownstreamRelease` checks that file in CI. To reproduce, run the task's
   `SCRIPT` on a scratch copy of the repository (it edits `bundle/` in place).
 
