@@ -1788,6 +1788,49 @@ assert_eq "$rc_bad_rc" "1" "client ID outside the CRD pattern is rejected"
 assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "rejected client ID leaves the CR unchanged"
 rm -rf "$tdrc"
 
+# --- reporting client on an applied CR (completing a --source=manual install) ---
+tdlive="$(mktemp -d)"
+cat >"${tdlive}/oc" <<EOF
+#!/bin/bash
+echo "\$*" >>"${tdlive}/calls"
+case "\$1 \$2" in
+  "get crd") [[ -f "${tdlive}/old-crd" ]] || echo -n "array"; exit 0 ;;
+esac
+case "\$*" in
+  *"get cmsc"*) cat "${tdlive}/current" 2>/dev/null; exit 0 ;;
+  *"patch cmsc"*) exit 0 ;;
+esac
+exit 1
+EOF
+chmod +x "${tdlive}/oc"
+live() { ensure_live_reporting_client "${tdlive}/oc" cost-byoi cost-onprem "$@"; }
+patches() { grep -c "patch cmsc" "${tdlive}/calls" 2>/dev/null || true; }
+
+: >"${tdlive}/calls"
+assert_eq "$(live cost-management-operator 1234567 7890123 1)" "added cost-management-operator" "applied CR without clients: client added"
+patch_args="$(grep "patch cmsc" "${tdlive}/calls")"
+assert_contains "$patch_args" "-n cost-byoi patch cmsc cost-onprem --type=merge -p" "merge patch on the applied CR"
+assert_eq "$(sed -n 's/.* -p //p' <<<"$patch_args" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
+  '{"spec": {"rbac": {"reportingClients": [{"accountNumber": "7890123", "clientId": "cost-management-operator", "orgId": "1234567"}]}}}' \
+  "patch lists the client with string fields"
+
+: >"${tdlive}/calls"
+printf '[{"clientId":"other"}]' >"${tdlive}/current"
+assert_eq "$(live cost-management-operator 1234567 7890123 1)" "skipped: the CR already lists reporting clients" "applied CR with clients: unchanged"
+assert_eq "$(patches)" "0" "applied CR with clients: no patch"
+rm -f "${tdlive}/current"
+
+: >"${tdlive}/calls"
+assert_contains "$(live cost-management-operator 1234567 7890123 0)" "skipped: CMMO_TYPED_IDENTITY=0" "typed identity off: applied CR unchanged"
+touch "${tdlive}/old-crd"
+assert_contains "$(live cost-management-operator 1234567 7890123 1)" "skipped: the installed CRD has no spec.rbac.reportingClients" "older CRD: applied CR unchanged"
+rm -f "${tdlive}/old-crd"
+live_bad_rc=0
+live 'evil"; x' 1234567 7890123 1 >/dev/null 2>&1 || live_bad_rc=$?
+assert_eq "$live_bad_rc" "1" "applied CR: client ID outside the CRD pattern is rejected"
+assert_eq "$(patches)" "0" "skipped and rejected cases send no patch"
+rm -rf "$tdlive"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "demo-preprod tests FAILED" >&2
   exit 1

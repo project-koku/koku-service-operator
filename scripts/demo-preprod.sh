@@ -868,6 +868,12 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
     # provisioning the demo tenant so Settings works without a first source
     # (#223) — is an explicit opt-in: --bootstrap-tenant.
     if [[ "$DEMO_BOOTSTRAP_TENANT" == "1" ]]; then
+      # The console flow applied the rendered CR without the CMMO reporting
+      # client; list it now so the operator bootstraps its principal.
+      reporting_client_result="$(ensure_live_reporting_client "$KUBECTL" "$NAMESPACE" "$CR_NAME" \
+        "${COST_MGMT_OPERATOR_CLIENT_ID:-cost-management-operator}" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" \
+        "${CMMO_TYPED_IDENTITY:-1}")" || exit 1
+      echo "  reporting client: ${reporting_client_result}"
       bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
         echo "error: tenant bootstrap failed — see the log above" >&2
         exit 1
@@ -1190,7 +1196,7 @@ Install the operator through the OpenShift console:
 
         $(printf %q "$KUBECTL")${context_option} apply -f $(printf %q "$CR_FILE")
 
-Then finish the install (demo tenant bootstrap + smoke check) and observe:
+Then finish the install (reporting client, demo tenant bootstrap + smoke check) and observe:
 
   ./scripts/demo-preprod.sh${context_option} --watch --bootstrap-tenant
 EOF
