@@ -266,17 +266,17 @@ kubectl create secret generic cost-onprem-storage-credentials \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Required buckets: `koku-bucket`, `insights-upload-perma`
+Required bucket: `koku-bucket` (Koku keeps reports and staged uploads there)
 (`deploy-s4-test.sh` does not create them).
 
 ### S3 buckets before CMSC (recommended)
 
 Step 1 deploys S4 and syncs credentials but **does not create** application
-bucket names. Without buckets, `StorageReady` stays False and ingress readiness
-fails (`HeadBucket` 404) until buckets exist. Create them **after Step 2**
+bucket names. Without the bucket, `StorageReady` stays False (`HeadBucket` 404)
+until it exists. Create it **after Step 2**
 (operator running) and **before Step 3** (or rely on pytest
-`s3_bucket_preflight` at the start of Step 4 — that is too late for ingress
-during CMSC reconcile):
+`s3_bucket_preflight` at the start of Step 4, which is later than the CMSC
+reconcile):
 
 ```bash
 oc -n cost-onprem exec deploy/cost-onprem-koku-api -- python3 -c "
@@ -286,7 +286,7 @@ s3 = boto3.client('s3',
   aws_access_key_id=os.environ['AWS_ACCESS_KEY_ID'],
   aws_secret_access_key=os.environ['AWS_SECRET_ACCESS_KEY'],
   verify=False)
-for b in ['koku-bucket', 'insights-upload-perma']:
+for b in ['koku-bucket']:
     try:
         s3.head_bucket(Bucket=b)
         print('exists', b)
