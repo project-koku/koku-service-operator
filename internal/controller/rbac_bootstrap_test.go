@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
 	"github.com/project-koku/koku-service-operator/internal/resources"
@@ -143,6 +145,77 @@ func TestReconcileCoreServices_ReportingClientBootstrapLifecycle(t *testing.T) {
 	reconcile("remove")
 	if _, ok := bootstrapJob(t, c, cfg); ok {
 		t.Fatal("bootstrap Job still present after all reporting clients were removed")
+	}
+}
+
+// TestReconcileCoreServices_BootstrapErrorDoesNotStopRollout: when the Job
+// cannot be created (quota, admission), the error goes to RBACReady, the
+// pass continues and the end-of-pass requeue retries it.
+func TestReconcileCoreServices_BootstrapErrorDoesNotStopRollout(t *testing.T) {
+	old := resources.OperatorImage
+	resources.OperatorImage = "quay.io/test/koku-service-operator:test"
+	t.Cleanup(func() { resources.OperatorImage = old })
+
+	scheme := ownershipScheme(t)
+	cfg := minimalCR(testCRName, testNamespace)
+	cfg.Spec.RBAC.ReportingClients = []costv1alpha1.ReportingClientSpec{
+		{ClientID: "cost-management-operator", OrgID: "100001", AccountNumber: "1111111"},
+	}
+	inner := fakeClientPreservingStatus(scheme)
+	rejectJobs := true
+	c := interceptor.NewClient(inner.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, isJob := obj.(*batchv1.Job); isJob && rejectJobs {
+				return fmt.Errorf("exceeded quota: count/jobs.batch")
+			}
+			return cl.Create(ctx, obj, opts...)
+		},
+	})
+	r := &CostManagementServiceConfigReconciler{Client: c, Scheme: scheme, Recorder: record.NewFakeRecorder(32)}
+	ctx := context.Background()
+	if _, err := r.reconcileCoreServices(ctx, cfg); err != nil {
+		t.Fatalf("rbac not ready: %v", err)
+	}
+	markAllDeploymentsReady(t, c, testNamespace)
+	drainEvents(r)
+
+	for i := range 2 {
+		laterPhaseRan := false
+		result, err := runPhases([]PhaseFn{
+			func() (Result, error) { return r.reconcileCoreServices(ctx, cfg) },
+			func() (Result, error) { laterPhaseRan = true; return Result{}, nil },
+		})
+		if err != nil || !result.IsZero() || !laterPhaseRan {
+			t.Fatalf("pass %d: a bootstrap error must not stop the pipeline: result=%+v err=%v laterPhaseRan=%v", i, result, err, laterPhaseRan)
+		}
+	}
+	rbac := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady)
+	if rbac == nil || rbac.Status != metav1.ConditionFalse || rbac.Reason != reasonReportingClientBootstrapError || !strings.Contains(rbac.Message, "exceeded quota") {
+		t.Fatalf("expected RBACReady=False/%s with the error, got %+v", reasonReportingClientBootstrapError, rbac)
+	}
+	if core := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionCoreServicesReady); core == nil || core.Status != metav1.ConditionTrue {
+		t.Fatalf("a bootstrap error must not block core readiness: %+v", core)
+	}
+	if warnings := countEvents(drainEvents(r), reasonReportingClientBootstrapError); warnings != 1 {
+		t.Fatalf("expected one %s event across two passes, got %d", reasonReportingClientBootstrapError, warnings)
+	}
+	if got := bootstrapRetryRequeue(cfg); got != requeueSlow {
+		t.Fatalf("expected the end-of-pass requeue to retry after %s, got %s", requeueSlow, got)
+	}
+
+	// The retry succeeds once Jobs are admitted again.
+	rejectJobs = false
+	if _, err := r.reconcileCoreServices(ctx, cfg); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if _, ok := bootstrapJob(t, c, cfg); !ok {
+		t.Fatal("bootstrap Job not created on retry")
+	}
+	if rbac := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady); rbac == nil || rbac.Status != metav1.ConditionTrue {
+		t.Fatalf("expected RBACReady=True after the retry, got %+v", rbac)
+	}
+	if got := bootstrapRetryRequeue(cfg); got != requeueDrift {
+		t.Fatalf("expected the drift interval after recovery, got %s", got)
 	}
 }
 

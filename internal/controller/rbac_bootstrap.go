@@ -15,7 +15,12 @@ import (
 	"github.com/project-koku/koku-service-operator/internal/resources"
 )
 
-const reasonReportingClientBootstrapFailed = "ReportingClientBootstrapFailed"
+const (
+	reasonReportingClientBootstrapFailed = "ReportingClientBootstrapFailed"
+	// reasonReportingClientBootstrapError means the Job itself could not be
+	// created, replaced or annotated; the pass continues and retries.
+	reasonReportingClientBootstrapError = "ReportingClientBootstrapError"
+)
 
 // rbacBootstrapState is the reporting-client bootstrap outcome for one pass.
 type rbacBootstrapState struct {
