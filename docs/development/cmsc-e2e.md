@@ -195,18 +195,30 @@ Ginkgo randomizes spec order, so every spec must start from — and leave behind
   its previous Ready/`Available=True`/no-operation until the controller reconciles, so
   without this check a restore wait could return before the restored spec was even
   observed and its migration planned.
-- `AfterEach` collects forensics **first** if the spec failed, then
-  `recoverCMSCToReady`: restores the baseline CMSC spec recorded in `BeforeSuite`
-  (keeping the live recovery request so a consumed one is not replayed), and if the
-  operation is parked in `RecoveryRequired`/`RolledBack`, submits a bound `Retry`.
-  It is a no-op when the stack is already settled. `AfterSuite` repeats this and
-  re-checks the day-one gate, so a run ends on the state it started from.
+- `AfterEach` collects forensics **first** if the spec failed, removes a leftover pause
+  annotation (failed specs only), then `recoverCMSCToReady`: restores the baseline CMSC
+  spec recorded in `BeforeSuite` (keeping the live recovery request so a consumed one is
+  not replayed), and if the operation is parked in `RecoveryRequired`/`RolledBack`,
+  submits a bound `Retry`. It returns at once when the stack is already settled and the
+  spec unchanged.
+- A paused CR counts as **settled** for `AfterEach`: `markPaused` leaves `Phase` and
+  `Available` untouched, and the Ordered pause container (OP-E2E-001, then 002) needs the
+  annotation to survive between its two specs. So `AfterEach` never clears the pause for a
+  passing spec, and `cmscSettledReason` does not check it. Instead a failed spec removes
+  the annotation (retrying on conflict, without waiting) before recovery, `AfterSuite`
+  does the same before its recovery, and the day-one gate (`waitCMSCHealthyGate`, used by
+  `BeforeSuite` and `AfterSuite`) fails fast if the annotation is present and waits for the
+  controller to stop reporting `Paused=True`, so a run can neither start nor end paused.
+  `AfterSuite` repeats the recovery and the gate, so a run ends on the state it started
+  from.
 - Recovery uses `Retry`; it never edits the database. An image-only `Retry` (no schema
   mutation recorded, unchanged migration identities, matching completed receipts) goes
   straight to `RollingOut` with no drain and no Job. Any other `Retry` drains the
   applications and recreates only failed, missing or changed migration Jobs (completed,
-  matching receipts are kept). If the database really needs repair, the recovery times
-  out and the failure is reported instead of being masked.
+  matching receipts are kept). If a recreated migration Job fails, the recovery times out
+  and the failure is reported instead of being masked. `Ready` only means the dependencies
+  are TCP-reachable and the Secret keys are present; it does not verify database data, so
+  check the database state separately.
 - To clear a stack left held by an aborted run before starting:
 
   ```bash
@@ -221,10 +233,15 @@ Ginkgo randomizes spec order, so every spec must start from — and leave behind
 Verify order independence with two seeds, and single specs in isolation:
 
 ```bash
-go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.seed=1234 -timeout 60m
-go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.seed=9999 -timeout 60m
-go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.focus='OP-E2E-008' -timeout 15m
+go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.seed=1234 -timeout 60m -ginkgo.timeout 60m
+go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.seed=9999 -timeout 60m -ginkgo.timeout 60m
+go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -ginkgo.focus='OP-E2E-008' -timeout 15m -ginkgo.timeout 15m
 ```
+
+Every command here sets both `-timeout` and `-ginkgo.timeout` to the same value. `go test
+-timeout` only bounds the test binary; Ginkgo has its own suite timeout (default 1h) that
+`-timeout` does not change, so a run longer than an hour would be aborted by Ginkgo even
+with `-timeout 2h`.
 
 ## Ginkgo labels
 
@@ -254,26 +271,26 @@ make test-e2e-cmsc
 
 # Quick pass — skip ~10–20 min downgrade (005b)
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
-  -ginkgo.skip='OP-E2E-005b' -timeout 30m
+  -ginkgo.skip='OP-E2E-005b' -timeout 30m -ginkgo.timeout 30m
 
 # By label
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
-  -ginkgo.label-filter='pause' -timeout 30m
+  -ginkgo.label-filter='pause' -timeout 30m -ginkgo.timeout 30m
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
-  -ginkgo.label-filter='drift' -timeout 30m
+  -ginkgo.label-filter='drift' -timeout 30m -ginkgo.timeout 30m
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
-  -ginkgo.label-filter='dependency' -timeout 30m
+  -ginkgo.label-filter='dependency' -timeout 30m -ginkgo.timeout 30m
 
 # Upgrade label — 005 and 005b
 export E2E_KOKU_UPGRADE_TAG=768be82   # must differ from current CMSC Koku tag
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
-  -ginkgo.label-filter='upgrade' -timeout 45m
+  -ginkgo.label-filter='upgrade' -timeout 45m -ginkgo.timeout 45m
 
 # Single spec by name
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
-  -ginkgo.focus='OP-E2E-005b' -timeout 45m
+  -ginkgo.focus='OP-E2E-005b' -timeout 45m -ginkgo.timeout 45m
 go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E \
-  -ginkgo.focus='OP-E2E-007' -timeout 15m
+  -ginkgo.focus='OP-E2E-007' -timeout 15m -ginkgo.timeout 15m
 ```
 
 ## Prow integration (COST-7699)

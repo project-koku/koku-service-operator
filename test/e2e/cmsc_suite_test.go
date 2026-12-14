@@ -54,12 +54,16 @@ var _ = BeforeSuite(func() {
 var _ = AfterEach(func() {
 	if CurrentSpecReport().Failed() {
 		collectCMSCForensics()
+		// A failed spec may have left the CR paused. Passing specs must not clear
+		// it: the Ordered pause container keeps it between OP-E2E-001 and 002.
+		removeCMSCPauseAnnotation()
 	}
 	recoverCMSCToReady(cmscMigrationWait + cmscMigrationDeadline)
 })
 
 // Last gate: the suite must end on the same Ready state it started from.
 var _ = AfterSuite(func() {
+	removeCMSCPauseAnnotation()
 	recoverCMSCToReady(cmscMigrationWait + cmscMigrationDeadline)
 	waitCMSCHealthyGate()
 })

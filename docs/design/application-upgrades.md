@@ -151,13 +151,27 @@ The steps below apply as written only when **no upgrade operation is active**
 1. **Pause** reconciliation. While paused the operator writes no child resource and
    does not revert manual edits:
    `oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause=true`
-2. **Wait for the pause to take effect.** The annotation is only read at the start of a
+2. **Wait for a fresh `Paused=True`.** The annotation is only read at the start of a
    pass, and a pass already running can still apply normal replicas after your manual
-   drain, even during the restore. The controller runs one worker per operator
-   (`MaxConcurrentReconciles` is not overridden, so controller-runtime's default of 1
-   applies), so `Paused=True` can only be written by a pass that started after the
-   annotation and after any earlier pass finished:
-   `oc wait --for=condition=Paused cmsc/<name> -n <ns> --timeout=120s`
+   drain, even during the restore. `oc wait` reads the *stored* status, so it cannot tell
+   a stale `Paused=True` from an earlier pause (the controller clears it in memory at the
+   start of a resumed pass and persists that only when the pass ends) from a new one.
+   If the CR was paused before and `status.conditions` still shows `Paused=True`, first
+   remove the annotation and wait for the resumed pass to finish, then pause again:
+
+   ```sh
+   oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause-
+   oc wait --for=condition=Paused=False cmsc/<name> -n <ns> --timeout=120s
+   oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause=true
+   ```
+
+   (Run the `Paused=False` wait only when `Paused=True` is already stored; if the
+   condition is absent it would time out.) Then wait for the new `Paused=True`:
+   `oc wait --for=condition=Paused cmsc/<name> -n <ns> --timeout=120s`. With
+   `Paused=False` or no condition beforehand, a `True` can only come from a pause pass,
+   and the controller runs one worker per operator (`MaxConcurrentReconciles` is not
+   overridden, so controller-runtime's default of 1 applies), so that pass started after
+   the annotation and after any earlier pass finished.
 3. **Stop the writers by hand.** Scale every operator-managed application Deployment to
    zero and suspend every operator-managed CronJob, then wait until no application Pod or
    CronJob-created Job is running:
@@ -189,7 +203,7 @@ restore.
 With an active operation, `reconcile()` routes to the upgrade state machine, so deleting
 the completed Jobs and resuming does **not** replay anything: the operation stays held.
 Do not use the receipt-deletion shortcut alone. Follow steps 1–5 above (pause, wait for
-`Paused=True`, stop writers, restore, delete `<name>-koku-migrate` and
+a fresh `Paused=True`, stop writers, restore, delete `<name>-koku-migrate` and
 `<name>-rbac-migrate`), then submit an operation-bound `Retry` and resume:
 
 ```sh

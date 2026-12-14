@@ -41,7 +41,7 @@ guaranteed migration replay: an image-only `Retry` skips writer exclusion and Jo
 any other `Retry` drains the applications but recreates only failed, missing or changed
 Jobs. To replay migrations after restoring a snapshot, follow
 [Replaying migrations after a snapshot restore](../design/application-upgrades.md#replaying-migrations-after-a-snapshot-restore-operator-assisted)
-(pause, wait for `Paused=True`, stop writers, restore, delete receipts, resume). That
+(pause, wait for a fresh `Paused=True`, stop writers, restore, delete receipts, resume). That
 procedure covers a Ready CR with no operation; for a held operation it adds an
 operation-bound `Retry` after the receipts are deleted — deleting them alone does not
 replay anything.

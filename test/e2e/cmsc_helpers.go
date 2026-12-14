@@ -219,7 +219,16 @@ func findCMSCCondition(cfg *costv1alpha1.CostManagementServiceConfig, condType s
 	return apimeta.FindStatusCondition(cfg.Status.Conditions, condType)
 }
 
+// waitCMSCHealthyGate is the day-one / end-of-run gate. A paused CR counts as
+// settled for AfterEach (markPaused leaves Phase and Available untouched, and the
+// Ordered pause container relies on that), so the gate is where a leftover pause is
+// caught: the annotation must be absent (failing fast, since nothing here removes
+// it) and the controller must no longer report Paused=True.
 func waitCMSCHealthyGate() {
+	By("checking the CMSC is not paused")
+	Expect(cmscPaused(getCMSC())).To(BeFalse(),
+		"CMSC carries the pause annotation %s; remove it before the suite can start or end", cmscPauseAnnotation)
+	waitCMSCNotPaused(cmscMigrationWait)
 	By("waiting for day-one CMSC gate (SchemaUpToDate=True, Available=True)")
 	waitCMSCCondition(costv1alpha1.ConditionSchemaUpToDate, string(metav1.ConditionTrue), cmscMigrationWait)
 	waitCMSCCondition(costv1alpha1.ConditionAvailable, string(metav1.ConditionTrue), cmscMigrationWait)
@@ -365,8 +374,9 @@ func recordCMSCBaseline() {
 
 // recoverCMSCToReady returns the stack to the settled state after a spec: it
 // puts the baseline spec back (keeping the live recovery request so a consumed
-// one is not replayed), then recovers an upgrade hold if one remains. It is a
-// no-op when the stack is already settled and the spec is unchanged.
+// one is not replayed), then recovers an upgrade hold if one remains. It does not
+// touch the pause annotation. It restores nothing when the spec is unchanged and
+// returns at once when the stack is already settled.
 func recoverCMSCToReady(timeout time.Duration) {
 	if cmscBaselineSpec == nil {
 		return
@@ -399,30 +409,60 @@ func waitCMSCHealthyAfterDependencyRestore(timeout time.Duration) {
 	waitForCMSCReadyAndNoUpgradeOperation(timeout)
 }
 
+// cmscPaused reports whether the pause annotation is set on cfg.
+func cmscPaused(cfg *costv1alpha1.CostManagementServiceConfig) bool {
+	_, ok := cfg.Annotations[cmscPauseAnnotation]
+	return ok
+}
+
+// removeCMSCPauseAnnotation removes the pause annotation without waiting for the
+// controller. It retries on conflict (the operator writes the CR constantly, and
+// a lost write would leave the CR paused) and does nothing when the annotation is
+// already absent. Failed-spec and suite cleanup use it so a run cannot end paused;
+// it is deliberately NOT part of recoverCMSCToReady, because the Ordered pause
+// container needs the annotation to survive between OP-E2E-001 and 002.
+func removeCMSCPauseAnnotation() {
+	if !cmscPaused(getCMSC()) {
+		return
+	}
+	By("removing the leftover pause annotation")
+	updateCMSC(func(c *costv1alpha1.CostManagementServiceConfig) {
+		delete(c.Annotations, cmscPauseAnnotation)
+	})
+}
+
+// waitCMSCNotPaused waits until the controller no longer reports Paused=True. The
+// condition may be absent (the CR was never observed paused) or False/Resumed.
+func waitCMSCNotPaused(timeout time.Duration) {
+	Eventually(func(g Gomega) {
+		cond := findCMSCCondition(getCMSC(), costv1alpha1.ConditionPaused)
+		if cond == nil {
+			return
+		}
+		g.Expect(string(cond.Status)).To(Equal(string(metav1.ConditionFalse)), "Paused condition status (reason %q)", cond.Reason)
+		g.Expect(cond.Reason).To(Equal("Resumed"), "Paused condition reason")
+	}, timeout, 5*time.Second).Should(Succeed())
+}
+
 func ensureCMSCNotPaused() {
-	cfg := getCMSC()
-	if cfg.Annotations == nil {
+	if !cmscPaused(getCMSC()) {
 		return
 	}
-	if _, ok := cfg.Annotations[cmscPauseAnnotation]; !ok {
-		return
-	}
-	delete(cfg.Annotations, cmscPauseAnnotation)
-	Expect(cmscK8s.Update(cmscCtx, cfg)).To(Succeed())
-	waitCMSCCondition(costv1alpha1.ConditionPaused, string(metav1.ConditionFalse), cmscDriftWait, "Resumed")
+	removeCMSCPauseAnnotation()
+	waitCMSCNotPaused(cmscDriftWait)
 }
 
 func setCMSCPaused(paused bool) {
-	cfg := getCMSC()
-	if cfg.Annotations == nil {
-		cfg.Annotations = map[string]string{}
-	}
-	if paused {
-		cfg.Annotations[cmscPauseAnnotation] = cmscPauseValue
-	} else {
-		delete(cfg.Annotations, cmscPauseAnnotation)
-	}
-	Expect(cmscK8s.Update(cmscCtx, cfg)).To(Succeed())
+	updateCMSC(func(c *costv1alpha1.CostManagementServiceConfig) {
+		if paused {
+			if c.Annotations == nil {
+				c.Annotations = map[string]string{}
+			}
+			c.Annotations[cmscPauseAnnotation] = cmscPauseValue
+		} else {
+			delete(c.Annotations, cmscPauseAnnotation)
+		}
+	})
 }
 
 func getDeployment(name string) *appsv1.Deployment {

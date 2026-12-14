@@ -45,8 +45,12 @@ type migrationContainerInput struct {
 // leave one dangling. Migrations are idempotent and rerun on an application
 // image, command, seed or database-binding change (database name, user and
 // credential references remain identity inputs), not on a connection move.
-// A database restored from an older snapshot is repaired through the explicit
-// recovery path (docs/design/application-upgrades.md), never by editing the host.
+// A database restored from an older snapshot is not re-migrated by editing the
+// host either. The operator-assisted way to replay the migrations is the pause,
+// stop-writers, restore, delete-receipts, resume procedure in
+// docs/design/application-upgrades.md ("Replaying migrations after a snapshot
+// restore"); Retry and ResumePrevious do not act on a Ready CR, which has no
+// upgrade operation.
 var migrationRuntimeOnlyEnv = map[string]bool{
 	// Koku (DATABASE_SERVICE_*) and RBAC (DATABASE_HOST/PORT). DB_HOST/PORT was the
 	// removed ROS migration's alias; no current Job reads it, so it stays listed only
