@@ -700,7 +700,3 @@ type CostManagementServiceConfigList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []CostManagementServiceConfig `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&CostManagementServiceConfig{}, &CostManagementServiceConfigList{})
-}
