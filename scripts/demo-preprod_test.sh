@@ -1760,9 +1760,11 @@ assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "typed iden
 rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
 assert_eq "$rc_out" "added cost-management-operator" "supported CRD: reporting client added"
 # Decode the CR as YAML, as the API server does, and check structure and types.
-command -v yq >/dev/null 2>&1 || { echo "FAIL: yq is required to decode the rendered CR" >&2; fail=1; }
+# make test-scripts passes the pinned bin/yq as YQ; a direct run uses yq on PATH.
+YQ="${YQ:-yq}"
+command -v "$YQ" >/dev/null 2>&1 || { echo "FAIL: yq is required to decode the rendered CR (run make test-scripts or set YQ)" >&2; fail=1; }
 rbac_json() {
-  yq -o=json '.spec.rbac' "$1" | python3 -c '
+  "$YQ" -o=json '.spec.rbac' "$1" | python3 -c '
 import json, sys
 rbac = json.load(sys.stdin)
 print(json.dumps({"reportingClients": rbac.get("reportingClients"), "apiReplicas": rbac.get("api", {}).get("replicas")}, sort_keys=True))'
