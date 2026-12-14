@@ -33,7 +33,10 @@ number and an accepted audience.
    `true`, included in access tokens only. Add it only to confidential
    reporting clients whose interactive grants are disabled. For a lab realm,
    `./scripts/deploy-rhbk.sh` adds the mapper to the CMMO client when
-   `CMMO_TYPED_IDENTITY=1`, also when the realm already exists.
+   `CMMO_TYPED_IDENTITY=1`, also when the realm already exists, and replaces
+   an `rh_service_account` mapper that does not emit a boolean `true` in
+   access tokens. With `CMMO_TYPED_IDENTITY=0` it removes the mapper, so the
+   client's tokens carry a `User` identity again.
 2. **RBAC principal.** The gateway forwards these tokens as a `ServiceAccount`
    identity named `service-account-<client-id>`. List the client under
    `spec.rbac.reportingClients`, with the `org_id` and `account_number` its

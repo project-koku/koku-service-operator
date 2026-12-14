@@ -1944,28 +1944,37 @@ create_or_update_user() {
 # Args: $1=keycloak_url $2=admin_username $3=admin_password
 # Always uses safe_curl: Prow DNS to the Keycloak Route (curl 6/7/28) must
 # not abort `set -e` or return empty after a single NXDOMAIN.
-# Ensure the rh_service_account claim mapper on the CMMO client when
-# CMMO_TYPED_IDENTITY=1. The realm import adds it only to a new realm; this
-# step also covers a realm that already existed, through the Admin API.
+# Reconcile the rh_service_account claim mapper on the CMMO client with
+# CMMO_TYPED_IDENTITY. The realm import covers only a new realm; this step also
+# covers a realm that already existed, through the Admin API.
+#   1: exactly the mappers the gateway accepts (hardcoded boolean true in the
+#      access token). Incompatible rh_service_account mappers are replaced; a
+#      correct one is left unchanged.
+#   0: no rh_service_account mapper, so the client keeps the User identity.
 # safe_curl does not report HTTP errors, so the result is read back.
+REPORTING_MAPPER_COMPATIBLE='.protocolMapper == "oidc-hardcoded-claim-mapper"
+    and .config["claim.name"] == "rh_service_account"
+    and .config["claim.value"] == "true"
+    and ((.config["jsonType.label"] // "") | ascii_downcase) == "boolean"
+    and .config["access.token.claim"] == "true"'
 ensure_reporting_client_mapper() {
-    if [ "$CMMO_TYPED_IDENTITY" != "1" ]; then
-        echo_info "CMMO_TYPED_IDENTITY=$CMMO_TYPED_IDENTITY: the CMMO client keeps the User identity (no rh_service_account mapper)"
-        return 0
-    fi
-    echo_header "ENSURING THE REPORTING-CLIENT MAPPER ON THE CMMO CLIENT"
+    case "$CMMO_TYPED_IDENTITY" in
+        0) echo_header "REMOVING THE REPORTING-CLIENT MAPPER FROM THE CMMO CLIENT" ;;
+        1) echo_header "ENSURING THE REPORTING-CLIENT MAPPER ON THE CMMO CLIENT" ;;
+        *) echo_error "CMMO_TYPED_IDENTITY must be 0 or 1 (got: $CMMO_TYPED_IDENTITY)"; return 1 ;;
+    esac
 
-    local kc_url token clients client_uuid mappers_url
+    local kc_url token clients client_uuid mappers_url mappers id
     ensure_keycloak_admin_base
     kc_url="$(keycloak_admin_base || true)"
     if [ -z "$kc_url" ]; then
-        echo_error "Could not determine the Keycloak URL; the CMMO client has no rh_service_account mapper"
+        echo_error "Could not determine the Keycloak URL to reconcile the rh_service_account mapper"
         return 1
     fi
     get_admin_credentials
     token="$(_obtain_admin_token "$kc_url" "$ADMIN_USERNAME" "$ADMIN_PASSWORD")"
     if [ -z "$token" ]; then
-        echo_error "Could not obtain a Keycloak admin token; the CMMO client has no rh_service_account mapper"
+        echo_error "Could not obtain a Keycloak admin token to reconcile the rh_service_account mapper"
         return 1
     fi
 
@@ -1978,38 +1987,54 @@ ensure_reporting_client_mapper() {
     fi
     mappers_url="$kc_url/admin/realms/$REALM_NAME/clients/$client_uuid/protocol-mappers/models"
 
-    _reporting_mapper_present() {
-        local mappers
-        mappers="$(safe_curl "$mappers_url" -H "Authorization: Bearer $token")"
-        [ "$(safe_jq 'any(.[]; .config["claim.name"] == "rh_service_account")' "$mappers")" = "true" ]
+    # IDs of rh_service_account mappers to delete: all of them when typed
+    # identity is off, otherwise the ones the gateway would reject.
+    _reporting_mappers_to_delete() {
+        local filter='.[] | select(.config["claim.name"] == "rh_service_account")'
+        [ "$CMMO_TYPED_IDENTITY" = "1" ] && filter="$filter | select(($REPORTING_MAPPER_COMPATIBLE) | not)"
+        safe_jq "$filter | .id" "$mappers"
     }
-    if _reporting_mapper_present; then
-        echo_success "✓ Client '$COST_MGMT_OPERATOR_CLIENT_ID' already has the rh_service_account mapper"
-        return 0
+    _compatible_reporting_mappers() {
+        safe_jq "[.[] | select($REPORTING_MAPPER_COMPATIBLE)] | length" "$mappers"
+    }
+
+    mappers="$(safe_curl "$mappers_url" -H "Authorization: Bearer $token")"
+    for id in $(_reporting_mappers_to_delete); do
+        echo_info "Removing rh_service_account mapper $id from client '$COST_MGMT_OPERATOR_CLIENT_ID'"
+        safe_curl -X DELETE "$mappers_url/$id" -H "Authorization: Bearer $token" >/dev/null
+    done
+    mappers="$(safe_curl "$mappers_url" -H "Authorization: Bearer $token")"
+
+    if [ "$CMMO_TYPED_IDENTITY" = "1" ] && [ "$(_compatible_reporting_mappers)" = "0" ]; then
+        echo_info "Adding the rh_service_account mapper to client '$COST_MGMT_OPERATOR_CLIENT_ID'..."
+        safe_curl -X POST "$mappers_url" \
+            -H "Authorization: Bearer $token" \
+            -H "Content-Type: application/json" \
+            -d '{
+                "name": "reporting-service-account",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-hardcoded-claim-mapper",
+                "config": {
+                    "access.token.claim": "true",
+                    "id.token.claim": "false",
+                    "userinfo.token.claim": "false",
+                    "claim.name": "rh_service_account",
+                    "claim.value": "true",
+                    "jsonType.label": "boolean"
+                }
+            }' >/dev/null
+        mappers="$(safe_curl "$mappers_url" -H "Authorization: Bearer $token")"
     fi
 
-    echo_info "Adding the rh_service_account mapper to client '$COST_MGMT_OPERATOR_CLIENT_ID'..."
-    safe_curl -X POST "$mappers_url" \
-        -H "Authorization: Bearer $token" \
-        -H "Content-Type: application/json" \
-        -d '{
-            "name": "reporting-service-account",
-            "protocol": "openid-connect",
-            "protocolMapper": "oidc-hardcoded-claim-mapper",
-            "config": {
-                "access.token.claim": "true",
-                "id.token.claim": "false",
-                "userinfo.token.claim": "false",
-                "claim.name": "rh_service_account",
-                "claim.value": "true",
-                "jsonType.label": "boolean"
-            }
-        }' >/dev/null
-    if ! _reporting_mapper_present; then
-        echo_error "Could not add the rh_service_account mapper to client '$COST_MGMT_OPERATOR_CLIENT_ID'"
+    if [ -n "$(_reporting_mappers_to_delete)" ] || { [ "$CMMO_TYPED_IDENTITY" = "1" ] && [ "$(_compatible_reporting_mappers)" = "0" ]; }; then
+        echo_error "Could not reconcile the rh_service_account mapper on client '$COST_MGMT_OPERATOR_CLIENT_ID'"
         return 1
     fi
-    echo_success "✓ Added the rh_service_account mapper to client '$COST_MGMT_OPERATOR_CLIENT_ID'"
+    if [ "$CMMO_TYPED_IDENTITY" = "1" ]; then
+        echo_success "✓ Client '$COST_MGMT_OPERATOR_CLIENT_ID' has the rh_service_account mapper (ServiceAccount identity)"
+    else
+        echo_success "✓ Client '$COST_MGMT_OPERATOR_CLIENT_ID' has no rh_service_account mapper (User identity)"
+    fi
 }
 
 _obtain_admin_token() {
