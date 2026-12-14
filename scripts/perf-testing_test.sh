@@ -52,6 +52,7 @@ assert_contains "$out" "oc patch cmsc test-cmsc -n test-ns --type merge" "large:
 assert_contains "$out" '"profile":"large"' "large: patch sets profile large"
 assert_not_contains "$out" "oc scale" "large: no oc scale"
 assert_contains "$out" '"maxUploadSize":null' "large: nulls ingress maxUploadSize"
+assert_not_contains "$out" '"maxMemory"' "large: the removed ingress maxMemory field is not patched"
 assert_contains "$out" '"ocp":{"replicas":null,"resources":null}' "large: nulls ocp worker overrides"
 assert_not_contains "$out" '"ros"' "large: removed ROS fields are not patched"
 assert_not_contains "$out" '"kruize"' "large: removed Kruize fields are not patched"

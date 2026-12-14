@@ -407,7 +407,7 @@ dto_parse_duration_seconds() {
 }
 
 # scripts/lib/perf-testing.sh expects logging helpers and globals from its parent
-# orchestrator (LOCAL_SCRIPTS_DIR, log_step, listener-cpu, perf-observability).
+# orchestrator (LOCAL_SCRIPTS_DIR, log_step, perf-observability).
 dto_setup_perf_lib() {
   LOCAL_SCRIPTS_DIR="${ROOT}/scripts"
   PROJECT_ROOT="${ROOT}"
@@ -416,7 +416,6 @@ dto_setup_perf_lib() {
   export TEST_RUNNER="${TEST_RUNNER:-operator}"
   PERF_OUTPUT_DIR="${PERF_OUTPUT_DIR:-${PROJECT_ROOT}/tests/perf-runs}"
   TEST_RUN_ID="${TEST_RUN_ID:-}"
-  CPU_BOOST_APPLIED="${CPU_BOOST_APPLIED:-false}"
   SKIP_GRAFANA_LINKS="${SKIP_GRAFANA_LINKS:-true}"
   METRICS_INTERVAL="${METRICS_INTERVAL:-30}"
 
@@ -431,8 +430,6 @@ dto_setup_perf_lib() {
   # shellcheck disable=SC1090
   [[ -f "${scripts_lib}/perf-common.sh" ]] && source "${scripts_lib}/perf-common.sh"
   perf_sync_release_env
-  # shellcheck disable=SC1090
-  [[ -f "${scripts_lib}/listener-cpu.sh" ]] && source "${scripts_lib}/listener-cpu.sh"
   # shellcheck disable=SC1090
   [[ -f "${scripts_lib}/perf-observability.sh" ]] && source "${scripts_lib}/perf-observability.sh"
   # shellcheck disable=SC1090

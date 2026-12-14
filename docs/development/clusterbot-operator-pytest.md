@@ -201,9 +201,7 @@ Keep `IMG` for all clusters until operator code changes.
 
 ## Step 1 — Infra (RHBK + S4)
 
-Creates `cost-onprem`, `keycloak`, `s4-test`. Skips Kafka, operator, CMSC, and pytest.
-`deploy-test-cost-onprem.sh` is the Helm chart orchestrator, which still installs
-Kafka for the chart unless `--skip-kafka` is given.
+Creates `cost-onprem`, `keycloak`, `s4-test`. Skips the operator, CMSC, and pytest.
 
 **Mac:**
 
@@ -213,7 +211,6 @@ Kafka for the chart unless `--skip-kafka` is given.
   --deploy-s4 \
   --skip-chart-tests \
   --skip-tls \
-  --skip-kafka \
   --verbose
 ```
 
@@ -225,7 +222,6 @@ Kafka for the chart unless `--skip-kafka` is given.
   --deploy-s4 \
   --skip-chart-tests \
   --skip-tls \
-  --skip-kafka \
   --verbose
 ```
 

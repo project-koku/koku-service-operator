@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/lib/perf-common.sh — Shared naming and CMSC helpers for perf scripts
 #
-# Deployment names use the {release-prefix}-koku-listener pattern.
+# Deployment names use the {release-prefix}-<component> pattern.
 # Prefix resolves CMSC_NAME → HELM_RELEASE_NAME → cost-onprem.
 
 [[ -n "${_PERF_COMMON_SOURCED:-}" ]] && return 0

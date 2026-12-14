@@ -3,14 +3,10 @@
 #
 # Requires: log_info, log_success, log_warning, log_error, log_step,
 #           log_verbose (from parent script)
-# Requires: parse_cpu_to_millicores, calculate_max_listener_cpu,
-#           validate_cpu_limit, set_listener_cpu (from lib/listener-cpu.sh)
 # Requires: start_metrics_collection, stop_metrics_collection,
 #           upload_perf_results_to_s3, generate_metadata_json (from lib/perf-observability.sh)
 # Globals:  NAMESPACE, CMSC_NAME, DRY_RUN, PERF_PROFILE, PERF_SUITE,
-#           VERBOSE, LISTENER_CPU_LIMIT, CPU_BOOST_APPLIED,
-#           ORIGINAL_LISTENER_CPU_LIMIT, MAX_LISTENER_CPU,
-#           TEST_RUN_ID, PERF_OUTPUT_DIR, LOCAL_SCRIPTS_DIR,
+#           VERBOSE, TEST_RUN_ID, PERF_OUTPUT_DIR, LOCAL_SCRIPTS_DIR,
 #           PROJECT_ROOT, SKIP_GRAFANA_LINKS,
 #           GRAFANA_URL, GRAFANA_USER, GRAFANA_PASSWORD, GRAFANA_NAMESPACE
 
@@ -75,7 +71,7 @@ apply_perf_profile_config() {
     local patch
     patch="{\"spec\":{\"profile\":\"${profile}\""
     patch+=',"costManagement":{"celery":{"workers":{"ocp":{"replicas":null,"resources":null},"summary":{"replicas":null,"resources":null}}}}'
-    patch+=',"ingress":{"maxUploadSize":null,"maxMemory":null}}}'
+    patch+=',"ingress":{"maxUploadSize":null}}}'
 
     log_step "Applying per-profile cluster config for profile: ${PERF_PROFILE:-} (spec.profile=${profile})"
     log_info "  expected replicas: ocp=${ocp_worker_replicas} summary=${summary_worker_replicas}"
@@ -190,34 +186,12 @@ run_performance_tests() {
 
     export PERF_PROFILE="${PERF_PROFILE}"
 
-    # --skip-profile-config: test with whatever the chart deployed — no runtime
-    # overrides.  Used by COST-7599 to validate that values.yaml defaults are
-    # self-sufficient.  When set, both apply_perf_profile_config() and the
-    # automatic listener CPU boost are skipped.  An explicit --listener-cpu value
-    # is still honoured (e.g. --listener-cpu 500m sets exactly that value without
-    # the profile config touching anything else).
+    # --skip-profile-config: test with whatever the deployment has, with no
+    # runtime overrides.  Used by COST-7599 to validate that the defaults are
+    # self-sufficient.
     if [[ "${SKIP_PROFILE_CONFIG:-false}" == "true" ]]; then
         log_warning "Skipping apply_perf_profile_config() (--skip-profile-config)"
-        log_info "Tests will run against chart defaults — no replica scaling, resource overrides, or timeout changes"
-
-        # Still allow an explicit --listener-cpu value so VTC-001a can sweep
-        # specific CPU levels without the rest of the profile config (Helm
-        # chart path only: the operator has no Listener since COST-8653).
-        if ! perf_operator_path && [[ -n "${LISTENER_CPU_LIMIT:-}" ]] && [[ "${LISTENER_CPU_LIMIT}" != "none" ]] \
-                && [[ "${CPU_BOOST_APPLIED:-false}" != "true" ]]; then
-            local explicit_cpu="${LISTENER_CPU_LIMIT}"
-            if [[ "${explicit_cpu}" == "max" ]]; then
-                calculate_max_listener_cpu
-                explicit_cpu="${MAX_LISTENER_CPU}m"
-            fi
-            if validate_cpu_limit "${explicit_cpu}"; then
-                log_step "Setting listener CPU to ${explicit_cpu} (explicit override, no profile config)"
-                if set_listener_cpu "${explicit_cpu}"; then
-                    CPU_BOOST_APPLIED=true
-                    log_success "Listener CPU set to ${explicit_cpu} (was ${ORIGINAL_LISTENER_CPU_LIMIT})"
-                fi
-            fi
-        fi
+        log_info "Tests will run against the deployed defaults — no replica scaling, resource overrides, or timeout changes"
     else
         # Apply profile-specific replica scaling before tests run.
         if ! apply_perf_profile_config; then
@@ -225,38 +199,7 @@ run_performance_tests() {
                 log_error "apply_perf_profile_config failed — aborting performance tests (operator path)"
                 return 1
             fi
-            log_warning "apply_perf_profile_config failed — continuing (chart path)"
-        fi
-
-        # Listener CPU boost (Helm chart path only; the operator has no Listener
-        # since Kafka was retired, COST-8653) — always applied for chart perf
-        # tests unless explicitly disabled.  The listener is the principal
-        # processing bottleneck there: at the
-        # chart default (300m) it throttles every ingestion test, producing results
-        # that measure the CPU cap rather than actual pipeline throughput.
-        local perf_listener_cpu="${LISTENER_CPU_LIMIT:-max}"
-        if perf_operator_path; then
-            log_info "Operator path: no Listener (Kafka retired) — skipping the listener CPU boost"
-        elif [[ "${perf_listener_cpu}" != "none" ]] && [[ "${CPU_BOOST_APPLIED:-false}" != "true" ]]; then
-            local effective_cpu_limit="${perf_listener_cpu}"
-            if [[ "${perf_listener_cpu}" == "max" ]]; then
-                calculate_max_listener_cpu
-                effective_cpu_limit="${MAX_LISTENER_CPU}m"
-                log_info "Listener CPU boost: calculated max = ${effective_cpu_limit}"
-            fi
-            if validate_cpu_limit "${effective_cpu_limit}"; then
-                log_step "Boosting listener CPU to ${effective_cpu_limit} for performance tests"
-                if set_listener_cpu "${effective_cpu_limit}"; then
-                    CPU_BOOST_APPLIED=true
-                    log_success "Listener CPU boosted to ${effective_cpu_limit} (was ${ORIGINAL_LISTENER_CPU_LIMIT})"
-                else
-                    log_warning "Could not boost listener CPU — results may reflect the 300m throttle"
-                fi
-            fi
-        elif [[ "${CPU_BOOST_APPLIED:-false}" == "true" ]]; then
-            log_info "Listener CPU already boosted by run_tests() — skipping duplicate boost"
-        else
-            log_warning "Listener CPU boost disabled (--listener-cpu none) — results will reflect chart defaults"
+            log_warning "apply_perf_profile_config failed — continuing"
         fi
     fi
 
