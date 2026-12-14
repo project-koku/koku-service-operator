@@ -164,6 +164,7 @@ spec:
         yq -i --from-file hack/bundle/images.yq "$csv"
         yq -i '
           .metadata.name |= sub("^[^.]*"; strenv(PACKAGE)) |
+          (.spec.keywords[] | select(. == "koku-service-operator")) = strenv(PACKAGE) |
           .metadata.annotations.containerImage = strenv(OPERATOR) |
           .metadata.annotations *= load(strenv(RELEASE)).annotations |
           (.spec.install.spec.deployments[].spec.template.spec.containers[] | select(.name == "manager")) |= (
