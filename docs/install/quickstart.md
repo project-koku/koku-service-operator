@@ -79,7 +79,7 @@ Replace at least:
 - `spec.auth.keycloak.url` (required; see [keycloak.md](keycloak.md))
 - `spec.auth.keycloak.issuerURL` if token `iss` is the public Route
 - `spec.auth.keycloak.tls.caCertSecretName` when `issuerURL` is HTTPS on a
-  Route (UI oauth2-proxy needs the ingress CA — see [keycloak.md](keycloak.md))
+  Route (the UI auth-proxy needs the ingress CA — see [keycloak.md](keycloak.md))
 - Image `repository` / `tag` values for your environment
 
 Leave monitoring off for this pass (`monitoring.enabled: false` in the sample).
@@ -163,8 +163,8 @@ oc -n "$NAMESPACE" get deploy cost-management-minimal-ui
 ```
 
 Confirm the UI Deployment shows available replicas (`READY` column) before
-opening the UI Route. If `UIReady=True` but the Route fails, check oauth-proxy
-logs — see [keycloak.md](keycloak.md#ui-login-troubleshooting).
+opening the UI Route. If `UIReady=True` but the Route or login fails, check
+auth-proxy logs — see [keycloak.md](keycloak.md#ui-login-troubleshooting).
 
 With CR name `cost-management-minimal` in namespace `cost-onprem`:
 
@@ -184,7 +184,7 @@ ConsoleLink when the UI Route exists.
 | `DatabaseUnreachable` | Host/port not reachable from the operator pod (NetworkPolicy, wrong Service DNS) |
 | `SchemaUpToDate` never True | Migration Job failed. List Jobs, then logs for the failed one: `oc -n "$NAMESPACE" get jobs` then `oc -n "$NAMESPACE" logs job/<cr>-koku-migrate` (RBAC is `{cr}-rbac-migrate`) |
 | `UIReady` False, reason `OAuthClientSecretMissing` | Missing `{cr}-ui-oauth-client` with `client-id` / `client-secret` |
-| `UIReady` False, reason `WaitingForUI` | UI pod not Ready — usually an oauth-proxy TLS/OIDC failure, often a missing `auth.keycloak.tls.caCertSecretName` when `issuerURL` is a public Route ([keycloak.md](keycloak.md#ui-login-troubleshooting)) |
+| `UIReady` False, reason `WaitingForUI` | UI pod not Ready — check pod events and auth-proxy logs ([keycloak.md](keycloak.md#ui-login-troubleshooting)) |
 | `StorageReady` False | Missing `access-key` / `secret-key`, or bucket does not exist |
 | Uploads return 500 | Bucket in `spec.objectStorage.buckets.koku` was never created |
 
