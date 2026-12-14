@@ -210,7 +210,42 @@ Ginkgo randomizes spec order, so every spec must start from — and leave behind
   `BeforeSuite` and `AfterSuite`) fails fast if the annotation is present and waits for the
   controller to stop reporting `Paused=True`, so a run can neither start nor end paused.
   `AfterSuite` repeats the recovery and the gate, so a run ends on the state it started
-  from.
+  from. A pause annotation left by an *aborted earlier run* makes `BeforeSuite` fail
+  immediately (nothing in the gate clears it); remove it by hand and re-run:
+
+  ```bash
+  oc -n "$NAMESPACE" annotate cmsc "$CMSC_NAME" \
+    costmanagementserviceconfigs.service.costmanagement.openshift.io/pause-
+  ```
+
+- **Circuit breaker (fail fast).** If the recovery in `AfterEach` (or in `AfterSuite`)
+  cannot settle the stack within its budget (`cmscMigrationWait` + `cmscMigrationDeadline`
+  = 10m + 10m = 20m), the stack is considered broken (`cmscStackBroken`) and the suite
+  stops instead of letting every remaining spec burn another 20 minutes:
+  - `AfterEach` collects forensics (for a spec that passed, the recovery failure is the
+    first failure, so they are collected then; for a failed spec they were already
+    collected once, before the recovery) and calls Ginkgo's `AbortSuite`. Ginkgo permits
+    it in an `AfterEach` node: the spec is reported as *aborted* and every remaining spec
+    is skipped. Aborting replaces the spec's reported failure, so the abort message repeats
+    it. The run prints `CMSC stack is broken: recovery after "<spec>" did not return it to
+    Ready within 20m0s: <last reason>. Aborting the suite; the remaining specs are skipped.`
+    followed by `First failure of this spec: ...` when the spec itself failed.
+  - `AfterSuite` then skips the long recovery wait and the day-one gate, prints
+    `CMSC stack was left broken (...)`, logs one non-waiting snapshot of the CMSC phase,
+    conditions and upgrade operation, and still removes a leaked pause annotation. If the
+    breaker was not tripped but `AfterSuite`'s own recovery fails, it trips the breaker,
+    logs the snapshot and fails without running the gate.
+  - Worst case after the first stack failure: before, each of the remaining specs (up to
+    seven of the eight) could add its own 20 minute recovery wait, then `AfterSuite` added
+    another 20 minute recovery plus up to 30 minutes in the gate (three 10 minute waits),
+    about 3.5 hours of waiting on top of the specs' own time. Now exactly one 20 minute
+    recovery wait (the one that trips) is spent after the first failure that does not
+    recover, and `AfterSuite` adds no wait. A failed spec whose recovery succeeds does
+    not trip it: the run continues exactly as before. Passing runs are unchanged.
+  - The Ordered pause container's `AfterAll` still runs after an abort, so it removes a
+    leftover pause annotation (waiting up to `cmscDriftWait`, 6m, for `Paused=False`).
+  - The recovery's own API reads and writes still fail the hook immediately (they do not
+    trip the breaker); only a settle timeout does.
 - Recovery uses `Retry`; it never edits the database. An image-only `Retry` (no schema
   mutation recorded, unchanged migration identities, matching completed receipts) goes
   straight to `RollingOut` with no drain and no Job. Any other `Retry` drains the

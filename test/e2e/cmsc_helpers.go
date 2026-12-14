@@ -345,6 +345,16 @@ func upgradeHoldStage(stage string) bool {
 // applications, then removes failed migration Jobs and re-runs only failed or
 // changed ones (completed, matching receipts are kept).
 func waitCMSCReadyOrRecoveryAndRecover(timeout time.Duration) {
+	if ok, why := tryCMSCReadyOrRecoveryAndRecover(timeout); !ok {
+		Fail(fmt.Sprintf("CMSC did not return to Ready within %s: %s", timeout, why))
+	}
+}
+
+// tryCMSCReadyOrRecoveryAndRecover is waitCMSCReadyOrRecoveryAndRecover returning
+// the outcome instead of failing, so the suite hooks can trip the circuit breaker
+// and abort with a clear message. On timeout it returns false and the last reason
+// the CR was not settled.
+func tryCMSCReadyOrRecoveryAndRecover(timeout time.Duration) (bool, string) {
 	By("waiting for CMSC Ready, recovering explicitly if an upgrade is held")
 	deadline := time.Now().Add(timeout)
 	lastWhy := ""
@@ -352,7 +362,7 @@ func waitCMSCReadyOrRecoveryAndRecover(timeout time.Duration) {
 		cfg := getCMSC()
 		ok, why := cmscSettledReason(cfg)
 		if ok {
-			return
+			return true, ""
 		}
 		lastWhy = why
 		if op := cfg.Status.Upgrade.Operation; op != nil && upgradeHoldStage(op.Stage) && !upgradeRecoveryPending(cfg) {
@@ -361,7 +371,7 @@ func waitCMSCReadyOrRecoveryAndRecover(timeout time.Duration) {
 		}
 		time.Sleep(10 * time.Second)
 	}
-	Fail(fmt.Sprintf("CMSC did not return to Ready within %s: %s", timeout, lastWhy))
+	return false, lastWhy
 }
 
 // cmscBaselineSpec is the reconciled spec the suite starts from. Specs mutate and
@@ -376,10 +386,12 @@ func recordCMSCBaseline() {
 // puts the baseline spec back (keeping the live recovery request so a consumed
 // one is not replayed), then recovers an upgrade hold if one remains. It does not
 // touch the pause annotation. It restores nothing when the spec is unchanged and
-// returns at once when the stack is already settled.
-func recoverCMSCToReady(timeout time.Duration) {
+// returns at once when the stack is already settled. It reports (false, why) when
+// the stack did not settle within timeout instead of failing, so the caller can
+// trip the circuit breaker (cmscStackBroken).
+func recoverCMSCToReady(timeout time.Duration) (bool, string) {
 	if cmscBaselineSpec == nil {
-		return
+		return true, ""
 	}
 	if cfg := getCMSC(); !apiequality.Semantic.DeepEqual(specWithoutRecovery(&cfg.Spec), specWithoutRecovery(cmscBaselineSpec)) {
 		By("restoring the baseline CMSC spec")
@@ -389,7 +401,7 @@ func recoverCMSCToReady(timeout time.Duration) {
 			c.Spec.Upgrade.Recovery = recovery
 		})
 	}
-	waitCMSCReadyOrRecoveryAndRecover(timeout)
+	return tryCMSCReadyOrRecoveryAndRecover(timeout)
 }
 
 func specWithoutRecovery(spec *costv1alpha1.CostManagementServiceConfigSpec) costv1alpha1.CostManagementServiceConfigSpec {
@@ -623,6 +635,26 @@ func patchCMSCJSON(patch string) {
 		"-p", patch,
 	)
 	Expect(err).NotTo(HaveOccurred(), "patch CMSC: %s", patch)
+}
+
+// logCMSCSnapshot prints the CMSC phase, conditions and upgrade operation once,
+// without waiting or asserting. The broken-stack path uses it so AfterSuite never
+// blocks on a stack that already failed to recover.
+func logCMSCSnapshot() {
+	cfg := &costv1alpha1.CostManagementServiceConfig{}
+	if err := cmscK8s.Get(cmscCtx, types.NamespacedName{Namespace: cmscNamespace, Name: cmscName}, cfg); err != nil {
+		_, _ = fmt.Fprintf(GinkgoWriter, "CMSC snapshot unavailable: %v\n", err)
+		return
+	}
+	_, _ = fmt.Fprintf(GinkgoWriter, "=== CMSC snapshot (no wait): phase=%q generation=%d observedGeneration=%d paused-annotation=%v ===\n",
+		cfg.Status.Phase, cfg.Generation, cfg.Status.ObservedGeneration, cmscPaused(cfg))
+	if op := cfg.Status.Upgrade.Operation; op != nil {
+		_, _ = fmt.Fprintf(GinkgoWriter, "upgrade operation %s stage=%s schemaMutationPossible=%v failure=%q\n",
+			op.ID, op.Stage, op.SchemaMutationPossible, op.Failure)
+	}
+	for _, c := range cfg.Status.Conditions {
+		_, _ = fmt.Fprintf(GinkgoWriter, "condition %s=%s reason=%s message=%q\n", c.Type, c.Status, c.Reason, c.Message)
+	}
 }
 
 func collectCMSCForensics() {
