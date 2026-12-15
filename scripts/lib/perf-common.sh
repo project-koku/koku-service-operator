@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/lib/perf-common.sh — Shared naming and CMSC helpers for perf scripts
 #
-# Unifies Helm chart and operator paths: both use {release-prefix}-koku-listener.
+# Deployment names use the {release-prefix}-<component> pattern.
 # Prefix resolves CMSC_NAME → HELM_RELEASE_NAME → cost-onprem.
 
 [[ -n "${_PERF_COMMON_SOURCED:-}" ]] && return 0
@@ -21,48 +21,6 @@ perf_kubectl() {
 
 perf_operator_path() {
     [[ "${TEST_RUNNER:-}" == "operator" ]]
-}
-
-perf_cmsc_listener_cpu_limit() {
-    perf_kubectl get cmsc "$(perf_release_prefix)" -n "${NAMESPACE:-cost-onprem}" \
-        -o jsonpath='{.spec.costManagement.listener.resources.limits.cpu}' 2>/dev/null || true
-}
-
-perf_cmsc_listener_cpu_request() {
-    perf_kubectl get cmsc "$(perf_release_prefix)" -n "${NAMESPACE:-cost-onprem}" \
-        -o jsonpath='{.spec.costManagement.listener.resources.requests.cpu}' 2>/dev/null || true
-}
-
-perf_patch_cmsc_listener_cpu() {
-    local limit="$1"
-    local request="$2"
-    local namespace="${NAMESPACE:-cost-onprem}"
-    local cr_name
-    cr_name="$(perf_release_prefix)"
-
-    # Patch only CPU fields — do NOT touch memory so that operator-managed
-    # or user-configured memory limits are preserved.
-    perf_kubectl patch cmsc "${cr_name}" -n "${namespace}" --type merge -p "$(cat <<EOF
-{
-  "spec": {
-    "costManagement": {
-      "listener": {
-        "resources": {
-          "requests": {"cpu": "${request}"},
-          "limits": {"cpu": "${limit}"}
-        }
-      }
-    }
-  }
-}
-EOF
-)"
-}
-
-perf_wait_listener_rollout() {
-    local timeout="${1:-180}"
-    perf_kubectl rollout status deployment "$(perf_deploy_name koku-listener)" \
-        -n "${NAMESPACE:-cost-onprem}" --timeout="${timeout}s" 2>/dev/null
 }
 
 # CMSC / Helm release prefix used for deployment names.
@@ -88,27 +46,15 @@ perf_deployment_exists() {
     perf_kubectl get deployment "${name}" -n "${namespace}" >/dev/null 2>&1
 }
 
-# Version slug for TEST_RUN_ID: helm chart version, else operator image tag.
+# Version slug for TEST_RUN_ID: the operator image tag.
 perf_detect_version_slug() {
     local slug="unknown"
-
-    if command -v helm >/dev/null 2>&1; then
-        local helm_chart
-        helm_chart="$(helm list -n "${NAMESPACE:-cost-onprem}" -o json 2>/dev/null \
-            | jq -r ".[0].chart // empty" 2>/dev/null || true)"
-        if [[ -n "${helm_chart}" ]]; then
-            slug="$(echo "${helm_chart}" | sed 's/.*-\([0-9][0-9.]*\)/\1/' | tr '.' '-')"
-        fi
-    fi
-
-    if [[ "${slug}" == "unknown" ]]; then
-        local _img
-        _img="$(perf_kubectl get deploy -n "${NAMESPACE:-cost-onprem}" \
-            -l control-plane=controller-manager \
-            -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null || true)"
-        if [[ -n "${_img}" ]]; then
-            slug="${_img##*:}"
-        fi
+    local _img
+    _img="$(perf_kubectl get deploy -n "${NAMESPACE:-cost-onprem}" \
+        -l control-plane=controller-manager \
+        -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+    if [[ -n "${_img}" ]]; then
+        slug="${_img##*:}"
     fi
 
     echo "${slug}"

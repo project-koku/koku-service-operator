@@ -20,11 +20,81 @@ the operator does not deploy ROS APIs.
 Until that confirmation lands, treat the path as the supported **operator-side**
 upload target, not a CMMO product commitment.
 
+## Register a reporting client
+
+A reporting client is a confidential Keycloak client with service accounts
+enabled and the standard and direct-access grants disabled. CMMO uses it to get
+OAuth client-credentials tokens that carry the deployment's org ID, account
+number and an accepted audience.
+
+1. **Keycloak.** Configure the client and its claim mappers as in
+   [keycloak.md](keycloak.md#cmmo-client_credentials). Then add a
+   **Hardcoded claim** mapper named `rh_service_account`: type Boolean, value
+   `true`, included in access tokens only. Add it only to confidential
+   reporting clients whose interactive grants are disabled. For a lab realm,
+   `./scripts/deploy-rhbk.sh` adds the mapper to the CMMO client when
+   `CMMO_TYPED_IDENTITY=1`, also when the realm already exists, and replaces
+   an `rh_service_account` mapper that does not emit a boolean `true` in
+   access tokens. With `CMMO_TYPED_IDENTITY=0` it removes the mapper, so the
+   client's tokens carry a `User` identity again.
+2. **RBAC principal.** The gateway forwards these tokens as a `ServiceAccount`
+   identity named `service-account-<client-id>`. List the client under
+   `spec.rbac.reportingClients`, with the `org_id` and `account_number` its
+   tokens carry:
+
+   ```yaml
+   spec:
+     rbac:
+       reportingClients:
+         - clientId: cost-management-operator
+           orgId: "1234567"
+           accountNumber: "7890123"
+   ```
+
+   The operator runs `rbac-mini bootstrap` in the `<cr-name>-rbac-bootstrap` Job
+   once the RBAC API is ready, and again whenever the list changes. The Job
+   creates the principal and grants it **Sources administrator** through the
+   system group *Cost Management reporting service accounts*. A failed Job sets
+   `RBACReady=False` with reason `ReportingClientBootstrapFailed` and stays in
+   place for its logs; it does not block the rest of the install. Removing an
+   entry does not delete the principal or its group membership. To revoke a
+   client, disable or delete it in Keycloak so that it can no longer get
+   tokens. A client re-created later with the same client ID gets the same
+   access back.
+3. **Additional roles (optional).** In **User Access → Groups**, open a regular
+   group that carries the roles, select its **Service accounts** tab and add the
+   client. Removing it from that group revokes those roles after Koku's RBAC
+   cache TTL.
+4. **CMMO.** Configure the client ID, client secret, token URL and upload URL.
+   Confirm that source registration and the next upload succeed.
+
+### What identifies the client
+
+Envoy verifies the token's signature, issuer and audience, then builds the
+identity from the verified `azp` (client ID), `iss` and `sub` claims. A token
+with the mapper never carries `is_org_admin`, even if the Keycloak service-account
+user has the `org-admin` realm role. A marked token whose claim is not boolean
+`true`, or that lacks `azp`, `iss` or `sub`, is rejected with `401`.
+
+RBAC Mini identifies the client only by its principal name,
+`service-account-<client-id>`. Koku also uses the issuer and subject, but only to
+keep the client's cached grants separate from every other identity; neither value
+is checked against a stored registration. Any token the gateway accepts with the
+mapper and the same `azp` therefore receives the same grants. That is why the
+mapper belongs only on confidential reporting clients.
+
+RBAC Mini resolves a `ServiceAccount` identity only to a service-account
+principal and a `User` identity only to a user principal, so a person whose
+username matches the client's principal name does not receive its grants.
+
+To stop a client, disable it in Keycloak. That stops new tokens; tokens already
+issued stay valid until they expire.
+
 ## What CMMO talks to
 
-Uploads go through the **Envoy gateway Route**, which only matches path `/api`
-and forwards `/api/ingress/` to insights-ingress-go. Edge TLS on that Route is
-documented under [production.md](production.md#tls).
+Uploads go through the **Envoy gateway Route** at `/api/ingress/v1/upload`,
+which sends them to the Koku API. Edge TLS on that Route is documented under
+[production.md](production.md#tls).
 
 | Piece | Value |
 |-------|--------|
@@ -41,6 +111,17 @@ Find the host:
 oc -n "$NAMESPACE" get route -l app.kubernetes.io/component=gateway \
   -o jsonpath='{.items[0].spec.host}{"\n"}'
 ```
+
+## Upload backend
+
+The Koku API serves uploads directly; there is no separate Ingress service or
+Kafka topic. See the [direct upload design](../design/onprem-direct-upload-spec.md)
+and the [Koku endpoint PR](https://github.com/project-koku/koku/pull/6513).
+
+The Koku API Deployment runs one more replica than the profile default. If
+`IngressReady` reports `WaitingForKokuUpload`, check the Koku API pods' startup
+probe and the selected image. The endpoint returns `409` until the cluster
+source is available to the authenticated org.
 
 ## Keycloak client for CMMO
 
@@ -75,39 +156,13 @@ when issuer is derived from it).
 
 | Capability | What is required |
 |------------|------------------|
-| Ingress upload (`202 Accepted`) | Valid JWT + identity (`org_id`, `account_number`, matching `aud`). No RBAC role. |
+| Upload (`202 Accepted`) | Valid JWT + identity (`org_id`, `account_number`, matching `aud`). No RBAC role. |
 | Source create (`create_source: true`) | RBAC **Sources administrator** (`sources:*:*`) on the principal the gateway sees |
 
-The operator uses `rbac-mini` for authorization. There is no User Access
-“create principal” action: `/api/rbac/v1/principals/` is list-only, and adding
-an unknown username to a group returns 400 until the principal exists.
-
-1. Create the Keycloak CMMO client and claim mappers as in
-   [keycloak.md](keycloak.md#cmmo-client_credentials).
-2. Decode a client-credentials access token and note the username Envoy uses
-   (`preferred_username`, else `sub`). Labs often map this to
-   `cost-mgmt-operator`. Keycloak’s internal user is typically
-   `service-account-<client-id>` — bind the JWT username, not that internal
-   name, unless they match.
-3. If the gateway username is a user in the organization's Keycloak group,
-   enable `spec.rbac.keycloakSync` and let the sync create its principal. Then,
-   as a human org-admin, open User Access (or the RBAC API) and bind that
-   principal to a group with **Sources administrator** only. rbac-mini does
-   not create principals when `/access/` is called, so a gateway-only service
-   account cannot be added through this flow.
-4. If `spec.rbac.keycloakSync` is enabled and the gateway username is not a
-   Keycloak user (common with a `preferred_username` mapper), set
-   `spec.rbac.keycloakSync.pruneOrphans: false`. Sync skips
-   `service-account-*` usernames; with prune left at the default `true` (and
-   the usual ~15-minute schedule), each run can delete the gateway principal
-   and its group membership. Turning prune off keeps the bind, but orphaned
-   Keycloak users for that org are no longer cleaned up automatically.
-
-rbac-mini's group member endpoint rejects unknown usernames, and Keycloak sync
-skips `service-account-*` identities or cannot see a mapped gateway-only
-username. There is not yet a supported customer path to materialize that
-principal; track the gap under [COST-8231](https://redhat.atlassian.net/browse/COST-8231)
-/ [COST-8648](https://redhat.atlassian.net/browse/COST-8648).
+Register the client as in [Register a reporting client](#register-a-reporting-client).
+A token without the `rh_service_account` mapper reaches the gateway as a `User`
+identity named after its `preferred_username` claim and is not supported as a
+reporting client.
 
 ## CostManagementMetricsConfig
 
@@ -200,9 +255,9 @@ On the **Cost Management** cluster:
 
 1. **UI** → **Integrations** (or **Sources**) — a new OpenShift source when
    `spec.source.create_source` is true.
-2. Listener / Ingress activity on topic `platform.upload.announce` after a
-   successful cycle (operator logs or your Kafka tooling).
+2. The accepted upload in the Koku API pod logs, then report processing in the
+   Celery worker logs.
 
-Do not rely on a single `grep` in Listener logs before the first CMMO cycle
+Do not rely on a single `grep` in those logs before the first CMMO cycle
 completes — other uploads (for example lab seed data) may use different
 cluster IDs or timestamps.

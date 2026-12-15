@@ -7,11 +7,11 @@ Two paths:
 
 | Path | What it exercises | Section |
 |------|-------------------|---------|
-| **`./scripts/demo-preprod.sh --crc`** | Full BYOI stack (AMQ Streams + Keycloak + koku + RBAC + ingress + Envoy + UI) with the operator from the published registry (default) or built locally — the same flow as any other cluster, on the local arm64 node | [Full BYOI demo on CRC](#full-byoi-demo-on-crc) |
-| **`make run` + the CRC minimal sample** | Operator out-of-cluster with external PostgreSQL and Valkey; no Kafka/Keycloak | rest of this document |
+| **`./scripts/demo-preprod.sh --crc`** | Full BYOI stack (Keycloak + koku + RBAC + Envoy + UI) with the operator from the published registry (default) or built locally — the same flow as any other cluster, on the local arm64 node | [Full BYOI demo on CRC](#full-byoi-demo-on-crc) |
+| **`make run` + the CRC minimal sample** | Operator out-of-cluster with external PostgreSQL and Valkey; no Keycloak | rest of this document |
 
 **Scope:** use the minimal koku-only path for **operator + koku API/celery**
-iteration. For full UI, Kafka, Keycloak, and nginx timeout E2E, use the
+iteration. For full UI, Keycloak, and nginx timeout E2E, use the
 [Full BYOI demo on CRC](#full-byoi-demo-on-crc) below or
 [clusterbot.md](clusterbot.md).
 
@@ -33,7 +33,7 @@ make crc-operator-image CRC_NAMESPACE=cost-onprem
 # 3. Terminal A — operator
 NAMESPACE=cost-onprem IMG=default-route-openshift-image-registry.apps-crc.testing/cost-onprem/koku-service-operator:dev make run
 
-# 4. Terminal B — minimal CR (external DB/cache; no UI/Kafka/Keycloak)
+# 4. Terminal B — minimal CR (external DB/cache; no UI/Keycloak)
 oc apply -n cost-onprem \
   -f config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_crc_minimal.yaml
 
@@ -51,17 +51,15 @@ oc delete job -n cost-onprem cost-management-koku-migrate --ignore-not-found
 
 ## Full BYOI demo on CRC
 
-`./scripts/demo-preprod.sh --crc` (alias of `--single-node`) runs the
-[pre-prod demo](demo-preprod.sh.md) against local CRC. The profile is **sizing
-only** — 1+1 Kafka (`KAFKA_BROKER_REPLICAS`/`KAFKA_CONTROLLER_REPLICAS=1`,
-10Gi/5Gi PVCs) instead of 3+3 / 360Gi, which never binds on the single CRC
-disk. It does **not** set `KUBE_CONTEXT`, does not force a build mode, does not
-select an architecture, and does not load image overrides; the amd64 path is
-byte-identical with or without it.
+`./scripts/demo-preprod.sh --crc` runs the [pre-prod demo](demo-preprod.sh.md)
+against local CRC. `--crc` (alias of `--single-node`) used to shrink the demo
+Kafka; Kafka is retired, so the flag has no effect and is kept only so existing
+commands work. It does **not** set `KUBE_CONTEXT`, does not force a build mode,
+does not select an architecture, and does not load image overrides.
 
-**arm64 CRC nodes** additionally need arm64 workload images: the published
-koku, ingress and `koku-ui-onprem` builds are amd64-only and
-segfault / fail to pull on the arm64 node (multi-arch is pending upstream:
+**arm64 CRC nodes** additionally need an arm64 UI image: the demo's koku image
+(`koku-onprem`) is multi-arch, but the published `koku-ui-onprem` build is
+amd64-only and fails on the arm64 node (multi-arch is pending upstream:
 [project-koku/koku-service-operator#219](https://github.com/project-koku/koku-service-operator/issues/219)).
 Copy the opt-in template over your local settings:
 
@@ -211,7 +209,7 @@ the `crc_minimal` sample or give the VM more CPU/memory.
 | Goal | Sample |
 |------|--------|
 | Koku API + celery only (recommended on CRC) | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_crc_minimal.yaml` |
-| BYOI template — fill in external infra (Kafka, Keycloak, S3, UI secrets) before applying; rejected by admission unedited | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml` |
+| BYOI template — fill in external infra (Keycloak, S3, UI secrets) before applying; rejected by admission unedited | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml` |
 | External Postgres/Valkey + public images | `config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig_community.yaml` |
 | BYOI smoke | `config/samples/byoi/app/costmanagementserviceconfig-smoke.yaml` |
 
@@ -231,25 +229,6 @@ oc get cmsc -n cost-onprem -w
 oc describe cmsc cost-onprem-community -n cost-onprem
 ```
 
-### Do you need Kafka on CRC?
-
-**No** for koku-only API tests (e.g. async source create). Kafka is required for
-the listener and SaaS-style event paths. The minimal sample does **not** disable
-the listener: the operator treats `listener.replicas: 0` (and `auth.envoy.replicas: 0`)
-as **2** replicas (`internal/resources/koku.go`, `envoy.go`). Without a reachable
-Kafka bootstrap, listener pods may **CrashLoopBackOff** and `KafkaReady` stays
-False — that is expected for API/celery-only smoke tests.
-
-If you do deploy Kafka on CRC, use smaller PVCs and enable Strimzi node pools:
-
-```bash
-STORAGE_CLASS=crc-csi-hostpath-provisioner CRC=1 \
-  KAFKA_BROKER_STORAGE=20Gi KAFKA_CONTROLLER_STORAGE=20Gi \
-  ./config/samples/byoi/deploy-kafka.sh
-```
-
-The deploy script sets `strimzi.io/node-pools: enabled` on the Kafka CR.
-
 ### Push images to the CRC registry
 
 Direct `docker push` to the registry Route often fails TLS verification on macOS.
@@ -257,6 +236,43 @@ Use the helper script (port-forward + skopeo):
 
 ```bash
 ./scripts/push-image-crc.sh <host>/<namespace>/<image>:<tag>
+```
+
+### Object storage mock on arm64 CRC
+
+`scripts/deploy-s4-test.sh` pulls `quay.io/rh-aiservices-bu/s4:latest`, whose
+image index has no `linux/arm64` entry — on an Apple Silicon CRC the pod stays
+in `ImagePullBackOff`. MinIO's own images are not an alternative anymore: the
+community edition was archived in early 2026 and its images were removed from
+Docker Hub and Quay. A working arm64 route is a maintained MinIO mirror,
+pulled locally and pushed to the internal registry:
+
+```bash
+docker pull --platform linux/arm64 docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+docker tag docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z \
+  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
+# certificate-based kubeconfig: mint a ServiceAccount token with
+# system:image-builder on cost-onprem first, then export REGISTRY_CREDS
+# (see scripts/push-image-crc.sh)
+REGISTRY_CREDS="regpush:<token>" ./scripts/push-image-crc.sh \
+  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
+```
+
+Deploy it **in the CR namespace** (same-namespace ServiceAccounts pull their
+own registry images out of the box), reference the in-cluster registry path
+`image-registry.openshift-image-registry.svc:5000/cost-onprem/minio:smoke`,
+source `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from a Secret with keys
+`access-key` / `secret-key` (the same keys `objectStorage.secretName`
+expects), and give it a **PVC** — buckets on an `emptyDir` evaporate when the
+pod is recreated. Then point `spec.objectStorage` at
+`<service>.<namespace>.svc.cluster.local:9000` with `useSSL: false` and create
+the bucket; the koku image ships boto3:
+
+```python
+s3 = boto3.client("s3", endpoint_url="http://<service>.<ns>.svc.cluster.local:9000",
+                  aws_access_key_id="<access-key>", aws_secret_access_key="<secret-key>",
+                  config=Config(s3={"addressing_style": "path"}))
+s3.create_bucket(Bucket="koku-bucket")
 ```
 
 ### UI OAuth client Secret (Keycloak stays external)
@@ -280,6 +296,13 @@ costManagement:
       tag: "latest"
 ```
 
+Note: older personal arm64 rebuilds (for example `768be82-arm64`) can crash
+**inside the CRC VM** with `Illegal instruction` (in the `jwt` import chain)
+while running fine on the host CPU — the VM exposes a reduced ARM feature set.
+`koku:latest` currently works on the node; verify a build inside the cluster
+with a simple import probe (`oc run … -i --image=… -- python -c "import jwt"`)
+before pinning an older tag.
+
 When building locally: `docker build --platform linux/arm64 …`
 
 For **clusterbot / typical OpenShift** (amd64 nodes), build with
@@ -288,7 +311,7 @@ For **clusterbot / typical OpenShift** (amd64 nodes), build with
 ## Storage
 
 The operator does not use a StorageClass. Test infrastructure such as
-PostgreSQL, Kafka, or S4 may create PVCs and needs a working cluster default;
+PostgreSQL or S4 may create PVCs and needs a working cluster default;
 the CRC default is `crc-csi-hostpath-provisioner`.
 
 ## CRC vs cluster-bot
@@ -298,7 +321,7 @@ the CRC default is `crc-csi-hostpath-provisioner`.
 | Best for | Operator dev, koku API/celery smoke | Full stack, amd64, UI/nginx E2E |
 | arm64 Mac | Build/push arm64 images yourself | Uses amd64 nodes |
 | Setup time | High first time; fragile under load | Queue + automated BYOI |
-| Kafka/UI | Optional / skip with minimal sample | Usually included |
+| UI | Optional / skip with minimal sample | Usually included |
 
 ## Common issues
 
@@ -309,11 +332,8 @@ the CRC default is `crc-csi-hostpath-provisioner`.
 | `ImagePullBackOff` on init container | `--operator-image` points to missing Quay tag | `make crc-operator-image` |
 | `Illegal instruction` on migrate | amd64 koku image on arm64 CRC | arm64 image; `docker build --platform linux/arm64` |
 | Registry push TLS / EOF | Route cert / podman VM networking | `./scripts/push-image-crc.sh` |
-| Kafka brokers `Pending` forever | 100Gi PVC on CRC disk | `KAFKA_BROKER_STORAGE=20Gi` + `CRC=1` |
-| Kafka pods never created | Missing `strimzi.io/node-pools: enabled` | Fixed in `deploy-kafka.sh` |
-| BYOI CR `Progressing`, no pods | External DB/Kafka hosts don't exist | Delete stale CRs; configure the external endpoints used by the sample |
+| BYOI CR `Progressing`, no pods | External DB hosts don't exist | Delete stale CRs; configure the external endpoints used by the sample |
 | `StorageReady` False | No S3/ODF on CRC | Expected for minimal dev; koku may still run migrations |
-| Listener `CrashLoopBackOff` / `Available=False` | No Kafka on CRC minimal sample | Expected; koku API/celery can still run migrations and serve API |
 | Migrate job not deleted after image patch | Wrong Job label selector | `oc delete job -n cost-onprem cost-management-koku-migrate --ignore-not-found` |
 | Deployment still on old image after CR patch | Operator did not roll image | `oc set image deploy/... *=<new-image>` or delete Deployment |
 
@@ -321,6 +341,5 @@ Legacy fixes (already in operator):
 
 | Symptom | Fix |
 |---------|-----|
-| `No module named listener` | Uses `python manage.py listener` |
 | Django file log on read-only FS | `readOnlyRootFilesystem` not set on koku pods |
 | BYOI probes fail under `make run` | `*.svc` not resolvable from local dev — use cluster-bot |

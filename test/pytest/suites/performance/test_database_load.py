@@ -139,7 +139,6 @@ class TestAPIUnderLoad:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup: PerfCleanupTracker,
-        ingress_pod: str,
         koku_api_pod: str,
         jwt_token: JWTToken,
     ):

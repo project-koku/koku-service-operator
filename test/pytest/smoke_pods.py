@@ -4,7 +4,8 @@
 def critical_smoke_components():
     """Return (name, label) pairs for TestE2ESmoke.test_all_critical_pods_running.
 
-    The operator creates the ingress workload and expects external database/cache
-    services; it no longer deploys database, cache, ROS, or Kruize workloads.
+    The Koku API serves uploads since the ingress workload was retired with
+    Kafka (COST-8653). The operator expects external database/cache services; it
+    does not deploy database, cache, ROS, or Kruize workloads.
     """
-    return [("ingress", "app.kubernetes.io/component=ingress")]
+    return [("koku-api", "app.kubernetes.io/component=cost-management-api")]

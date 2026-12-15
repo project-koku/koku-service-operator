@@ -2,7 +2,7 @@
 Complete end-to-end data flow tests.
 
 These tests validate the entire pipeline:
-  Generated Data → Upload via Ingress (JWT) → Koku Processing
+  Generated Data → Upload via the gateway (JWT) → Koku Processing
 
 This is the canonical E2E test that covers the full production data flow.
 
@@ -20,7 +20,7 @@ Environment Variables:
   - E2E_NISE_STATIC_REPORT: Path to custom NISE static report file
   - E2E_CLEANUP_BEFORE=true/false: Run cleanup before tests (default: true)
   - E2E_CLEANUP_AFTER=true/false: Run cleanup after tests (default: true)
-  - E2E_RESTART_SERVICES=true: Restart Valkey/listener during cleanup (slower but thorough)
+  - E2E_RESTART_SERVICES=true: Restart Valkey during cleanup (slower but thorough)
 """
 
 import json
@@ -59,7 +59,6 @@ from e2e_helpers import (
     upload_with_retry,
     wait_for_provider,
     cleanup_database_records,
-    cleanup_e2e_sources,
 )
 
 # =============================================================================
@@ -303,14 +302,14 @@ class TestCompleteDataFlow:
        - Register OCP source via Sources API
        - Verify provider created in Koku database
     
-    2. Data Upload (via Ingress):
+    2. Data Upload:
        - Generate test CSV data with realistic metrics
        - Package into tar.gz with manifest
-       - Upload via JWT-authenticated ingress endpoint
-       - Verify ingress stores in S3 and publishes to Kafka
+       - Upload via the JWT-authenticated /api/ingress/v1/upload path,
+         which the gateway routes to the Koku API
     
     3. Koku Processing:
-       - Koku Listener consumes from platform.upload.announce
+       - The OCP worker processes the staged upload
        - MASU processes cost data from S3
        - Manifest and file status tracked in database
        - Summary tables populated with aggregated data
@@ -428,7 +427,7 @@ class TestCompleteDataFlow:
         Cleanup includes:
           - S3 data files from previous runs
           - Database processing records
-          - Optionally Valkey cache and listener restart (if E2E_RESTART_SERVICES=1)
+          - Optionally a Valkey cache restart (if E2E_RESTART_SERVICES=1)
         """
         # Check cleanup settings
         cleanup_before = os.environ.get("E2E_CLEANUP_BEFORE", "true").lower() == "true"
@@ -652,7 +651,7 @@ class TestCompleteDataFlow:
         assert registered_source["cluster_id"], "Cluster ID not set"
 
     def test_02_provider_created_in_koku(self, cluster_config, registered_source):
-        """Step 2: Verify provider was created in Koku database via Kafka."""
+        """Step 2: Verify provider was created in Koku database."""
         db_pod = get_pod_by_label(
             cluster_config.namespace,
             "app.kubernetes.io/component=database"
@@ -681,7 +680,7 @@ class TestCompleteDataFlow:
             check_provider,
             timeout=180,
             interval=10,
-            description="provider creation via Kafka",
+            description="provider creation",
         )
         
         assert success, f"Provider not created for cluster {cluster_id}"
@@ -738,7 +737,7 @@ class TestCompleteDataFlow:
                         "file": (
                             "cost-mgmt.tar.gz",
                             f,
-                            "application/vnd.redhat.hccm.filename+tgz",
+                            "application/vnd.redhat.hccm.tar+tgz",
                         )
                     },
                     headers=jwt_token.authorization_header,
@@ -1006,7 +1005,7 @@ class TestCompleteDataFlow:
                     f"No manifest found for cluster_id '{cluster_id}'. "
                     "This may indicate:\n"
                     "  1. Upload failed (check test_03)\n"
-                    "  2. Koku listener didn't process the Kafka message\n"
+                    "  2. The OCP worker did not process the upload (check worker-ocp logs)\n"
                     "  3. Data format issues - ensure NISE-generated data is used"
                 )
         
@@ -1063,16 +1062,15 @@ class TestCompleteDataFlow:
                 f"Schema: {schema_name}\n"
                 f"{file_info}"
                 "\nPossible causes:\n"
-                "  1. Koku listener 'missing start or end dates' bug - summary task not triggered\n"
-                "     (Check listener logs for this message)\n"
+                "  1. 'missing start or end dates' - summary task not triggered\n"
+                "     (Check OCP worker logs for this message)\n"
                 "  2. Celery workers not processing summary tasks\n"
                 "  3. Data format incompatible with summary processing\n"
                 "  4. Processing still in progress (try increasing timeout)\n"
                 "\nTo debug:\n"
-                "  - Check listener logs: oc logs -l app.kubernetes.io/component=listener | grep 'missing start'\n"
-                "  - Check OCP worker logs: oc logs -l app.kubernetes.io/component=worker-ocp\n"
-                "  - Check summary worker logs: oc logs -l app.kubernetes.io/component=worker-summary\n"
-                "\nKNOWN ISSUE: Ingress-based uploads may not trigger summary tasks due to\n"
+                "  - Check OCP worker logs: oc logs -l app.kubernetes.io/component=cost-worker-ocp | grep 'missing start'\n"
+                "  - Check summary worker logs: oc logs -l app.kubernetes.io/component=cost-worker-summary\n"
+                "\nKNOWN ISSUE: uploads may not trigger summary tasks due to\n"
                 "date extraction issues in Koku. Direct S3 upload (bash test) may work."
             )
         

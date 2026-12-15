@@ -72,8 +72,7 @@ ConsoleLink leaks.
 **Documented:** [uninstall.md](install/uninstall.md) — delete the CR, wait
 until it is gone, then the namespace or operator.
 `scripts/demo-preprod.sh --reset` strips the finalizer if the operator is already
-gone. `scripts/install-cmsc.sh` cleanup deletes the CR first but does **not**
-recover a stuck finalizer.
+gone.
 
 **Still open:** OLM uninstall that removes the CSV before the CR still hits
 the trap. A bundle that deletes (or blocks on) the CR first would close it.
@@ -83,7 +82,7 @@ is not worth it for beta.
 
 ---
 
-## 12. Ingress, Envoy, and UI skip the 5-minute `DeploymentNotReady` timeout
+## 12. Ingress, Envoy, and UI skip the 5-minute `DeploymentNotReady` timeout — **resolved (COST-8570; Ingress retired by COST-8653)**
 
 **Source:** [PR #105 CodeRabbit](https://github.com/project-koku/koku-service-operator/pull/105) (COST-7686 G2).
 
@@ -97,8 +96,15 @@ clock.
 `UIReady` on the UI Deployment through `notReadyWait` (`WaitingForUI`),
 so a crash-looping oauth2-proxy flips `Available` to False and degrades
 after 5 minutes; a missing or invalid OAuth client Secret or an unadmitted UI
-Route also sets `Available=False` with the `UIReady` reason. Ingress and Envoy
-remain.
+Route also sets `Available=False` with the `UIReady` reason. Envoy is resolved
+by [COST-8570](https://redhat.atlassian.net/browse/COST-8570): `reconcileEdge`
+routes the Envoy gateway Deployment wait through `notReadyWait`
+(`WaitingForGateway`), and the gateway configuration gates set
+`Available=False` without escalation via `gatewayBlocked`. The Ingress upload
+Deployment was retired by
+[COST-8653](https://redhat.atlassian.net/browse/COST-8653); its replacement
+gate (`WaitingForKokuUpload`) waits on the Koku API Deployment, which the core
+stage already gates with `WaitingForAPI`.
 
 **Impact:** A stuck Ingress/Envoy Deployment leaves `Progressing=True`
 and requeues every 30s indefinitely. On first install `Available` stays

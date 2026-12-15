@@ -144,9 +144,6 @@ func TestMigrationExecutionID_IgnoresRuntimeOnlySettings(t *testing.T) {
 			c.Spec.Database.Host = "cmsc-e2e-dep-unreachable.invalid"
 		}},
 		{"database port", func(c *costv1alpha1.CostManagementServiceConfig) { c.Spec.Database.Port = 6543 }},
-		{"kafka bootstrap", func(c *costv1alpha1.CostManagementServiceConfig) {
-			c.Spec.Kafka.BootstrapServers = "kafka.other.svc:9092"
-		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

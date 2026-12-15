@@ -71,16 +71,6 @@ data:
           }]
         },
         {
-          "id": 5,
-          "title": "Ingress Upload Rate",
-          "type": "timeseries",
-          "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
-          "targets": [{
-            "expr": "rate(ingress_uploads_total[5m])",
-            "legendFormat": "uploads/s"
-          }]
-        },
-        {
           "id": 6,
           "title": "Scrape Health",
           "type": "table",

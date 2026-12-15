@@ -37,7 +37,7 @@ Any path that leaves a reconciled CMSC in `cost-onprem` with
 | Path | When to use |
 |------|-------------|
 | [clusterbot-operator-pytest.md](clusterbot-operator-pytest.md) | Cluster Bot / MCE lab: infra + `scripts/deploy-incluster.sh` + CMSC — then run **pytest** and/or this Go suite |
-| `scripts/deploy-test-operator.sh --skip-test` | Chart-parity orchestrator (RHBK, Kafka, ODF/S4, operator, CMSC); skips pytest |
+| `scripts/deploy-test-operator.sh --skip-test` | Chart-parity orchestrator (RHBK, ODF/S4, operator, CMSC); skips pytest |
 | Existing stack | Already deployed — go straight to step 2 above |
 
 Use the **same** `NAMESPACE` / `CMSC_NAME` as the deploy runbook (`cost-onprem` by default).
@@ -141,8 +141,7 @@ waits for `Available=True`, `Phase=Ready` **and** no `status.upgrade.operation`.
 **Database host is not a migration input (COST-8548).** The migration execution
 identity (`resources.MigrationExecutionID`) ignores the database host and port
 (`DATABASE_SERVICE_HOST/PORT`, `DATABASE_HOST/PORT`, `DB_HOST/PORT`), exactly like the
-cache, Kafka and S3 endpoints. So the 007 injection (`deploy=false` + unreachable
-host) is a pure dependency failure: **no upgrade operation is planned, `koku-api`
+cache and S3 endpoints. So the 007 injection (an unreachable external host) is a pure dependency failure: **no upgrade operation is planned, `koku-api`
 keeps serving, and restoring the spec returns to Ready with no recovery request.**
 Before this decision the host change re-planned a quiesced migration against the
 unreachable database, left `koku-api` at 0 replicas in `Migrating`/`UpgradeRetrying`

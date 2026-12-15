@@ -10,7 +10,7 @@ CatalogSource, Subscription, or ClusterExtension.
 | Operator install NS | Where the **pod** runs. CSV suggests `cost-onprem`. Users may install elsewhere (`openshift-operators`, …). |
 | Informer cache | **Every** namespace unless `WATCH_NAMESPACE` is set |
 | CMSC / operands | `metadata.namespace` of each `CostManagementServiceConfig` (`cfg.Namespace`) |
-| BYOI infra (Postgres, Kafka, MinIO, …) | May live in **other** namespaces; connect via CR fields — do **not** own them |
+| BYOI infra (Postgres, Valkey, MinIO, …) | May live in **other** namespaces; connect via CR fields — do **not** own them |
 | Cluster-scoped exceptions | OpenShift Ingress discovery, ConsoleLink, and a narrow `get` on Secret `noobaa-admin` (`spec.objectStorage.noobaaNamespace`: `openshift-storage` or `noobaa` only) |
 
 Install vs watch are independent. Putting the operator pod in `cost-onprem`
@@ -123,13 +123,13 @@ the cluster (amd64 image on typical OCP nodes). Laptop `make run` will fail
 probes.
 
 ```bash
-# Day-one Cluster Bot (Redpanda, no AMQ Streams):
+# Day-one Cluster Bot:
 ./scripts/clusterbot-smoke.sh
 IMG=quay.io/<org>/koku-service-operator:<tag> ./scripts/deploy-incluster.sh cost-onprem
 ```
 
 Recommended: operator + CMSC both in `cost-onprem`. BYOI may stay in
-`cost-byoi-infra`, `kafka`, `keycloak`, `openshift-storage`, etc.
+`cost-byoi-infra`, `keycloak`, `openshift-storage`, etc.
 
 `make deploy` scaffolds into `cost-onprem`. Full walkthrough:
 [clusterbot.md](clusterbot.md). UI + Keycloak path: [demo-preprod.sh.md](demo-preprod.sh.md).

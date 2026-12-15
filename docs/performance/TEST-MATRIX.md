@@ -2,7 +2,9 @@
 
 > This matrix records chart-era scenarios and is not the current operator test
 > inventory. ROS/Kruize performance tests were removed when those workloads
-> were removed from the operator.
+> were removed from the operator. Kafka, the Koku Listener, and insights-ingress-go were also retired from the
+> operator (COST-8653): the Koku API receives uploads and the OCP worker extracts
+> them, so Listener, Kafka, and ingress-go guidance applies to the chart only.
 
 This document provides a high-level view of all performance test permutations.
 

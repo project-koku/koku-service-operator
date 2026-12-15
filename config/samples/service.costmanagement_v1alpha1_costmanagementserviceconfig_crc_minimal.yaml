@@ -3,8 +3,6 @@
 # ./scripts/deploy-byoi-infra.sh before applying this file.
 # The manager must run in-cluster so it can resolve *.svc.cluster.local hosts.
 #
-# profile defaults; without Kafka those pods may CrashLoopBackOff.
-#
 # For a custom Koku build, patch spec.costManagement.api/masu.image after push.
 apiVersion: service.costmanagement.openshift.io/v1alpha1
 kind: CostManagementServiceConfig
@@ -25,9 +23,6 @@ spec:
     port: 6379
     auth:
       enabled: false
-
-  kafka:
-    bootstrapServers: "cost-onprem-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
 
   objectStorage:
     endpoint: "s3.openshift-storage.svc.cluster.local"
@@ -61,11 +56,6 @@ spec:
   rbac:
     api:
       replicas: 1
-
-  ingress:
-    image:
-      repository: quay.io/iop/ingress
-      tag: "master"
 
   auth:
     keycloak:
