@@ -295,6 +295,67 @@ func TestKokuCommonEnvEnhancedOrgAdmin(t *testing.T) {
 	}
 }
 
+func TestKokuCommonEnvPropagatesCurrencyFromAPIEnv(t *testing.T) {
+	cfg := &costv1alpha1.CostManagementServiceConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "cost-management", Namespace: "cost-onprem"},
+		Spec: costv1alpha1.CostManagementServiceConfigSpec{
+			CostManagement: costv1alpha1.CostManagementConfig{
+				API: costv1alpha1.KokuAPISpec{
+					Env: map[string]string{
+						"CURRENCY_URL":          "https://example.invalid/rates",
+						"KOKU_DEFAULT_CURRENCY": "EUR",
+					},
+				},
+			},
+		},
+	}
+	env := KokuCommonEnv(cfg)
+
+	if got, ok := envValue(env, "CURRENCY_URL"); !ok || got != "https://example.invalid/rates" {
+		t.Errorf("CURRENCY_URL = %q (present=%v), want https://example.invalid/rates", got, ok)
+	}
+	if got, ok := envValue(env, "KOKU_DEFAULT_CURRENCY"); !ok || got != "EUR" {
+		t.Errorf("KOKU_DEFAULT_CURRENCY = %q (present=%v), want EUR", got, ok)
+	}
+
+	// Empty values must not be emitted (same omit-empty pattern as CURRENCY_URL).
+	cfg.Spec.CostManagement.API.Env = map[string]string{
+		"CURRENCY_URL":          "",
+		"KOKU_DEFAULT_CURRENCY": "",
+	}
+	env = KokuCommonEnv(cfg)
+	if _, ok := envValue(env, "CURRENCY_URL"); ok {
+		t.Error("CURRENCY_URL should be omitted when empty")
+	}
+	if _, ok := envValue(env, "KOKU_DEFAULT_CURRENCY"); ok {
+		t.Error("KOKU_DEFAULT_CURRENCY should be omitted when empty")
+	}
+}
+
+func TestCeleryWorkerDeploymentPropagatesDefaultCurrency(t *testing.T) {
+	cfg := &costv1alpha1.CostManagementServiceConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "cost-management", Namespace: "cost-onprem"},
+		Spec: costv1alpha1.CostManagementServiceConfigSpec{
+			CostManagement: costv1alpha1.CostManagementConfig{
+				API: costv1alpha1.KokuAPISpec{
+					Image: costv1alpha1.ImageSpec{Repository: "quay.io/example/koku", Tag: "v1"},
+					Env: map[string]string{
+						"KOKU_DEFAULT_CURRENCY": "EUR",
+					},
+				},
+			},
+		},
+	}
+	d := CeleryWorkerDeployment(cfg, "priority", costv1alpha1.CeleryWorkerSpec{Replicas: ptr.To[int32](1)})
+	got, ok := envValue(d.Spec.Template.Spec.Containers[0].Env, "KOKU_DEFAULT_CURRENCY")
+	if !ok {
+		t.Fatal("Celery worker missing KOKU_DEFAULT_CURRENCY from api.env via KokuCommonEnv")
+	}
+	if got != "EUR" {
+		t.Errorf("KOKU_DEFAULT_CURRENCY = %q, want EUR", got)
+	}
+}
+
 func TestKokuCommonEnvSharedDefaults(t *testing.T) {
 	cfg := &costv1alpha1.CostManagementServiceConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "cost-management", Namespace: "cost-onprem"},
