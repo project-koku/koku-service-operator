@@ -48,6 +48,15 @@ func rbacAppContainerSC() *corev1.SecurityContext {
 	}
 }
 
+// rbacJobContainerSC is rbacAppContainerSC with a read-only root filesystem,
+// for one-shot rbac-mini Jobs that write no files.
+func rbacJobContainerSC() *corev1.SecurityContext {
+	sc := rbacAppContainerSC()
+	t := true
+	sc.ReadOnlyRootFilesystem = &t
+	return sc
+}
+
 // waitForRBACDB blocks until the database is ready to accept RBAC connections.
 func waitForRBACDB(cfg *costv1alpha1.CostManagementServiceConfig) corev1.Container {
 	host := DatabaseHost(cfg)

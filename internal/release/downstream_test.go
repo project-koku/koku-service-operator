@@ -12,21 +12,29 @@ import (
 // downstreamRef matches the pullspecs the Konflux prepare-bundle task may ship.
 var downstreamRef = regexp.MustCompile(`^registry\.redhat\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$`)
 
+// konfluxBuild matches the nudged operator build reference.
+var konfluxBuild = regexp.MustCompile(`^quay\.io/redhat-user-workloads/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$`)
+
+// releaseRepo matches a registry.redhat.io repository without tag or digest.
+var releaseRepo = regexp.MustCompile(`^registry\.redhat\.io/[a-z0-9._/-]+$`)
+
 var olmPackage = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 
 // TestDownstreamRelease checks hack/bundle/downstream.yaml before Konflux uses
-// it: a distinct OLM package, digest-pinned registry.redhat.io pullspecs, and
-// only operands the operator knows.
+// it: a distinct OLM package, a digest-pinned Konflux operator build with a
+// registry.redhat.io release repository, digest-pinned registry.redhat.io
+// operands, and only operands the operator knows.
 func TestDownstreamRelease(t *testing.T) {
 	data, err := os.ReadFile("../../hack/bundle/downstream.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var release struct {
-		Package     string            `json:"package"`
-		Operator    string            `json:"operator"`
-		Operands    map[string]string `json:"operands"`
-		Annotations map[string]string `json:"annotations"`
+		Package            string            `json:"package"`
+		Operator           string            `json:"operator"`
+		OperatorRepository string            `json:"operatorRepository"`
+		Operands           map[string]string `json:"operands"`
+		Annotations        map[string]string `json:"annotations"`
 	}
 	if err := yaml.UnmarshalStrict(data, &release); err != nil {
 		t.Fatal(err)
@@ -34,8 +42,11 @@ func TestDownstreamRelease(t *testing.T) {
 	if !olmPackage.MatchString(release.Package) || release.Package == "koku-service-operator" {
 		t.Errorf("package %q must be a distinct DNS-1123 OLM package name", release.Package)
 	}
-	if !downstreamRef.MatchString(release.Operator) {
-		t.Errorf("operator %q must be a registry.redhat.io pullspec pinned by digest", release.Operator)
+	if !konfluxBuild.MatchString(release.Operator) {
+		t.Errorf("operator %q must be the Konflux build pinned by digest (nudges update it)", release.Operator)
+	}
+	if !releaseRepo.MatchString(release.OperatorRepository) {
+		t.Errorf("operatorRepository %q must be a registry.redhat.io repository without tag or digest", release.OperatorRepository)
 	}
 	if len(release.Operands) == 0 {
 		t.Fatal("operands must not be empty")
@@ -52,7 +63,7 @@ func TestDownstreamRelease(t *testing.T) {
 }
 
 // TestOperatorNameLabel keeps the Konflux operator image's name label equal to
-// the repository downstream.yaml ships; the release check-labels task fails
+// operatorRepository in downstream.yaml; the release check-labels task fails
 // on any mismatch.
 func TestOperatorNameLabel(t *testing.T) {
 	data, err := os.ReadFile("../../hack/bundle/downstream.yaml")
@@ -60,12 +71,12 @@ func TestOperatorNameLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	var release struct {
-		Operator string `json:"operator"`
+		OperatorRepository string `json:"operatorRepository"`
 	}
 	if err := yaml.Unmarshal(data, &release); err != nil {
 		t.Fatal(err)
 	}
-	repo := strings.TrimPrefix(strings.SplitN(release.Operator, "@", 2)[0], "registry.redhat.io/")
+	repo := strings.TrimPrefix(release.OperatorRepository, "registry.redhat.io/")
 
 	data, err = os.ReadFile("../../.tekton/operator-build-pipeline.yaml")
 	if err != nil {
