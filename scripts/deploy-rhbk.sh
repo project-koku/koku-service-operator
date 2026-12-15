@@ -1659,14 +1659,24 @@ extract_client_secret() {
     extract_single_client_secret "$RBAC_SYNC_CLIENT_ID" "keycloak-client-secret-rbac-sync" || echo_warning "Failed to extract RBAC sync client secret"
     if [ "$NAMESPACE" != "$COST_MGMT_NAMESPACE" ]; then
         echo_info "Mirroring RBAC sync secret to namespace '$COST_MGMT_NAMESPACE'..."
-        oc get secret keycloak-client-secret-rbac-sync -n "$NAMESPACE" -o yaml \
-            | sed "s/namespace: $NAMESPACE/namespace: $COST_MGMT_NAMESPACE/" \
-            | oc apply -n "$COST_MGMT_NAMESPACE" -f - >/dev/null 2>&1 \
+        mirror_secret keycloak-client-secret-rbac-sync "$NAMESPACE" "$COST_MGMT_NAMESPACE" \
             && echo_success "Mirrored secret to $COST_MGMT_NAMESPACE" \
             || echo_warning "Failed to mirror sync secret to $COST_MGMT_NAMESPACE"
     fi
 
     echo ""
+}
+
+# Copy Secret $1 from namespace $2 to namespace $3. Only the name, type and
+# data are copied: the source's resourceVersion and uid make oc apply fail
+# with a Conflict once the target exists, which left a rotated client secret
+# unmirrored.
+mirror_secret() {
+    local name="$1" src="$2" dst="$3" manifest
+    manifest="$(oc get secret "$name" -n "$src" -o json)" || return 1
+    jq --arg ns "$dst" \
+        '{apiVersion, kind, type, data, metadata: {name: .metadata.name, namespace: $ns}}' \
+        <<<"$manifest" | oc apply -n "$dst" -f - >/dev/null 2>&1
 }
 
 # Assign realm-management view-users role to the RBAC sync service account.
