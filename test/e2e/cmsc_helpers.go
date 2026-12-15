@@ -275,10 +275,11 @@ func waitForCMSCReadyAndNoUpgradeOperation(timeout time.Duration) {
 	}, timeout, 10*time.Second).Should(Succeed())
 }
 
-// assertNoUpgradeOperationPlanned asserts that a dependency-only change does not
-// plan a migration upgrade (the database/cache endpoint is not a migration
-// input — see internal/resources/migration_identity.go) and leaves koku-api
-// serving at its prior replica count.
+// assertNoUpgradeOperationPlanned asserts that an unreachable dependency does not
+// plan a migration upgrade and leaves koku-api serving at its prior replica count.
+// An unreachable database endpoint is held by the planner's reachability gate
+// (databaseEndpointHeld in internal/controller/upgrade_lifecycle.go); the cache
+// endpoint is runtime-only for the migration identity.
 func assertNoUpgradeOperationPlanned(duration time.Duration, wantAPIReplicas int32) {
 	By("verifying the dependency failure planned no upgrade operation and koku-api was not quiesced")
 	Consistently(func(g Gomega) {

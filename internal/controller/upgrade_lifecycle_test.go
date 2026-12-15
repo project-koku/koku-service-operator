@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1443,11 +1444,13 @@ func closedLoopbackPort(t *testing.T) int32 {
 	return port
 }
 
-// COST-8548 (OP-E2E-007): the database endpoint is an infrastructure pointer,
-// not a migration input. Pointing the CR at an unreachable external database
-// must be reported as a dependency failure on the serving revision. It must not
-// plan an upgrade operation (which would quiesce Koku at zero replicas and keep
-// retrying) — and restoring the endpoint must return straight to Ready.
+// COST-8548 (OP-E2E-007): the database host/port are migration inputs, but the
+// planner checks reachability before planning. Pointing the CR at an unreachable
+// external database must be reported as a dependency failure on the serving
+// revision: no upgrade operation (which would quiesce Koku at zero replicas and
+// keep retrying), no workload write, and restoring the endpoint must return
+// straight to Ready. This proves the reachability gate in reconcile(), not the
+// identity: the identity DOES change with the host.
 func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 	r, cfg, c := lifecyclePlatform(t)
 	driveLifecycle(t, r, cfg, c, "", func() bool {
@@ -1468,6 +1471,7 @@ func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 		return nil
 	}
 	cfg.Generation++
+	workloads := workloadSnapshot(t, c, cfg.Namespace)
 	for pass := range 5 {
 		if _, err := r.reconcile(context.Background(), cfg); err != nil {
 			t.Fatalf("pass %d: %v", pass, err)
@@ -1475,6 +1479,9 @@ func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 		if cfg.Status.Upgrade.Operation != nil {
 			t.Fatalf("pass %d: a database endpoint change planned an upgrade operation in stage %s", pass, cfg.Status.Upgrade.Operation.Stage)
 		}
+	}
+	if !reflect.DeepEqual(workloads, workloadSnapshot(t, c, cfg.Namespace)) {
+		t.Fatal("an unreachable database endpoint wrote a Deployment, StatefulSet, Job or CronJob")
 	}
 	if cfg.Status.Upgrade.Installed.ID != installed {
 		t.Fatal("database endpoint change replaced the installed application revision")
@@ -1523,6 +1530,298 @@ func TestDatabaseEndpointChangeDoesNotPlanUpgrade(t *testing.T) {
 	}
 	if cfg.Status.ObservedGeneration != cfg.Generation {
 		t.Fatalf("restored database endpoint: observedGeneration = %d, want generation %d", cfg.Status.ObservedGeneration, cfg.Generation)
+	}
+}
+
+// workloadSnapshot records resourceVersion for every workload kind, so a pass
+// that writes a Deployment, StatefulSet, Job or CronJob (even a no-op update) is
+// detected. ConfigMaps/Secrets are excluded: the shared-config phase runs before
+// the dependency gate and re-applies them idempotently.
+func workloadSnapshot(t *testing.T, c client.Client, namespace string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, list := range []client.ObjectList{&appsv1.DeploymentList{}, &appsv1.StatefulSetList{}, &batchv1.JobList{}, &batchv1.CronJobList{}} {
+		if err := c.List(context.Background(), list, client.InNamespace(namespace)); err != nil {
+			t.Fatal(err)
+		}
+		items, err := apimeta.ExtractList(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			obj := item.(client.Object)
+			out[fmt.Sprintf("%T/%s", obj, obj.GetName())] = obj.GetResourceVersion()
+		}
+	}
+	return out
+}
+
+func jobEnvValue(job *batchv1.Job, names ...string) string {
+	for _, container := range job.Spec.Template.Spec.Containers {
+		for _, env := range container.Env {
+			if slices.Contains(names, env.Name) {
+				return env.Value
+			}
+		}
+	}
+	return ""
+}
+
+func unreachableDatabase(r *CostManagementServiceConfigReconciler, hosts ...string) {
+	r.dependencyProbe = func(addr string, _ time.Duration) error {
+		for _, host := range hosts {
+			if strings.HasPrefix(addr, host+":") {
+				return errors.New("connection refused")
+			}
+		}
+		return nil
+	}
+}
+
+func readyStack(t *testing.T) (*CostManagementServiceConfigReconciler, *cost.CostManagementServiceConfig, client.Client) {
+	t.Helper()
+	r, cfg, c := lifecyclePlatform(t)
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
+	})
+	return r, cfg, c
+}
+
+// COST-8548: a database endpoint that moves to a REACHABLE database (a new empty
+// one, a restored snapshot, a failover) is a migration input: the planner plans
+// the quiesced migration. The applications drain, the Jobs are recreated against
+// the NEW host, and the CR returns to Ready with the identity refreshed.
+func TestReachableDatabaseEndpointChangePlansQuiescedMigration(t *testing.T) {
+	r, cfg, c := readyStack(t)
+	installed := cfg.Status.Upgrade.Installed.DeepCopy()
+	receipts := stampJobReceipts(t, c, cfg.Namespace)
+	const newHost = "replacement-db.example.test"
+
+	cfg.Spec.Database.Host = newHost
+	cfg.Generation++
+	before := childSnapshot(t, c, cfg.Namespace)
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	op := cfg.Status.Upgrade.Operation
+	if op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("a reachable database endpoint change must plan a Quiescing operation, got %+v", op)
+	}
+	if op.Target.ID == installed.ID || reflect.DeepEqual(op.Target.Migrations, installed.Migrations) {
+		t.Fatal("the database host must be part of the migration identity")
+	}
+	pending := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionSchemaUpToDate)
+	if pending == nil || pending.Status != metav1.ConditionFalse || pending.Reason != "MigrationPending" {
+		t.Fatalf("SchemaUpToDate = %+v, want False/MigrationPending", pending)
+	}
+	if !reflect.DeepEqual(before, childSnapshot(t, c, cfg.Namespace)) {
+		t.Fatal("the planning pass wrote a child resource before the operation was journaled")
+	}
+
+	// The migration Jobs come back only with the applications stopped, and point
+	// at the new host.
+	driveLifecycle(t, r, cfg, c, "", func() bool {
+		name := resources.NameKokuMigration(cfg)
+		return jobExists(c, cfg.Namespace, name) && !isOriginalReceipt(t, c, cfg.Namespace, name)
+	})
+	api := &appsv1.Deployment{}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, api); err != nil {
+		t.Fatal(err)
+	}
+	if api.Spec.Replicas == nil || *api.Spec.Replicas != 0 {
+		t.Fatalf("koku-api must be drained when the replay Job is recreated: %v", api.Spec.Replicas)
+	}
+	if got := jobEnvValue(getMigrationJob(t, c, cfg.Namespace, resources.NameKokuMigration(cfg)), "DATABASE_SERVICE_HOST"); got != newHost {
+		t.Fatalf("recreated Koku migration Job targets %q, want %q", got, newHost)
+	}
+
+	driveLifecycle(t, r, cfg, c, "", func() bool { return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil })
+	if cfg.Status.Upgrade.Installed.ID == installed.ID || !reflect.DeepEqual(cfg.Status.Upgrade.Installed.Migrations, op.Target.Migrations) {
+		t.Fatal("the installed revision must be refreshed to the new endpoint's identity")
+	}
+	for _, name := range receipts {
+		if isOriginalReceipt(t, c, cfg.Namespace, name) {
+			t.Fatalf("migration Job %s was not recreated against the new database", name)
+		}
+	}
+	if got := jobEnvValue(getMigrationJob(t, c, cfg.Namespace, resources.NameRBACMigration(cfg)), "DATABASE_HOST", "DATABASE_SERVICE_HOST"); got != newHost {
+		t.Fatalf("recreated RBAC migration Job targets %q, want %q", got, newHost)
+	}
+	if !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionSchemaUpToDate) || !apimeta.IsStatusConditionTrue(cfg.Status.Conditions, cost.ConditionAvailable) {
+		t.Fatal("SchemaUpToDate and Available must be True after the replay")
+	}
+	if cfg.Status.ObservedGeneration != cfg.Generation {
+		t.Fatalf("observedGeneration = %d, want %d", cfg.Status.ObservedGeneration, cfg.Generation)
+	}
+	// The identity is current: no second operation.
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Status.Upgrade.Operation != nil {
+		t.Fatal("the new identity planned a second operation")
+	}
+}
+
+// COST-8548: a mistyped endpoint is held by the gate; once the host is corrected to
+// the real (reachable) replacement database, the migration is planned, and only then.
+func TestMistypedDatabaseEndpointThenReachablePlansMigrationOnlyOnceReachable(t *testing.T) {
+	r, cfg, c := readyStack(t)
+	receipts := stampJobReceipts(t, c, cfg.Namespace)
+	const typo, replacement = "replacment-db.example.test", "replacement-db.example.test"
+	unreachableDatabase(r, typo)
+
+	cfg.Spec.Database.Host = typo
+	cfg.Generation++
+	workloads := workloadSnapshot(t, c, cfg.Namespace)
+	for pass := range 3 {
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		if cfg.Status.Upgrade.Operation != nil {
+			t.Fatalf("pass %d: an unreachable endpoint planned %s", pass, cfg.Status.Upgrade.Operation.Stage)
+		}
+	}
+	if !reflect.DeepEqual(workloads, workloadSnapshot(t, c, cfg.Namespace)) {
+		t.Fatal("the held endpoint change wrote a workload")
+	}
+
+	cfg.Spec.Database.Host = replacement
+	cfg.Generation++
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("the corrected, reachable endpoint must plan the migration, got %+v", op)
+	}
+	driveLifecycle(t, r, cfg, c, "", func() bool { return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil })
+	for _, name := range receipts {
+		if isOriginalReceipt(t, c, cfg.Namespace, name) {
+			t.Fatalf("migration Job %s was not recreated", name)
+		}
+	}
+}
+
+// COST-8548: an image change combined with an unreachable endpoint holds
+// EVERYTHING: the serving revision keeps its images and replicas, no operation is
+// planned, and the whole change is planned once the endpoint is reachable.
+func TestImageChangeWithUnreachableDatabaseEndpointHoldsUntilReachable(t *testing.T) {
+	r, cfg, c := readyStack(t)
+	const unreachableHost = "unreachable-db.example.test"
+	unreachableDatabase(r, unreachableHost)
+	api := func() *appsv1.Deployment {
+		d := &appsv1.Deployment{}
+		if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	servingImage := api().Spec.Template.Spec.Containers[0].Image
+
+	cfg.Spec.CostManagement.API.Image.Tag = "v2"
+	cfg.Spec.Database.Host = unreachableHost
+	cfg.Generation++
+	workloads := workloadSnapshot(t, c, cfg.Namespace)
+	for range 3 {
+		if _, err := r.reconcile(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfg.Status.Upgrade.Operation != nil {
+		t.Fatalf("an unreachable endpoint must hold the whole change, planned %s", cfg.Status.Upgrade.Operation.Stage)
+	}
+	if !reflect.DeepEqual(workloads, workloadSnapshot(t, c, cfg.Namespace)) || api().Spec.Template.Spec.Containers[0].Image != servingImage {
+		t.Fatal("the held change touched the serving revision")
+	}
+	database := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionDatabaseReady)
+	if database == nil || database.Status != metav1.ConditionFalse || database.Reason != reasonDatabaseUnreachable {
+		t.Fatalf("DatabaseReady = %+v, want False/DatabaseUnreachable", database)
+	}
+
+	cfg.Spec.Database.Host = "reachable-db.example.test"
+	cfg.Generation++
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	op := cfg.Status.Upgrade.Operation
+	if op == nil || op.Stage != cost.UpgradeStageQuiescing || op.Target.Images["koku"] == cfg.Status.Upgrade.Installed.Images["koku"] {
+		t.Fatalf("once reachable, the held image change must be planned together with the migration: %+v", op)
+	}
+}
+
+// The gate probes only when the endpoint differs from the installed one: an
+// image-only change must not touch the database probe at all.
+func TestDatabaseProbeRunsOnlyWhenEndpointDiffersFromInstalled(t *testing.T) {
+	r, cfg, c := readyStack(t)
+	probed := 0
+	r.dependencyProbe = func(addr string, _ time.Duration) error {
+		if strings.HasPrefix(addr, cfg.Spec.Database.Host+":") {
+			probed++
+		}
+		return nil
+	}
+	before := probed
+	// Steady state with the installed endpoint: the gate is not involved, only the
+	// ordinary validation probe runs once per pass.
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	steady := probed - before
+	cfg.Spec.CostManagement.API.Image.Tag = "v2"
+	cfg.Generation++
+	before = probed
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if probed != before {
+		t.Fatalf("an image-only change probed the unchanged database %d times (steady pass probes %d)", probed-before, steady)
+	}
+	if cfg.Status.Upgrade.Operation == nil {
+		t.Fatal("the image change must still plan an operation")
+	}
+	_ = c
+}
+
+// A flapping endpoint: the gate's probe fails and the validation stage's own
+// probe would succeed. The gate replays its verdict to validation, so the stack
+// pass cannot apply the unplanned change in between.
+func TestHeldDatabaseEndpointVerdictIsReplayedToValidation(t *testing.T) {
+	r, cfg, c := readyStack(t)
+	const flapping = "flapping-db.example.test"
+	calls := 0
+	r.dependencyProbe = func(addr string, _ time.Duration) error {
+		if strings.HasPrefix(addr, flapping+":") {
+			calls++
+			if calls == 1 {
+				return errors.New("connection refused")
+			}
+		}
+		return nil
+	}
+	cfg.Spec.Database.Host = flapping
+	cfg.Generation++
+	workloads := workloadSnapshot(t, c, cfg.Namespace)
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("the held pass probed the endpoint %d times, want the gate's single probe", calls)
+	}
+	if cfg.Status.Upgrade.Operation != nil || !reflect.DeepEqual(workloads, workloadSnapshot(t, c, cfg.Namespace)) {
+		t.Fatal("a flapping endpoint let the held pass plan or apply the change")
+	}
+	database := apimeta.FindStatusCondition(cfg.Status.Conditions, cost.ConditionDatabaseReady)
+	if database == nil || database.Reason != reasonDatabaseUnreachable {
+		t.Fatalf("DatabaseReady = %+v, want DatabaseUnreachable", database)
+	}
+	if r.dependencyProbe == nil {
+		t.Fatal("the reconciler's probe must be restored after the held pass")
+	}
+	// The next pass sees the endpoint reachable and plans the migration.
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != cost.UpgradeStageQuiescing {
+		t.Fatalf("a reachable endpoint must plan the migration, got %+v", op)
 	}
 }
 
@@ -1760,55 +2059,6 @@ func TestDeletedMigrationReceiptPlansQuiescedReplay(t *testing.T) {
 	}
 	if cfg.Status.Upgrade.Installed.ID != installed {
 		t.Fatal("a receipt replay must not change the installed application revision")
-	}
-}
-
-// COST-8548: after the database host/port left the migration identity, a CR
-// that still stores the old-style identity sees one quiesced operation (the
-// stored Installed.Migrations differ from the freshly computed ones). The live
-// Job is compared by its own execution identity, which matches, so the existing
-// completed Job is accepted and NOT recreated: the one-time effect is a
-// maintenance window, not a migration re-run.
-func TestStaleStoredMigrationIdentityPlansOperationWithoutRecreatingJobs(t *testing.T) {
-	r, cfg, c := lifecyclePlatform(t)
-	driveLifecycle(t, r, cfg, c, "", func() bool {
-		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Installed != nil && cfg.Status.Upgrade.Operation == nil
-	})
-	receipts := stampJobReceipts(t, c, cfg.Namespace)
-	if len(receipts) == 0 {
-		t.Fatal("precondition: migration receipts must exist")
-	}
-	fresh := cfg.Status.Upgrade.Installed.Migrations
-	stale := map[string]string{}
-	for job := range fresh {
-		stale[job] = "identity-from-a-build-that-hashed-the-database-host"
-	}
-	cfg.Status.Upgrade.Installed = cfg.Status.Upgrade.Installed.DeepCopy()
-	cfg.Status.Upgrade.Installed.Migrations = stale
-
-	if _, err := r.reconcile(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	if op := cfg.Status.Upgrade.Operation; op == nil || op.Stage != cost.UpgradeStageQuiescing {
-		t.Fatalf("a stale stored identity must plan one Quiescing operation, got %+v", op)
-	}
-	driveLifecycle(t, r, cfg, c, "", func() bool {
-		return cfg.Status.Phase == cost.PhaseReady && cfg.Status.Upgrade.Operation == nil
-	})
-	for _, name := range receipts {
-		if !isOriginalReceipt(t, c, cfg.Namespace, name) {
-			t.Fatalf("migration Job %s was recreated; only the stored identity should change", name)
-		}
-	}
-	if !reflect.DeepEqual(cfg.Status.Upgrade.Installed.Migrations, fresh) {
-		t.Fatalf("installed migration identity = %v, want the freshly computed %v", cfg.Status.Upgrade.Installed.Migrations, fresh)
-	}
-	// The identity is now current: no further operation is planned.
-	if _, err := r.reconcile(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Status.Upgrade.Operation != nil {
-		t.Fatal("the one-time identity refresh planned a second operation")
 	}
 }
 

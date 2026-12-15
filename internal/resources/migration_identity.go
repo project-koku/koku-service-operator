@@ -32,32 +32,18 @@ type migrationContainerInput struct {
 
 // migrationRuntimeOnlyEnv lists settings that the Koku migration and rbac-mini
 // seed do not read: object storage, cache, RBAC service wiring, report
-// scheduling, retention, logging and cache tuning, and the database endpoint
-// (host and port). Changing them must not stop every application writer for a
-// no-op migration. Anything not listed still identifies the execution, so
-// unknown or new inputs conservatively rerun.
+// scheduling, retention, logging and cache tuning. Changing them must not stop
+// every application writer for a no-op migration. Anything not listed still
+// identifies the execution, so unknown or new inputs conservatively rerun.
 //
-// Database endpoint decision (COST-8548): the host/port a Job connects to is an
-// infrastructure pointer, exactly like the cache endpoint. It is not
-// a schema input: pointing the CR at another host (a failover, a DNS move, a
-// bundled/external switch, or an unreachable address under test) must never
-// plan a quiesced migration upgrade, and restoring the original host must not
-// leave one dangling. Migrations are idempotent and rerun on an application
-// image, command, seed or database-binding change (database name, user and
-// credential references remain identity inputs), not on a connection move.
-// A database restored from an older snapshot is not re-migrated by editing the
-// host either. The operator-assisted way to replay the migrations is the pause,
-// stop-writers, restore, delete-receipts, resume procedure in
-// docs/design/application-upgrades.md ("Replaying migrations after a snapshot
-// restore"); Retry and ResumePrevious do not act on a Ready CR, which has no
-// upgrade operation.
+// The database host and port are deliberately NOT listed: they identify which
+// database the migration runs against, so pointing the CR at another reachable
+// database replays the migrations (COST-7693, COST-8548). The operator does not
+// plan that replay for an unreachable or mistyped endpoint; that reachability
+// gate lives in the upgrade planner (databaseEndpointHeld in
+// internal/controller/upgrade_lifecycle.go, docs/design/application-upgrades.md
+// "Migration identity"), not here.
 var migrationRuntimeOnlyEnv = map[string]bool{
-	// Koku (DATABASE_SERVICE_*) and RBAC (DATABASE_HOST/PORT). DB_HOST/PORT was the
-	// removed ROS migration's alias; no current Job reads it, so it stays listed only
-	// to keep it inert if an alias is ever reintroduced.
-	"DATABASE_SERVICE_HOST": true, "DATABASE_SERVICE_PORT": true,
-	"DATABASE_HOST": true, "DATABASE_PORT": true,
-	"DB_HOST": true, "DB_PORT": true,
 	"S3_ENDPOINT": true, "S3_REGION": true, "S3_ACCESS_KEY": true, "S3_SECRET": true,
 	"REQUESTED_BUCKET":  true,
 	"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_CONFIG_FILE": true,
@@ -82,13 +68,13 @@ type migrationVolumeInput struct {
 }
 
 // MigrationExecutionID fingerprints the migration image, command, database
-// bindings (name and credential references, not the host/port endpoint), and seed revision. It can also identify legacy Jobs that predate
+// connection references, and seed revision. It can also identify legacy Jobs that predate
 // the annotation. The live Pod template is authoritative, not a copied receipt.
 //
 // Init-container images, resource sizing, retry budgets, and scheduling do not
 // identify schema execution: changing the operator's wait-for image must not
 // rerun a completed migration, nor may runtime-only settings listed in
-// migrationRuntimeOnlyEnv (including the database host and port). Referenced Secret/ConfigMap contents are not read;
+// migrationRuntimeOnlyEnv. Referenced Secret/ConfigMap contents are not read;
 // mounted migration input changes must carry an explicit seed/script revision.
 func MigrationExecutionID(job *batchv1.Job) string {
 	input := struct {
