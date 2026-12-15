@@ -200,6 +200,7 @@ static_resources:
                     headers:remove("x-auth-request-preferred-username")
                     headers:remove("x-auth-request-email")
                     headers:remove("x-forwarded-email")
+                    headers:remove("x-auth-request-org-admin")
                   end
           - name: envoy.filters.http.oauth2
             typed_config:
@@ -268,6 +269,7 @@ __AUDIENCES__                  remote_jwks:
                       seconds: 300
                     async_fetch: {}
                   forward: true
+                  payload_in_metadata: keycloak
                   claim_to_headers:
                   - header_name: x-auth-request-preferred-username
                     claim_name: preferred_username
@@ -280,6 +282,27 @@ __AUDIENCES__                  remote_jwks:
                   prefix: "/"
                 requires:
                   provider_name: keycloak
+          # /api/me reports is_org_admin from the org-admin realm role, the
+          # same rule the gateway uses for the identity header.
+          - name: org-admin-header
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+              default_source_code:
+                inline_string: |
+                  local function is_org_admin(handle)
+                    local jwt = handle:streamInfo():dynamicMetadata():get("envoy.filters.http.jwt_authn")
+                    local payload = jwt and jwt["keycloak"]
+                    local realm_access = payload and payload["realm_access"]
+                    local roles = realm_access and realm_access["roles"]
+                    if type(roles) ~= "table" then return false end
+                    for _, role in ipairs(roles) do
+                      if role == "org-admin" then return true end
+                    end
+                    return false
+                  end
+                  function envoy_on_request(handle)
+                    handle:headers():replace("x-auth-request-org-admin", is_org_admin(handle) and "true" or "false")
+                  end
           - name: envoy.filters.http.router
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router

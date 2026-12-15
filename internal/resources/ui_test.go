@@ -348,6 +348,16 @@ func TestUINginxConfigMap(t *testing.T) {
 	if !strings.Contains(nginx, "$http_x_auth_request_preferred_username") || !strings.Contains(nginx, "$http_x_forwarded_email") {
 		t.Error("nginx /api/me must read the identity headers set by the auth sidecar")
 	}
+	for _, want := range []string{
+		"set $is_org_admin false;",
+		`if ($http_x_auth_request_org_admin = "true")`,
+		"set $is_org_admin true;",
+		`\"is_org_admin\":$is_org_admin}`,
+	} {
+		if !strings.Contains(nginx, want) {
+			t.Errorf("nginx /api/me missing %q", want)
+		}
+	}
 	if strings.Contains(nginx, "/logout") || strings.Contains(nginx, "/oauth2/") {
 		t.Error("nginx must not handle /logout or /oauth2/*: the auth sidecar intercepts them")
 	}

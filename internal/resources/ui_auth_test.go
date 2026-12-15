@@ -58,9 +58,10 @@ func TestUIAuthFilterOrder(t *testing.T) {
 	for _, f := range filters {
 		got = append(got, yamlWalk(f, "name").(string))
 	}
-	want := []string{"envoy.filters.http.lua", "envoy.filters.http.oauth2", "envoy.filters.http.jwt_authn", "envoy.filters.http.router"}
+	want := []string{"envoy.filters.http.lua", "envoy.filters.http.oauth2", "envoy.filters.http.jwt_authn",
+		"org-admin-header", "envoy.filters.http.router"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("filter order = %v, want %v (strip forged headers, then login, then validate)", got, want)
+		t.Errorf("filter order = %v, want %v (strip forged headers, login, validate, then derive org admin)", got, want)
 	}
 }
 
@@ -246,5 +247,31 @@ func TestUIAuthConfigMapSDS(t *testing.T) {
 	}
 	if cm.Data["envoy.yaml"] != UIAuthYAML(cfg, testUIClientID) {
 		t.Error("envoy.yaml must be the rendered sidecar config")
+	}
+}
+
+// The UI's /api/me reports is_org_admin; the RBAC UI shows org-admin-only
+// pages from it. The sidecar derives it from the validated token's org-admin
+// realm role (as the gateway does) and never trusts a client-supplied value.
+func TestUIAuthOrgAdminHeader(t *testing.T) {
+	doc := parseUIAuth(t, UIAuthYAML(uiTestCfg(), testUIClientID))
+	jwt := uiAuthFilter(t, doc, "envoy.filters.http.jwt_authn")
+	if got := yamlWalk(jwt, "providers", "keycloak", "payload_in_metadata"); got != "keycloak" {
+		t.Errorf("payload_in_metadata = %v, want keycloak", got)
+	}
+	strip := yamlWalk(uiAuthFilter(t, doc, "envoy.filters.http.lua"), "default_source_code", "inline_string").(string)
+	if !strings.Contains(strip, `remove("x-auth-request-org-admin")`) {
+		t.Error("the strip filter must remove a client-supplied x-auth-request-org-admin")
+	}
+	lua := yamlWalk(uiAuthFilter(t, doc, "org-admin-header"), "default_source_code", "inline_string").(string)
+	for _, want := range []string{
+		`dynamicMetadata():get("envoy.filters.http.jwt_authn")`,
+		`jwt["keycloak"]`,
+		`role == "org-admin"`,
+		`replace("x-auth-request-org-admin", is_org_admin(handle) and "true" or "false")`,
+	} {
+		if !strings.Contains(lua, want) {
+			t.Errorf("org-admin filter missing %q", want)
+		}
 	}
 }

@@ -87,7 +87,11 @@ func UINginxConfigMap(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.Con
 
 	nginx := fmt.Sprintf(`location /api/me {
   default_type application/json;
-  return 200 "{\"username\":\"$http_x_auth_request_preferred_username\", \"email\":\"$http_x_forwarded_email\"}";
+  set $is_org_admin false;
+  if ($http_x_auth_request_org_admin = "true") {
+    set $is_org_admin true;
+  }
+  return 200 "{\"username\":\"$http_x_auth_request_preferred_username\", \"email\":\"$http_x_forwarded_email\", \"is_org_admin\":$is_org_admin}";
 }
 
 location /api/ {
