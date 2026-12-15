@@ -113,6 +113,19 @@ location / {
   add_header Referrer-Policy "strict-origin-when-cross-origin";
 }
 
+# The app shell must be revalidated on every load: a cached copy never reaches
+# the auth sidecar, so a browser without a valid session would loop through
+# /api/me (401) and the sign-out instead of being sent to the Keycloak login.
+# Every try_files fallback above and below ends here. add_header in this
+# location replaces the inherited headers, so they are repeated.
+location = /index.html {
+  root /opt/app-root/src/onprem;
+  add_header Cache-Control "no-cache" always;
+  add_header X-Frame-Options "SAMEORIGIN";
+  add_header X-Content-Type-Options "nosniff";
+  add_header Referrer-Policy "strict-origin-when-cross-origin";
+}
+
 location /costManagement/ {
   alias /opt/app-root/src/costManagement/;
   try_files $uri $uri/ /index.html;

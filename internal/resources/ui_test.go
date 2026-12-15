@@ -358,6 +358,21 @@ func TestUINginxConfigMap(t *testing.T) {
 			t.Errorf("nginx /api/me missing %q", want)
 		}
 	}
+	// The app shell is revalidated on every load, with the security headers
+	// repeated (add_header in a location replaces the inherited ones).
+	shell := nginx[strings.Index(nginx, "location = /index.html {"):]
+	shell = shell[:strings.Index(shell, "}")]
+	for _, want := range []string{
+		`add_header Cache-Control "no-cache" always;`,
+		`add_header X-Frame-Options "SAMEORIGIN";`,
+		`add_header X-Content-Type-Options "nosniff";`,
+		`add_header Referrer-Policy "strict-origin-when-cross-origin";`,
+		"root /opt/app-root/src/onprem;",
+	} {
+		if !strings.Contains(shell, want) {
+			t.Errorf("index.html location missing %q:\n%s", want, shell)
+		}
+	}
 	if strings.Contains(nginx, "/logout") || strings.Contains(nginx, "/oauth2/") {
 		t.Error("nginx must not handle /logout or /oauth2/*: the auth sidecar intercepts them")
 	}

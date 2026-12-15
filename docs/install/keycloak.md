@@ -371,6 +371,7 @@ spec:
 | Login fails at `/oauth2/callback`; auth-proxy logs show `CERTIFICATE_VERIFY_FAILED` | Set `tls.caCertSecretName` to ingress CA when `issuerURL` is a Route |
 | Login redirect fails after UI loads | Redirect URI in Keycloak must match `https://{cr}-ui-{ns}.{domain}/oauth2/callback` |
 | Logout stops on a Keycloak error page instead of returning to the UI | Add `https://{cr}-ui-{ns}.{domain}/*` to the UI client's **Valid post logout redirect URIs** |
+| After an upgrade, the browser loops between the UI and `/logout`, or shows **Error loading component** | Reload once without the cache (or clear the site data). The UI served by older operator versions could stay in the browser cache without a session; the current UI asks the browser to revalidate it |
 
 ## Authorization
 
@@ -388,6 +389,14 @@ OpenShift service CA) in addition to the system trust store when
 `insecureSkipVerify`.
 
 ## Upgrade note
+
+The UI auth-proxy is Envoy, which ends the Keycloak session on logout. A UI
+client created for older operator versions (oauth2-proxy) usually has no
+**Valid post logout redirect URIs**, or `+`, which allows only the
+`/oauth2/callback` redirect URI. Keycloak then rejects every logout from the
+UI. Before or during the upgrade, add `https://{cr-name}-ui-{namespace}.{apps-domain}/*`
+to that field (attribute `post.logout.redirect.uris`). `scripts/deploy-rhbk.sh`
+does this for an existing realm, and keeps any other entries.
 
 `spec.auth.keycloak.namespace` is removed. If a live CR still sets that field,
 delete it before upgrading the CRD.
