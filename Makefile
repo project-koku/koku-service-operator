@@ -121,6 +121,7 @@ test-scripts: yq ## Run no-cluster script tests (pre-prod demos, deploy-test-ope
 	./scripts/ci/e2e_test.sh
 	./scripts/pytest_markexpr_test.sh
 	./scripts/deploy-rhbk_test.sh
+	./scripts/deploy-s4-test_test.sh
 	./scripts/perf-testing_test.sh
 
 # Statement coverage across internal/controller + internal/resources (coverpkg),
