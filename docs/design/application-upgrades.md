@@ -79,27 +79,56 @@ Target shared configuration is applied after quiescence.
 Koku and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
-Migration identity includes image, command, database bindings (name and credential
-references) / input references and seed revision. Runtime-only settings (object storage,
-cache, the **database host and port**, schedules, retention, logging) and
+Migration identity includes image, command, database endpoint (host and port) and
+bindings (name and credential references) / input references and seed revision.
+Runtime-only settings (object storage, cache, schedules, retention, logging) and
 helper-image changes do not invalidate successful migrations; they roll out without
 maintenance. Unknown environment inputs still count.
 
 ### Migration identity
 
-The database host and port (`DATABASE_SERVICE_HOST/PORT`, `DATABASE_HOST/PORT`,
-`DB_HOST/PORT`) are infrastructure pointers, not schema inputs (COST-8548; see
-`migrationRuntimeOnlyEnv` in `internal/resources/migration_identity.go`). Editing
-them — a failover, a DNS move, or an unreachable address
-under test — must not plan a quiesced migration upgrade, and restoring the original
-host must not leave one dangling. A change that points the database elsewhere is
-reported by the ordinary dependency gate (`DatabaseReady=False`/`DatabaseUnreachable`,
-`Available=False`/`DependencyNotReady`) on the still-serving revision; it does not
-stop `koku-api`. Migrations are idempotent and rerun on an application image,
-command, seed or database-binding change, never on a connection move.
+The database host and port (`DATABASE_SERVICE_HOST/PORT` for Koku,
+`DATABASE_HOST/PORT` for RBAC) **are** migration inputs: they identify which database
+the migrations run against (COST-7693 design). Pointing the CR at a different database
+therefore replays the idempotent migrations there. A changed endpoint is handled by a
+**reachability gate** in the upgrade planner (`databaseEndpointHeld` in
+`internal/controller/upgrade_lifecycle.go`) that runs before any operation is planned
+and before any child write:
 
-Consequence: a database restored from an older snapshot is **not** re-migrated by
-repointing the CR at it, and the recovery actions below cannot repair that state.
+| Requested endpoint | Result | Pinned by |
+|---|---|---|
+| Same as the installed revision's (host and effective port) | No probe, no gate; ordinary planning | `TestDatabaseProbeRunsOnlyWhenEndpointDiffersFromInstalled` |
+| Different and **unreachable** (mistyped, down) | **No operation is planned.** The ordinary stack pass reports `DatabaseReady=False`/`DatabaseUnreachable`, `Available=False`/`DependencyNotReady`, `Degraded=True`/`DependencyUnreachable`, stops before the migration gate and applies no workload, so `koku-api` keeps serving. The gate requeues. | `TestDatabaseEndpointChangeDoesNotPlanUpgrade`, `TestHeldDatabaseEndpointVerdictIsReplayedToValidation` |
+| Different and **reachable** (new empty database, restored snapshot, failover) | One quiesced migration is planned as for an image change: `Quiescing`, `SchemaUpToDate=False`/`MigrationPending`, applications drained, Jobs recreated against the **new** host, rollout, Ready. One brief drain is the accepted cost of schema correctness. | `TestReachableDatabaseEndpointChangePlansQuiescedMigration` |
+
+Restoring the original host after an unreachable edit returns straight to Ready with
+nothing dangling: the target identity equals the installed one again
+(`TestDatabaseEndpointChangeDoesNotPlanUpgrade`). A mistyped host that is later
+corrected to the real replacement plans the migration only once it is reachable
+(`TestMistypedDatabaseEndpointThenReachablePlansMigrationOnlyOnceReachable`).
+
+How the gate decides:
+
+- The installed endpoint is read from `status.upgrade.installed.spec` (the spec of the
+  last Ready revision, i.e. what the stack serves), not from the live migration Jobs, so
+  a deleted receipt is never mistaken for an endpoint change. An unreadable installed
+  spec fails open (the planner behaves as without the gate).
+- The probe is the validation stage's (`probeTCP`, `validationTimeout`, host and port
+  with the same 5432 default). Its verdict is replayed to validation for that pass, so a
+  flapping endpoint cannot pass a second probe and let the stack apply an unplanned
+  change.
+- An image change combined with an unreachable endpoint holds **everything** (images,
+  replicas) until the endpoint is reachable; both are then planned together
+  (`TestImageChangeWithUnreachableDatabaseEndpointHoldsUntilReachable`).
+- It does not touch a saved operation (`advanceFrozenUpgrade`, recovery, rollback), the
+  first-install and legacy-baseline paths (there is no installed endpoint to compare), or
+  a target rejected by `ValidateTransition` (rejected before the gate).
+
+**Not detected:** a database that is restored or recreated **at the same address** keeps
+the same identity, so nothing is replayed. Use the procedure below for that case.
+
+Consequence: a database restored from an older snapshot **at the same address** is not
+re-migrated, and the recovery actions below cannot repair that state.
 `Retry` and `ResumePrevious` act only on an existing upgrade operation in
 `RecoveryRequired` or `RolledBack` that is named by `spec.upgrade.recovery.operationID`
 (`status.upgrade.operation.id`); a Ready CR has no operation, so they do nothing for
@@ -119,15 +148,6 @@ snapshot restore, follow
 Ready-CR procedure when no operation is active, or its held-operation branch (an
 operation-bound `Retry`) when one is.
 
-Operators upgrading from a build that still hashed the host see **one quiesced
-maintenance operation**, not a guaranteed migration re-run. The stored migration
-identity differs from the freshly computed one, so one operation is planned (writers
-briefly stopped, receipts re-verified). Each live Job is compared by its own execution
-identity, which ignores the host, so an unchanged completed Job is accepted and is
-**not** recreated
-(`TestStaleStoredMigrationIdentityPlansOperationWithoutRecreatingJobs`). Jobs are
-recreated only when an execution input really changed (image, command, seed or
-database binding) or the receipt is missing, failed or incomplete.
 Mounted migration input changes require a script/seed revision.
 If a replacement operator changes those execution inputs during a saved
 operation, execution stops before target ConfigMaps or Jobs are changed. The

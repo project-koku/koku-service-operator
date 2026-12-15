@@ -138,17 +138,22 @@ While unreachable, OP-E2E-007/008 also assert top-level conditions:
 (`DependencyUnreachable`). Both are restored in each spec's `defer`, which then
 waits for `Available=True`, `Phase=Ready` **and** no `status.upgrade.operation`.
 
-**Database host is not a migration input (COST-8548).** The migration execution
-identity (`resources.MigrationExecutionID`) ignores the database host and port
-(`DATABASE_SERVICE_HOST/PORT`, `DATABASE_HOST/PORT`, `DB_HOST/PORT`), exactly like the
-cache and S3 endpoints. So the 007 injection (an unreachable external host) is a pure dependency failure: **no upgrade operation is planned, `koku-api`
-keeps serving, and restoring the spec returns to Ready with no recovery request.**
-Before this decision the host change re-planned a quiesced migration against the
-unreachable database, left `koku-api` at 0 replicas in `Migrating`/`UpgradeRetrying`
-even after the host was restored, and made 008 (and 002/003) fail by cascade. 007
-and 008 now both assert the absence of an operation, which guards the decision on a
-live cluster. A database *binding* change (name, user, credential Secret) or an
-image change still replays migrations. Rationale and risk:
+**Unreachable database endpoint is held by a planner gate (COST-8548).** The database
+host and port are migration inputs (`resources.MigrationExecutionID` includes
+`DATABASE_SERVICE_HOST/PORT`, `DATABASE_HOST/PORT`), so a change to a *reachable*
+database replays the migrations. Before planning, the upgrade planner probes a changed
+endpoint with the validation stage's TCP probe. The 007 injection (an unreachable
+external host) is therefore held: **no upgrade operation is planned, `koku-api` keeps
+serving, and restoring the spec returns to Ready with no recovery request** (the target
+identity equals the installed one again). Without the gate the host change planned a
+quiesced migration against the unreachable database, left `koku-api` at 0 replicas in
+`Migrating`/`UpgradeRetrying` even after the host was restored, and made 008 (and
+002/003) fail by cascade. 007 asserts the absence of an operation, which guards the gate
+on a live cluster; the cache host (008) is runtime-only for the identity, so it never
+plans one. A reachable replacement database (a quiesced migration) is deliberately not a
+live spec; it is covered by `TestReachableDatabaseEndpointChangePlansQuiescedMigration`.
+A database *binding* change (name, user, credential Secret) or an image change also
+replays migrations. Design and tables:
 [application-upgrades.md](../design/application-upgrades.md#migration-identity).
 
 ### Notes on migration tests (005/005b/006)

@@ -39,7 +39,8 @@ Both actions need an existing operation in `RecoveryRequired` or `RolledBack` an
 ID; a Ready CR without `status.upgrade.operation` ignores them. `Retry` is not a
 guaranteed migration replay: an image-only `Retry` skips writer exclusion and Jobs, and
 any other `Retry` drains the applications but recreates only failed, missing or changed
-Jobs. To replay migrations after restoring a snapshot, follow
+Jobs. To replay migrations after restoring a snapshot at the same database address
+(a different reachable address replays them by itself), follow
 [Replaying migrations after a snapshot restore](../design/application-upgrades.md#replaying-migrations-after-a-snapshot-restore-operator-assisted)
 (pause, wait for a fresh `Paused=True`, stop writers, restore, delete receipts, resume). That
 procedure covers a Ready CR with no operation; for a held operation it adds an
