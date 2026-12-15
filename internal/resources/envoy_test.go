@@ -205,6 +205,39 @@ func TestEnvoyLuaFilterExactJWTClaims(t *testing.T) {
 	}
 }
 
+// The reporting identity path is a privilege boundary: a token marked by the
+// rh_service_account mapper must become a ServiceAccount carrying its client,
+// issuer and subject, and must never fall back to the User path, where a
+// realm org-admin role would grant org-admin.
+func TestEnvoyLuaFilterReportingIdentity(t *testing.T) {
+	for _, want := range []string{
+		`jwt_data["rh_service_account"]`,
+		`if machine ~= nil then`,
+		`if machine == true then`,
+		`"Unauthorized: Invalid reporting identity claims"`,
+		`"type":"ServiceAccount","service_account":{"username":"%s","client_id":"%s","issuer":"%s","subject":"%s"}`,
+		`local client_id = jwt_data["azp"]`,
+		`local issuer = jwt_data["iss"]`,
+		`local subject = jwt_data["sub"]`,
+	} {
+		if !strings.Contains(envoyLuaFilter, want) {
+			t.Errorf("envoyLuaFilter missing %s", want)
+		}
+	}
+	reporting := envoyLuaFilter[strings.Index(envoyLuaFilter, "local function build_reporting_identity"):strings.Index(envoyLuaFilter, "local function build_xrhid_json")]
+	if strings.Contains(reporting, "has_realm_role") || strings.Contains(reporting, "is_org_admin") {
+		t.Error("the reporting identity must not carry realm roles or org-admin")
+	}
+	marked := envoyLuaFilter[strings.Index(envoyLuaFilter, "if machine ~= nil then"):strings.Index(envoyLuaFilter, "    else\n      local username")]
+	if strings.Contains(marked, "build_xrhid_json") {
+		t.Error("a marked token must not fall back to the User identity")
+	}
+	// Control characters are escaped as \u00XX so no claim can end its JSON string.
+	if !strings.Contains(envoyLuaFilter, `'[%z\1-\31\\"]'`) {
+		t.Error("escape_json must escape quotes, backslashes and control characters")
+	}
+}
+
 func TestEnvoyYAMLContainsIssuerAudiencesAndServiceClusters(t *testing.T) {
 	cfg := testCfg()
 	yaml := EnvoyYAML(cfg)

@@ -60,6 +60,8 @@ const (
 	reasonOAuthSecretMissing    = "OAuthClientSecretMissing"
 	reasonOAuthSecretInvalid    = "OAuthClientSecretInvalid"
 	reasonRouteNotAdmitted      = "RouteNotAdmitted"
+	reasonWaitingForGateway     = "WaitingForGateway"
+	reasonClusterDomainPending  = "ClusterDomainPending"
 	reasonDeploymentNotReady    = "DeploymentNotReady"
 	reasonDeploymentReady       = "DeploymentReady"
 	reasonReconcileError        = "ReconcileError"
@@ -71,6 +73,7 @@ const (
 	msgWaitingForComponents     = "core services ready; waiting for workers and edge"
 	msgWaitingForUI             = "waiting for UI Deployment"
 	msgUIAvailable              = "UI Deployment is ready"
+	msgWaitingForGateway        = "waiting for Envoy gateway Deployment"
 )
 
 type CostManagementServiceConfigReconciler struct {
@@ -402,7 +405,17 @@ func (r *CostManagementServiceConfigReconciler) reconcileStack(ctx context.Conte
 	r.completeProgressing(cfg, priorProgressing)
 	// Periodic drift correction: re-apply all desired state every 5 minutes so
 	// manual edits to managed resources are reverted without waiting for an event.
-	return ctrl.Result{RequeueAfter: requeueDrift}, nil
+	return ctrl.Result{RequeueAfter: bootstrapRetryRequeue(cfg)}, nil
+}
+
+// bootstrapRetryRequeue shortens the drift interval while the reporting-client
+// bootstrap Job could not be reconciled. That error does not stop the pass, so
+// its retry comes from the requeue of the completed pass.
+func bootstrapRetryRequeue(cfg *costv1alpha1.CostManagementServiceConfig) time.Duration {
+	if rbac := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady); rbac != nil && rbac.Reason == reasonReportingClientBootstrapError {
+		return requeueSlow
+	}
+	return requeueDrift
 }
 
 // markReady publishes the success state at the end of a full pipeline pass.
@@ -694,8 +707,29 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		r.setCondition(cfg, costv1alpha1.ConditionAvailable, metav1.ConditionFalse, reasonWaitingForRBAC, msgWaitingForRBACAPI)
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
-	r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionTrue, reasonRBACAvailable, "")
 
+	// Reporting-client bootstrap runs beside the rollout and never blocks it:
+	// a running Job does not requeue the pass, because a requeue would stop
+	// the later phases. The controller owns the Job, so its completion or
+	// failure triggers the next reconcile.
+	// Errors maintaining the Job are reported the same way and retried by
+	// bootstrapRetryRequeue at the end of the pass.
+	bootstrap, err := r.reconcileRBACBootstrap(ctx, cfg)
+	if err != nil {
+		msg := fmt.Sprintf("Reporting-client bootstrap could not be reconciled and will be retried: %v", err)
+		log.FromContext(ctx).Error(err, "reporting-client bootstrap")
+		if prev := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady); prev == nil || prev.Reason != reasonReportingClientBootstrapError {
+			r.Recorder.Event(cfg, corev1.EventTypeWarning, reasonReportingClientBootstrapError, msg)
+		}
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionFalse, reasonReportingClientBootstrapError, msg)
+	} else if bootstrap.Failure != "" {
+		if bootstrap.NewFailure {
+			r.Recorder.Event(cfg, corev1.EventTypeWarning, reasonReportingClientBootstrapFailed, bootstrap.Failure)
+		}
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionFalse, reasonReportingClientBootstrapFailed, bootstrap.Failure)
+	} else {
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionTrue, reasonRBACAvailable, "")
+	}
 	return r.waitForCoreServiceReadiness(ctx, cfg)
 }
 
@@ -825,19 +859,23 @@ func (r *CostManagementServiceConfigReconciler) reconcileEdge(ctx context.Contex
 		return Result{}, err
 	}
 
-	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameEnvoy(cfg))
-	if err != nil {
-		return Result{}, err
+	// The Envoy gateway Deployment gates Available like the core services:
+	// notReadyWait starts the 5-minute DeploymentNotReady clock (COST-8570).
+	gatewayWaits := []deploymentWait{
+		{resources.NameEnvoy(cfg), reasonWaitingForGateway, msgWaitingForGateway, "Envoy gateway"},
 	}
-	if !ready {
+	gatewayResult, gatewayErr := r.waitForDeployments(ctx, cfg, gatewayWaits)
+	if gatewayErr != nil {
+		return Result{}, gatewayErr
+	}
+	if !gatewayResult.IsZero() {
 		r.setCondition(cfg, costv1alpha1.ConditionGatewayReady, metav1.ConditionFalse,
-			"WaitingForGateway", "waiting for Envoy gateway Deployment")
-		return Result{RequeueAfter: requeueSlow}, nil
+			reasonWaitingForGateway, msgWaitingForGateway)
+		return gatewayResult, nil
 	}
 
 	if route == nil {
-		r.setCondition(cfg, costv1alpha1.ConditionGatewayReady, metav1.ConditionFalse,
-			"ClusterDomainPending", "Envoy gateway ready; API Route deferred until cluster domain is available")
+		r.gatewayBlocked(cfg, reasonClusterDomainPending, "Envoy gateway ready; API Route deferred until cluster domain is available")
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
 
@@ -846,8 +884,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileEdge(ctx context.Contex
 		return Result{}, fmt.Errorf("get gateway route %s: %w", route.GetName(), err)
 	}
 	if !routeAdmitted(live) {
-		r.setCondition(cfg, costv1alpha1.ConditionGatewayReady, metav1.ConditionFalse,
-			reasonRouteNotAdmitted, "waiting for API Route admission")
+		r.gatewayBlocked(cfg, reasonRouteNotAdmitted, "waiting for API Route admission")
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
 
@@ -966,6 +1003,17 @@ func (r *CostManagementServiceConfigReconciler) reconcileUI(ctx context.Context,
 // survive it.
 func (r *CostManagementServiceConfigReconciler) uiBlocked(cfg *costv1alpha1.CostManagementServiceConfig, reason, message string) {
 	r.setCondition(cfg, costv1alpha1.ConditionUIReady, metav1.ConditionFalse, reason, message)
+	r.setCondition(cfg, costv1alpha1.ConditionAvailable, metav1.ConditionFalse, reason, message)
+}
+
+// gatewayBlocked records an edge gate that is not a Deployment wait (cluster
+// domain pending, API Route not admitted) on both GatewayReady and Available.
+// reconcileEdge stops the pass while GatewayReady is False, so a previous
+// Available=True from a Ready pass must not survive it. Configuration gates
+// carry no readiness clock: Available drops but no DeploymentNotReady
+// escalation fires, the same semantics as the UI configuration gates.
+func (r *CostManagementServiceConfigReconciler) gatewayBlocked(cfg *costv1alpha1.CostManagementServiceConfig, reason, message string) {
+	r.setCondition(cfg, costv1alpha1.ConditionGatewayReady, metav1.ConditionFalse, reason, message)
 	r.setCondition(cfg, costv1alpha1.ConditionAvailable, metav1.ConditionFalse, reason, message)
 }
 
@@ -1160,12 +1208,12 @@ type deploymentWait struct {
 	name, reason, message, component string
 }
 
-// holdingWorkerReadinessWait is true when a later phase (UI)
-// already set Available=False for one of its Deployments or for a UI
-// configuration gate. Core must not overwrite that reason or wait clock. Keep
-// this reason list in sync with waitForWorkerReadiness and reconcileUI
-// (docs/review-follow-ups.md #12 if Ingress/Envoy are routed through
-// notReadyWait).
+// holdingWorkerReadinessWait is true when a later phase (edge, UI) already
+// set Available=False for one of its Deployments or for an edge/UI
+// configuration gate. Core must not overwrite that reason or wait clock.
+// Keep this reason list in sync with reconcileEdge and reconcileUI
+// (COST-8570 routed the Envoy Deployment wait and the gateway configuration
+// gates through notReadyWait / gatewayBlocked).
 func holdingWorkerReadinessWait(cfg *costv1alpha1.CostManagementServiceConfig) bool {
 	existing := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	if existing == nil || existing.Status != metav1.ConditionFalse {
@@ -1173,7 +1221,8 @@ func holdingWorkerReadinessWait(cfg *costv1alpha1.CostManagementServiceConfig) b
 	}
 	switch existing.Reason {
 	case reasonWaitingForApplicationRollout, reasonWaitingForUI,
-		reasonOAuthSecretMissing, reasonOAuthSecretInvalid, reasonRouteNotAdmitted, reasonWaitingForOldPods:
+		reasonOAuthSecretMissing, reasonOAuthSecretInvalid, reasonRouteNotAdmitted, reasonWaitingForOldPods,
+		reasonWaitingForGateway, reasonClusterDomainPending:
 		return true
 	default:
 		return false

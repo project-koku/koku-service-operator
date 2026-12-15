@@ -121,8 +121,8 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 .PHONY: test-scripts
-test-scripts: ## Run no-cluster script tests (pre-prod demos, deploy-test-operator).
-	./scripts/demo-preprod_test.sh
+test-scripts: yq ## Run no-cluster script tests (pre-prod demos, deploy-test-operator).
+	YQ="$(YQ)" ./scripts/demo-preprod_test.sh
 	./scripts/deploy-test-operator_test.sh
 	./scripts/ci/e2e_test.sh
 	./scripts/pytest_markexpr_test.sh

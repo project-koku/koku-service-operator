@@ -1731,6 +1731,108 @@ assert_eq "$db3_rc" "1" "credentials present + foreign postgres refuses the wipe
 assert_contains "$db3" "not demo-owned" "refusal names the ownership mismatch"
 rm -rf "$td2"
 
+
+# --- reporting client: listed in the rendered CR when the CRD supports it ---
+tdrc="$(mktemp -d)"
+cat >"${tdrc}/oc-new-crd" <<'EOF'
+#!/bin/bash
+[[ "$1 $2" == "get crd" ]] && { echo -n "array"; exit 0; }
+exit 1
+EOF
+cat >"${tdrc}/oc-old-crd" <<'EOF'
+#!/bin/bash
+[[ "$1 $2" == "get crd" ]] && exit 0
+exit 1
+EOF
+chmod +x "${tdrc}/oc-new-crd" "${tdrc}/oc-old-crd"
+render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "${tdrc}/cr.yaml" \
+  "apps.example.test" "https://kc.apps.example.test" "cost-byoi" "cost-management" >/dev/null
+cp "${tdrc}/cr.yaml" "${tdrc}/cr-orig.yaml"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-old-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_contains "$rc_out" "skipped: the installed CRD has no spec.rbac.reportingClients" "older CRD: reporting client skipped"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "older CRD: CR unchanged"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 0)"
+assert_contains "$rc_out" "skipped: CMMO_TYPED_IDENTITY=0" "typed identity off: reporting client skipped"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "typed identity off: CR unchanged"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_eq "$rc_out" "added cost-management-operator" "supported CRD: reporting client added"
+# Decode the CR as YAML, as the API server does, and check structure and types.
+# make test-scripts passes the pinned bin/yq as YQ; a direct run uses yq on PATH.
+YQ="${YQ:-yq}"
+command -v "$YQ" >/dev/null 2>&1 || { echo "FAIL: yq is required to decode the rendered CR (run make test-scripts or set YQ)" >&2; fail=1; }
+rbac_json() {
+  "$YQ" -o=json '.spec.rbac' "$1" | python3 -c '
+import json, sys
+rbac = json.load(sys.stdin)
+print(json.dumps({"reportingClients": rbac.get("reportingClients"), "apiReplicas": rbac.get("api", {}).get("replicas")}, sort_keys=True))'
+}
+assert_eq "$(rbac_json "${tdrc}/cr.yaml")" \
+  '{"apiReplicas": 1, "reportingClients": [{"accountNumber": "7890123", "clientId": "cost-management-operator", "orgId": "1234567"}]}' \
+  "reporting client sits under spec.rbac as strings; spec.rbac.api kept"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_contains "$rc_out" "skipped: the CR already lists reporting clients" "second run is a no-op"
+assert_eq "$(grep -c "clientId:" "${tdrc}/cr.yaml")" "1" "second run adds no duplicate"
+
+cp "${tdrc}/cr-orig.yaml" "${tdrc}/cr.yaml"
+add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" 12345 1234567 7890123 1 >/dev/null
+assert_eq "$(rbac_json "${tdrc}/cr.yaml")" \
+  '{"apiReplicas": 1, "reportingClients": [{"accountNumber": "7890123", "clientId": "12345", "orgId": "1234567"}]}' \
+  "numeric-looking client ID stays a string"
+
+cp "${tdrc}/cr-orig.yaml" "${tdrc}/cr.yaml"
+rc_bad_rc=0
+add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" 'evil"; x: y' 1234567 7890123 1 >/dev/null 2>&1 || rc_bad_rc=$?
+assert_eq "$rc_bad_rc" "1" "client ID outside the CRD pattern is rejected"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "rejected client ID leaves the CR unchanged"
+rm -rf "$tdrc"
+
+# --- reporting client on an applied CR (completing a --source=manual install) ---
+tdlive="$(mktemp -d)"
+cat >"${tdlive}/oc" <<EOF
+#!/bin/bash
+echo "\$*" >>"${tdlive}/calls"
+case "\$1 \$2" in
+  "get crd") [[ -f "${tdlive}/old-crd" ]] || echo -n "array"; exit 0 ;;
+esac
+case "\$*" in
+  *"get cmsc"*) cat "${tdlive}/current" 2>/dev/null; exit 0 ;;
+  *"patch cmsc"*) exit 0 ;;
+esac
+exit 1
+EOF
+chmod +x "${tdlive}/oc"
+live() { ensure_live_reporting_client "${tdlive}/oc" cost-byoi cost-onprem "$@"; }
+patches() { grep -c "patch cmsc" "${tdlive}/calls" 2>/dev/null || true; }
+
+: >"${tdlive}/calls"
+assert_eq "$(live cost-management-operator 1234567 7890123 1)" "added cost-management-operator" "applied CR without clients: client added"
+patch_args="$(grep "patch cmsc" "${tdlive}/calls")"
+assert_contains "$patch_args" "-n cost-byoi patch cmsc cost-onprem --type=merge -p" "merge patch on the applied CR"
+assert_eq "$(sed -n 's/.* -p //p' <<<"$patch_args" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
+  '{"spec": {"rbac": {"reportingClients": [{"accountNumber": "7890123", "clientId": "cost-management-operator", "orgId": "1234567"}]}}}' \
+  "patch lists the client with string fields"
+
+: >"${tdlive}/calls"
+printf '[{"clientId":"other"}]' >"${tdlive}/current"
+assert_eq "$(live cost-management-operator 1234567 7890123 1)" "skipped: the CR already lists reporting clients" "applied CR with clients: unchanged"
+assert_eq "$(patches)" "0" "applied CR with clients: no patch"
+rm -f "${tdlive}/current"
+
+: >"${tdlive}/calls"
+assert_contains "$(live cost-management-operator 1234567 7890123 0)" "skipped: CMMO_TYPED_IDENTITY=0" "typed identity off: applied CR unchanged"
+touch "${tdlive}/old-crd"
+assert_contains "$(live cost-management-operator 1234567 7890123 1)" "skipped: the installed CRD has no spec.rbac.reportingClients" "older CRD: applied CR unchanged"
+rm -f "${tdlive}/old-crd"
+live_bad_rc=0
+live 'evil"; x' 1234567 7890123 1 >/dev/null 2>&1 || live_bad_rc=$?
+assert_eq "$live_bad_rc" "1" "applied CR: client ID outside the CRD pattern is rejected"
+assert_eq "$(patches)" "0" "skipped and rejected cases send no patch"
+rm -rf "$tdlive"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "demo-preprod tests FAILED" >&2
   exit 1
