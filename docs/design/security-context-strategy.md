@@ -148,7 +148,7 @@ func nonRootPodSC() *corev1.PodSecurityContext {
 // No runAsUser — restricted-v2 injects from namespace range
 ```
 
-**Koku containers** (API, Masu, Listener, Celery, migration):
+**Koku containers** (API, Masu, Celery, migration):
 ```go
 // Same as standard BUT readOnlyRootFilesystem: false
 // Reason: Django's settings.py unconditionally instantiates a file log

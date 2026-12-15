@@ -13,7 +13,7 @@
 #
 # Suite Options (run specific test suites):
 #   --auth              Run JWT authentication tests
-#   --infrastructure    Run infrastructure health tests (DB, S3, Kafka)
+#   --infrastructure    Run infrastructure health tests (DB, S3)
 #   --cost-management   Run Cost Management (Koku) pipeline tests
 #   --sources           Run Sources API tests (CRUD, auth, schemas)
 #   --e2e               Run end-to-end tests
@@ -26,7 +26,6 @@
 #   --perf-soak         Run soak/stability tests only
 #   --perf-valkey       Run Valkey eviction correlation tests only
 #   --perf-db           Observe external PostgreSQL during ingestion
-#   --perf-kafka        Run Kafka throughput/scaling tests only
 #   --perf-stress          Run stress ramp + recovery tests only
 #   --perf-stress-ramp     Run stress ramp-to-failure only (PERF-STR-001)
 #   --perf-stress-recovery Run stress backlog recovery only (PERF-STR-002)
@@ -119,7 +118,7 @@ show_help() {
     echo ""
     echo "Available Test Suites:"
     echo "  auth              Keycloak, JWT ingress/backend authentication"
-    echo "  infrastructure    Database, S3, Kafka health checks"
+    echo "  infrastructure    Database and S3 health checks"
     echo "  cost-management   Upload, Koku processing pipeline"
     echo "  sources           Sources API CRUD, authentication, schemas"
     echo "  e2e               Complete end-to-end data flow"
@@ -138,7 +137,6 @@ show_help() {
     echo "  --perf-soak       Run soak/stability tests (PERF-SOAK-*)"
     echo "  --perf-valkey     Run Valkey eviction correlation tests (PERF-VK-*)"
     echo "  --perf-db         Observe external PostgreSQL during ingestion (PERF-DB-003)"
-    echo "  --perf-kafka      Run Kafka throughput/scaling tests (PERF-KAF-*)"
     echo "  --perf-celery     Run Celery worker scaling tests (PERF-CEL-*)"
     echo "  --perf-stress          Run stress ramp + recovery tests (PERF-STR-*)"
     echo "  --perf-stress-ramp     Run stress ramp-to-failure only (PERF-STR-001)"
@@ -175,7 +173,7 @@ check_prerequisites() {
         exit 1
     fi
 
-    # Prow cli: latest ships oc, not kubectl. Kafka/S3 tests still exec kubectl.
+    # Prow cli: latest ships oc, not kubectl. S3 tests still exec kubectl.
     if ! command -v kubectl >/dev/null 2>&1; then
         _kubectl_compat_dir="$(mktemp -d "${TMPDIR:-/tmp}/koku-kubectl-compat.XXXXXX")"
         ln -sf "$(command -v oc)" "${_kubectl_compat_dir}/kubectl"
@@ -319,10 +317,6 @@ main() {
     while [[ $# -gt 0 ]]; do
         case $1 in
             # Suite options
-            --helm)
-                pytest_markers+=("helm")
-                shift
-                ;;
             --auth)
                 pytest_markers+=("auth")
                 shift
@@ -393,12 +387,6 @@ main() {
             --perf-db)
                 # Observe BYOI database behavior during ingestion; no resource patching.
                 pytest_markers+=("performance and database_load")
-                include_ui=false
-                shift
-                ;;
-            --perf-kafka)
-                # Run Kafka throughput/scaling tests (COST-7638)
-                pytest_markers+=("performance and kafka_throughput")
                 include_ui=false
                 shift
                 ;;
@@ -512,9 +500,6 @@ main() {
             compose_args+=(--perf)
             is_perf_test=true
         fi
-        case "$_m" in
-            helm) compose_args+=(--helm) ;;
-        esac
     done
     if [[ -n "$extra_m" ]]; then
         compose_args+=(--extra-m "$extra_m")

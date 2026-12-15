@@ -284,26 +284,6 @@ def collect_disk_usage(namespace: str) -> Dict[str, float]:
                     if used.isdigit():
                         disk["postgresql"] = float(used)
     
-    # Kafka disk usage — use the same broker lookup as collect_queue_depths
-    from .kafka_helpers import get_kafka_broker_pod, get_kafka_namespace
-
-    kafka_namespace = get_kafka_namespace()
-    kafka_pod = get_kafka_broker_pod(kafka_namespace)
-    if kafka_pod:
-        result = run_oc_command([
-            "exec", "-n", kafka_namespace, kafka_pod, "--",
-            "df", "-BG", "/var/lib/kafka/data-0"
-        ], check=False)
-
-        if result.returncode == 0:
-            lines = result.stdout.strip().split("\n")
-            if len(lines) > 1:
-                parts = lines[1].split()
-                if len(parts) >= 3:
-                    used = parts[2].replace("G", "")
-                    if used.isdigit():
-                        disk["kafka"] = float(used)
-
     # ODF/NooBaa PVC usage — ODF environments don't have a MinIO pod.
     # Query PVC capacity/usage for the noobaa-default-backing-store PVC instead.
     # Falls back to MinIO pod lookup for non-ODF environments.
@@ -343,7 +323,7 @@ def collect_disk_usage(namespace: str) -> Dict[str, float]:
 
 
 def collect_queue_depths(namespace: str) -> Dict[str, int]:
-    """Collect queue depths from Kafka and Valkey.
+    """Collect Celery queue depths from Valkey.
     
     Returns:
         Dict with queue_name -> depth mappings
@@ -356,32 +336,6 @@ def collect_queue_depths(namespace: str) -> Dict[str, int]:
     celery_depths = get_celery_queue_depths(namespace)
     for q, depth in celery_depths.items():
         queues[f"celery/{q}"] = depth
-
-    # Kafka consumer lag (soak-specific — not covered by get_celery_queue_depths)
-    from .kafka_helpers import get_kafka_broker_pod, get_kafka_namespace
-
-    kafka_namespace = get_kafka_namespace()
-    kafka_pod = get_kafka_broker_pod(kafka_namespace)
-
-    if kafka_pod:
-        result = run_oc_command([
-            "exec", "-n", kafka_namespace, kafka_pod, "--",
-            "bin/kafka-consumer-groups.sh",
-            "--bootstrap-server", "localhost:9092",
-            "--all-groups",
-            "--describe"
-        ], check=False)
-
-        if result.returncode == 0:
-            for line in result.stdout.strip().split("\n"):
-                if "koku" in line.lower():
-                    parts = line.split()
-                    if len(parts) >= 6:
-                        group = parts[0]
-                        topic = parts[1]
-                        lag = parts[5]
-                        if lag.isdigit():
-                            queues[f"kafka/{group}/{topic}"] = int(lag)
 
     return queues
 
@@ -817,7 +771,7 @@ class TestSoakStability:
         """
         return f"{gateway_url}/ingress/v1/upload"
 
-    # ingress_pod and koku_api_url are provided by session-scoped fixtures
+    # koku_api_pod and koku_api_url are provided by session-scoped fixtures
     # in conftest.py
 
     @pytest.mark.skipif(
@@ -834,7 +788,6 @@ class TestSoakStability:
         perf_config: PerfTestConfig,
         gateway_url,
         upload_url,
-        ingress_pod,
         koku_api_pod,
         koku_api_url,
         jwt_token: JWTToken,

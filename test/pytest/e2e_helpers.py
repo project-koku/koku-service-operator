@@ -65,7 +65,7 @@ DEFAULT_NISE_CONFIG = {
 DEFAULT_S3_BUCKET = "koku-bucket"
 
 # Upload content type
-UPLOAD_CONTENT_TYPE = "application/vnd.redhat.hccm.filename+tgz"
+UPLOAD_CONTENT_TYPE = "application/vnd.redhat.hccm.tar+tgz"  # REPORT_MEDIA_TYPE in koku/api/onprem_upload.py
 
 
 # =============================================================================
@@ -364,7 +364,7 @@ def get_source_type_id(
     api_url: str,
     rh_identity_header: str,
     source_type_name: str = "openshift",
-    container: str = "ingress",
+    container: str = "koku-api",
 ) -> Optional[str]:
     """Get the source type ID for a given source type name.
     
@@ -374,7 +374,7 @@ def get_source_type_id(
         api_url: Koku API URL (reads or writes)
         rh_identity_header: Base64-encoded X-Rh-Identity header value
         source_type_name: Name of the source type (default: "openshift")
-        container: Container name in the pod (default: "ingress")
+        container: Container name in the pod (default: "koku-api")
     
     Returns:
         Source type ID as string, or None if not found
@@ -411,7 +411,7 @@ def get_application_type_id(
     api_url: str,
     rh_identity_header: str,
     app_type_name: str = "/insights/platform/cost-management",
-    container: str = "ingress",
+    container: str = "koku-api",
 ) -> Optional[str]:
     """Get the application type ID for cost management.
     
@@ -421,7 +421,7 @@ def get_application_type_id(
         api_url: Koku API URL (reads or writes)
         rh_identity_header: Base64-encoded X-Rh-Identity header value
         app_type_name: Name of the application type
-        container: Container name in the pod (default: "ingress")
+        container: Container name in the pod (default: "koku-api")
     
     Returns:
         Application type ID as string, or None if not found
@@ -473,7 +473,7 @@ def register_source(
     org_id: str,
     source_name: Optional[str] = None,
     bucket: str = DEFAULT_S3_BUCKET,
-    container: str = "ingress",
+    container: str = "koku-api",
     max_retries: int = 8,
     initial_retry_delay: int = 5,
 ) -> SourceRegistration:
@@ -495,7 +495,7 @@ def register_source(
         org_id: Organization ID
         source_name: Optional custom source name (defaults to e2e-source-{cluster_id[-8:]})
         bucket: S3 bucket name
-        container: Container name in the pod (default: "ingress")
+        container: Container name in the pod (default: "koku-api")
         max_retries: Maximum number of retry attempts (default: 8)
         initial_retry_delay: Initial delay between retries in seconds (default: 5)
     
@@ -622,7 +622,7 @@ def delete_source(
     api_url: str,
     rh_identity_header: str,
     source_id: str,
-    container: str = "ingress",
+    container: str = "koku-api",
 ) -> bool:
     """Delete a source from Koku Sources API.
     
@@ -632,7 +632,7 @@ def delete_source(
         api_url: Koku API URL (unified deployment)
         rh_identity_header: Base64-encoded X-Rh-Identity header value
         source_id: ID of the source to delete
-        container: Container name in the pod (default: "ingress")
+        container: Container name in the pod (default: "koku-api")
     
     Returns:
         True if successful, False otherwise
@@ -994,46 +994,3 @@ def cleanup_database_records(
         return True
     except Exception:
         return False
-
-
-def cleanup_e2e_sources(
-    namespace: str,
-    listener_pod: str,
-    sources_api_url: str,
-    org_id: str,
-    prefix: str = "e2e-source-",
-) -> int:
-    """Clean up E2E test sources matching a prefix.
-    
-    Returns number of sources deleted.
-    """
-    deleted = 0
-    
-    try:
-        result = exec_in_pod(
-            namespace,
-            listener_pod,
-            [
-                "curl", "-s", f"{sources_api_url}/sources",
-                "-H", "Content-Type: application/json",
-                "-H", f"x-rh-sources-org-id: {org_id}",
-            ],
-            container="sources-listener",
-        )
-        
-        if not result:
-            return 0
-        
-        sources = json.loads(result)
-        for source in sources.get("data", []):
-            source_name = source.get("name", "")
-            source_id = source.get("id")
-            
-            if source_id and source_name.startswith(prefix):
-                if delete_source(namespace, listener_pod, sources_api_url, source_id, org_id):
-                    deleted += 1
-                    time.sleep(1)  # Brief pause between deletions
-    except Exception:
-        pass
-    
-    return deleted

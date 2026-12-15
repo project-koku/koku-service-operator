@@ -140,7 +140,6 @@ class TestMultiClusterScale:
         
         components = [
             ("koku-api", "app.kubernetes.io/component=cost-management-api"),
-            ("listener", "app.kubernetes.io/component=listener"),
             ("database", "app.kubernetes.io/component=database"),
         ]
         
@@ -184,10 +183,7 @@ class TestMultiClusterScale:
         session = self._get_authenticated_session()
         initial_sources = self._get_source_count(session)
         
-        ingress_pod = get_pod_by_label(self.namespace, "app.kubernetes.io/component=ingress")
-        if not ingress_pod:
-            pytest.skip("Ingress pod not found")
-        # Operator NP blocks ingress → koku-api; use koku-api pod for registration
+        # Register sources from the koku-api pod; the NetworkPolicy admits it to koku-api:8000
         koku_api_pod = get_pod_by_label(self.namespace, _KOKU_API_LABEL)
         if not koku_api_pod:
             pytest.skip("koku-api pod not found")
@@ -280,10 +276,7 @@ class TestMultiClusterScale:
         initial_sources = self._get_source_count(session)
         initial_memory = self._get_memory_usage()
         
-        ingress_pod = get_pod_by_label(self.namespace, "app.kubernetes.io/component=ingress")
-        if not ingress_pod:
-            pytest.skip("Ingress pod not found")
-        # Operator NP blocks ingress → koku-api; use koku-api pod for registration
+        # Register sources from the koku-api pod; the NetworkPolicy admits it to koku-api:8000
         koku_api_pod = get_pod_by_label(self.namespace, _KOKU_API_LABEL)
         if not koku_api_pod:
             pytest.skip("koku-api pod not found")

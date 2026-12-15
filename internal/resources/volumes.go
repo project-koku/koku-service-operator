@@ -59,19 +59,6 @@ func KokuVolumes(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.Volume 
 		})
 	}
 
-	// Kafka TLS CA (BYOI secured Kafka)
-	if cfg.Spec.Kafka.TLS.Enabled && cfg.Spec.Kafka.TLS.CACertSecret != "" {
-		vols = append(vols, corev1.Volume{
-			Name: "kafka-ca-cert",
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: cfg.Spec.Kafka.TLS.CACertSecret,
-					Items:      []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
-				},
-			},
-		})
-	}
-
 	if extra := UserCAExtraVolume(cfg); extra != nil {
 		vols = append(vols, *extra)
 	}
@@ -92,15 +79,6 @@ func KokuVolumeMounts(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.Vo
 		mounts = append(mounts, corev1.VolumeMount{
 			Name:      "redis-tls-ca",
 			MountPath: "/etc/redis-tls",
-			ReadOnly:  true,
-		})
-	}
-
-	// Kafka TLS CA (BYOI secured Kafka)
-	if cfg.Spec.Kafka.TLS.Enabled && cfg.Spec.Kafka.TLS.CACertSecret != "" {
-		mounts = append(mounts, corev1.VolumeMount{
-			Name:      "kafka-ca-cert",
-			MountPath: "/etc/kafka/certs",
 			ReadOnly:  true,
 		})
 	}
@@ -157,7 +135,7 @@ func WaitForValkeyInitContainer(cfg *costv1alpha1.CostManagementServiceConfig) c
 }
 
 // kokuAppContainerSC is used for koku application containers (API, Masu,
-// Listener, Celery). RunAsUser is absent — restricted-v2 SCC injects the
+// Celery). RunAsUser is absent — restricted-v2 SCC injects the
 // namespace UID. The koku image uses adduser -g 0 with ug+rw permissions so
 // it works under any injected UID (confirmed by the SaaS Clowder deployment).
 //
@@ -193,9 +171,6 @@ func userCAFiles(cfg *costv1alpha1.CostManagementServiceConfig) []userCAFile {
 	var files []userCAFile
 	if s := cfg.Spec.Auth.Keycloak.TLS.CACertSecretName; s != "" {
 		files = append(files, userCAFile{s, "keycloak-ca.crt"})
-	}
-	if cfg.Spec.Kafka.TLS.Enabled && cfg.Spec.Kafka.TLS.CACertSecret != "" {
-		files = append(files, userCAFile{cfg.Spec.Kafka.TLS.CACertSecret, "kafka-ca.crt"})
 	}
 	if cfg.Spec.Cache.TLS.Enabled && cfg.Spec.Cache.TLS.CACertSecretName != "" {
 		files = append(files, userCAFile{cfg.Spec.Cache.TLS.CACertSecretName, "cache-ca.crt"})

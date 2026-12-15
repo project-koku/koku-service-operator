@@ -29,27 +29,6 @@ func TestGatewayNetworkPolicy(t *testing.T) {
 	}
 }
 
-func TestIngressNetworkPolicy_GatewayAndMonitoring(t *testing.T) {
-	cfg := testCfg()
-	np := IngressNetworkPolicy(cfg)
-	if np.Name != cfg.Name+"-ingress" {
-		t.Errorf("Name = %q", np.Name)
-	}
-	assertIngressOnly(t, np)
-	if len(np.Spec.Ingress) != 2 {
-		t.Fatalf("expected gateway + monitoring rules, got %d", len(np.Spec.Ingress))
-	}
-	if !peerHasComponent(np.Spec.Ingress[0], "gateway") {
-		t.Error("ingress rule must allow from gateway")
-	}
-	if !ruleAllowsPort(np.Spec.Ingress, ingressHTTPPort) {
-		t.Errorf("missing ingress HTTP port %d", ingressHTTPPort)
-	}
-	if !ruleAllowsPort(np.Spec.Ingress, ingressMetricsPort) {
-		t.Errorf("missing ingress metrics port %d", ingressMetricsPort)
-	}
-}
-
 func TestRBACAPINetworkPolicy(t *testing.T) {
 	cfg := testCfg()
 	np := RBACAPINetworkPolicy(cfg)
@@ -217,21 +196,6 @@ func TestUINetworkPolicy(t *testing.T) {
 	}
 	if !ruleAllowsPort(np.Spec.Ingress, uiProxyPort) {
 		t.Errorf("missing UI proxy port %d", uiProxyPort)
-	}
-}
-
-func TestListenerNetworkPolicy(t *testing.T) {
-	cfg := testCfg()
-	np := ListenerNetworkPolicy(cfg)
-	if np.Name != cfg.Name+"-listener" {
-		t.Errorf("Name = %q, want %s-listener", np.Name, cfg.Name)
-	}
-	assertIngressOnly(t, np)
-	if got := np.Spec.PodSelector.MatchLabels[labelComponent]; got != "listener" {
-		t.Errorf("podSelector component = %q, want listener", got)
-	}
-	if len(np.Spec.Ingress) != 0 {
-		t.Errorf("Listener Ingress = %+v, want empty (deny all inbound)", np.Spec.Ingress)
 	}
 }
 

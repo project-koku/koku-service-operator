@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -48,6 +49,12 @@ func TestReconcileEdge_EnvoyNotReady(t *testing.T) {
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "WaitingForGateway" {
 		t.Fatalf("expected GatewayReady=False WaitingForGateway, got %+v", cond)
 	}
+	// The wait goes through notReadyWait: Available must not keep a stale
+	// AllComponentsReady from a previous Ready pass (COST-8570).
+	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonWaitingForGateway {
+		t.Fatalf("expected Available=False %s, got %+v", reasonWaitingForGateway, avail)
+	}
 
 	// D20: the last sized workload (Envoy) is applied, so the tier is reported
 	// even though the gateway readiness gate (and the UI behind it) is unmet.
@@ -82,6 +89,12 @@ func TestReconcileEdge_EnvoyReady_NoClusterDomain(t *testing.T) {
 	cond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionGatewayReady)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "ClusterDomainPending" {
 		t.Fatalf("expected GatewayReady=False ClusterDomainPending, got %+v", cond)
+	}
+	// A configuration gate carries no readiness clock, but Available must
+	// still drop instead of keeping a stale AllComponentsReady (COST-8570).
+	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonClusterDomainPending {
+		t.Fatalf("expected Available=False %s while the cluster domain is missing, got %+v", reasonClusterDomainPending, avail)
 	}
 
 	// Isolation and cookie/nginx do not wait on cluster domain. UI Deploy does.
@@ -283,6 +296,12 @@ func TestReconcileEdge_RouteNotAdmitted_Requeues(t *testing.T) {
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "RouteNotAdmitted" {
 		t.Fatalf("expected GatewayReady=False RouteNotAdmitted, got %+v", cond)
 	}
+	// A configuration gate carries no readiness clock, but Available must
+	// still drop instead of keeping a stale AllComponentsReady (COST-8570).
+	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonRouteNotAdmitted {
+		t.Fatalf("expected Available=False %s while the API Route is not admitted, got %+v", reasonRouteNotAdmitted, avail)
+	}
 
 	route := &unstructured.Unstructured{}
 	route.SetGroupVersionKind(routeGVK())
@@ -447,9 +466,236 @@ func TestReconcileUI_AdmittedRoute_SetsUIReady(t *testing.T) {
 func mustIsolationNetworkPolicies(t *testing.T, c client.Client, cfg *costv1alpha1.CostManagementServiceConfig) {
 	t.Helper()
 	for _, suffix := range []string{
-		"-gateway", "-ingress", "-rbac-api", "-koku-api",
-		"-ui", "-listener", "-masu",
+		"-gateway", "-rbac-api", "-koku-api", "-ui", "-masu",
 	} {
 		mustExist(t, c, testNamespace, cfg.Name+suffix, &networkingv1.NetworkPolicy{})
+	}
+	for _, suffix := range []string{"-ingress", "-listener"} {
+		mustNotExist(t, c, testNamespace, cfg.Name+suffix, &networkingv1.NetworkPolicy{})
+	}
+}
+
+// An Envoy gateway wait older than readinessTimeout must degrade naming the
+// gateway.
+func TestReconcileEdge_EnvoyTimeout_Degrades(t *testing.T) {
+	scheme := ownershipScheme(t)
+	cfg := minimalCR(testCRName, testNamespace)
+	r := &CostManagementServiceConfigReconciler{
+		Client:   fakeClientPreservingStatus(scheme),
+		Scheme:   scheme,
+		Recorder: &noopRecorder{},
+	}
+
+	// The Envoy gateway has been waiting for 6 minutes.
+	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
+		Type: costv1alpha1.ConditionAvailable, Status: metav1.ConditionFalse,
+		Reason: reasonWaitingForGateway, Message: msgWaitingForGateway,
+		LastTransitionTime: metav1.NewTime(time.Now().Add(-6 * time.Minute)),
+	})
+
+	result, err := r.reconcileEdge(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("reconcileEdge: %v", err)
+	}
+	if result.RequeueAfter == 0 {
+		t.Fatal("expected backoff requeue after the readiness timeout")
+	}
+	deg := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDegraded)
+	if deg == nil || deg.Status != metav1.ConditionTrue || deg.Reason != reasonDeploymentNotReady || deg.Message != "Envoy gateway is not ready" {
+		t.Fatalf("expected Degraded=True %s naming the gateway, got %+v", reasonDeploymentNotReady, deg)
+	}
+}
+
+// Cluster-observed misreport (COST-8570): after Ready, either the Envoy
+// gateway crash-looped or the API Route lost admission while the CR kept
+// Available=True AllComponentsReady. A drift pass must flip Available with
+// the gate's own reason.
+func TestReconcileEdge_DriftPass_ClearsAvailable(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		break_ func(t *testing.T, c client.Client, cfg *costv1alpha1.CostManagementServiceConfig)
+	}{
+		{"envoy crash-loop", reasonWaitingForGateway, func(t *testing.T, c client.Client, cfg *costv1alpha1.CostManagementServiceConfig) {
+			markDeploymentNotReady(t, c, testNamespace, resources.NameEnvoy(cfg))
+		}},
+		{"api route not admitted", reasonRouteNotAdmitted, func(t *testing.T, c client.Client, cfg *costv1alpha1.CostManagementServiceConfig) {
+			// Domain present, Envoy ready, Route applied but never admitted.
+			cfg.Status.DiscoveredConfig = &costv1alpha1.DiscoveredConfig{ClusterDomain: "apps.example.com"}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := ownershipScheme(t)
+			cfg := minimalCR(testCRName, testNamespace)
+			c := fakeClientPreservingStatus(scheme)
+			r := &CostManagementServiceConfigReconciler{
+				Client:   c,
+				Scheme:   scheme,
+				Recorder: &noopRecorder{},
+			}
+
+			// Bring the edge to its steady state before breaking it.
+			if _, err := r.reconcileEdge(context.Background(), cfg); err != nil {
+				t.Fatalf("first pass: %v", err)
+			}
+			markDeploymentReady(t, c, testNamespace, resources.NameEnvoy(cfg))
+			tc.break_(t, c, cfg)
+			// The stack was Ready and published Available=True.
+			r.markReady(cfg, costv1alpha1.PhaseProgressing, false)
+
+			result, err := r.reconcileEdge(context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("drift pass: %v", err)
+			}
+			if result.RequeueAfter == 0 {
+				t.Fatal("expected requeue on the drift pass")
+			}
+			gateway := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionGatewayReady)
+			if gateway == nil || gateway.Status != metav1.ConditionFalse || gateway.Reason != tc.reason {
+				t.Fatalf("expected GatewayReady=False %s, got %+v", tc.reason, gateway)
+			}
+			avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+			if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != tc.reason {
+				t.Fatalf("expected Available=False %s on the drift pass, got %+v", tc.reason, avail)
+			}
+		})
+	}
+}
+
+// An Envoy gateway wait older than readinessTimeout must survive the
+// core-services pass that runs before Edge (no clock reset) and degrade
+// naming the gateway.
+func TestReconcileEdge_Timeout_DegradesAcrossCorePass(t *testing.T) {
+	scheme := ownershipScheme(t)
+	cfg := minimalCR(testCRName, testNamespace)
+	c := fakeClientPreservingStatus(scheme)
+	r := &CostManagementServiceConfigReconciler{
+		Client:   c,
+		Scheme:   scheme,
+		Recorder: &noopRecorder{},
+	}
+
+	// Core services exist; core is ready, the Envoy gateway is not.
+	if _, err := r.reconcileCoreServices(context.Background(), cfg); err != nil {
+		t.Fatalf("core first pass: %v", err)
+	}
+	for _, name := range []string{
+		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg), resources.NameMasu(cfg),
+	} {
+		markDeploymentReady(t, c, testNamespace, name)
+	}
+	if _, err := r.reconcileEdge(context.Background(), cfg); err != nil {
+		t.Fatalf("edge first pass: %v", err)
+	}
+
+	// The Envoy gateway has been waiting for 6 minutes.
+	started := metav1.NewTime(time.Now().Add(-6 * time.Minute).Truncate(time.Second))
+	apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
+		Type: costv1alpha1.ConditionAvailable, Status: metav1.ConditionFalse,
+		Reason: reasonWaitingForGateway, Message: msgWaitingForGateway, LastTransitionTime: started,
+	})
+
+	// Next full pass: core first, then Edge.
+	if _, err := r.reconcileCoreServices(context.Background(), cfg); err != nil {
+		t.Fatalf("core pass: %v", err)
+	}
+	if _, err := r.reconcileEdge(context.Background(), cfg); err != nil {
+		t.Fatalf("edge pass: %v", err)
+	}
+
+	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	if avail == nil || avail.Reason != reasonWaitingForGateway || !avail.LastTransitionTime.Equal(&started) {
+		t.Fatalf("expected Available=False %s with the original wait clock %s, got %+v", reasonWaitingForGateway, started, avail)
+	}
+	deg := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDegraded)
+	if deg == nil || deg.Status != metav1.ConditionTrue || deg.Reason != reasonDeploymentNotReady || deg.Message != "Envoy gateway is not ready" {
+		t.Fatalf("expected Degraded=True %s naming the gateway, got %+v", reasonDeploymentNotReady, deg)
+	}
+}
+
+// Once the Envoy gateway wait has degraded, a later core pass must not clear
+// Degraded only for the edge wait to set it again: Degraded's
+// LastTransitionTime stays stable while the gateway is still down.
+func TestReconcileEdge_Degraded_StableAcrossCorePass(t *testing.T) {
+	scheme := ownershipScheme(t)
+	cfg := minimalCR(testCRName, testNamespace)
+	c := fakeClientPreservingStatus(scheme)
+	r := &CostManagementServiceConfigReconciler{
+		Client:   c,
+		Scheme:   scheme,
+		Recorder: &noopRecorder{},
+	}
+
+	if _, err := r.reconcileCoreServices(context.Background(), cfg); err != nil {
+		t.Fatalf("core first pass: %v", err)
+	}
+	for _, name := range []string{
+		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg), resources.NameMasu(cfg),
+	} {
+		markDeploymentReady(t, c, testNamespace, name)
+	}
+	if _, err := r.reconcileEdge(context.Background(), cfg); err != nil {
+		t.Fatalf("edge first pass: %v", err)
+	}
+	apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
+		Type: costv1alpha1.ConditionAvailable, Status: metav1.ConditionFalse,
+		Reason: reasonWaitingForGateway, Message: msgWaitingForGateway,
+		LastTransitionTime: metav1.NewTime(time.Now().Add(-6 * time.Minute)),
+	})
+	degradedSince := metav1.NewTime(time.Now().Add(-time.Minute).Truncate(time.Second))
+	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
+		Type: costv1alpha1.ConditionDegraded, Status: metav1.ConditionTrue,
+		Reason: reasonDeploymentNotReady, Message: "Envoy gateway is not ready", LastTransitionTime: degradedSince,
+	})
+
+	if _, err := r.reconcileCoreServices(context.Background(), cfg); err != nil {
+		t.Fatalf("core pass: %v", err)
+	}
+	if _, err := r.reconcileEdge(context.Background(), cfg); err != nil {
+		t.Fatalf("edge pass: %v", err)
+	}
+
+	deg := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDegraded)
+	if deg == nil || deg.Status != metav1.ConditionTrue || !deg.LastTransitionTime.Equal(&degradedSince) {
+		t.Fatalf("expected Degraded=True with stable LastTransitionTime %s, got %+v", degradedSince, deg)
+	}
+}
+
+// The core stage keys off this list to leave a later phase's wait alone; the
+// Envoy gateway and cluster-domain reasons must both be recognized.
+func TestHoldingWorkerReadinessWait_GatewayGates(t *testing.T) {
+	cfg := minimalCR(testCRName, testNamespace)
+	for _, reason := range []string{
+		reasonWaitingForGateway, reasonClusterDomainPending,
+	} {
+		apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+		apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
+			Type: costv1alpha1.ConditionAvailable, Status: metav1.ConditionFalse,
+			Reason: reason, Message: "x",
+		})
+		if !holdingWorkerReadinessWait(cfg) {
+			t.Fatalf("expected holdingWorkerReadinessWait to recognize %s", reason)
+		}
+	}
+
+	apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
+		Type: costv1alpha1.ConditionAvailable, Status: metav1.ConditionFalse,
+		Reason: reasonWaitingForAPI, Message: "",
+	})
+	if holdingWorkerReadinessWait(cfg) {
+		t.Fatal("a core wait reason must not be held")
+	}
+
+	apimeta.RemoveStatusCondition(&cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
+	apimeta.SetStatusCondition(&cfg.Status.Conditions, metav1.Condition{
+		Type: costv1alpha1.ConditionAvailable, Status: metav1.ConditionTrue,
+		Reason: reasonWaitingForGateway, Message: "",
+	})
+	if holdingWorkerReadinessWait(cfg) {
+		t.Fatal("Available=True must not be held")
 	}
 }

@@ -138,9 +138,6 @@ func TestMigrationExecutionID_IgnoresRuntimeOnlySettings(t *testing.T) {
 			c.Status.DiscoveredConfig = &costv1alpha1.DiscoveredConfig{S3: &costv1alpha1.DiscoveredS3{Endpoint: "https://s3.odf.svc", Bucket: "obc-bucket"}}
 		}},
 		{"cache host", func(c *costv1alpha1.CostManagementServiceConfig) { c.Spec.Cache.Host = "valkey.other.svc" }},
-		{"kafka bootstrap", func(c *costv1alpha1.CostManagementServiceConfig) {
-			c.Spec.Kafka.BootstrapServers = "kafka.other.svc:9092"
-		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

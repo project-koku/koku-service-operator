@@ -84,12 +84,11 @@ RECOVERY_SOURCE_COUNT = int(os.environ.get("STRESS_RECOVERY_SOURCE_COUNT", "0"))
 RECOVERY_DURATION_S = int(os.environ.get("STRESS_RECOVERY_DURATION_S", "300"))
 
 COMPONENT_LABELS = [
-    "app.kubernetes.io/component=listener",
+    "app.kubernetes.io/component=cost-management-api",
     "app.kubernetes.io/component=cost-worker",
     "app.kubernetes.io/component=cost-processor",
     "app.kubernetes.io/component=database",
     "app.kubernetes.io/component=cache",
-    "app.kubernetes.io/component=ingress",
 ]
 
 # Module-level state shared between STR-001 and STR-002.
@@ -216,7 +215,6 @@ class TestStress:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup: PerfCleanupTracker,
-        ingress_pod: str,
         koku_api_pod: str,
         keycloak_config,
         gateway_url: str,
@@ -489,7 +487,6 @@ class TestStress:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup: PerfCleanupTracker,
-        ingress_pod: str,
         koku_api_pod: str,
         keycloak_config,
         gateway_url: str,

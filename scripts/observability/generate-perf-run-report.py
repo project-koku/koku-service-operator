@@ -233,11 +233,11 @@ def _build_resource_summary_html(rs: dict) -> str:
         return f"{v}{suffix}" if v is not None else "—"
     
     cards = []
-    # Listener CPU
-    cpu = rs.get("listener_cpu", {})
+    # Upload path CPU (koku-api; the chart also runs the Listener and ingress)
+    cpu = rs.get("upload_path_cpu", {})
     cards.append(f'''
         <div class="resource-card">
-          <div class="label">Listener CPU (cores)</div>
+          <div class="label">Upload path CPU (cores)</div>
           <div class="values">
             <span><div class="v">{fmt(cpu.get("max"))}</div><div class="l">Max</div></span>
             <span><div class="v">{fmt(cpu.get("avg"))}</div><div class="l">Avg</div></span>
@@ -715,7 +715,7 @@ def extract_prometheus_series(snapshots: list[dict], test_windows: list[dict] | 
     series: dict = {
         "timestamps": [],
         "active_tests": [],  # Which test was running at each timestamp
-        "listener_cpu": [],
+        "upload_path_cpu": [],
         "celery_cpu": [],
         "postgres_cpu": [],
         "celery_tasks_active": [],
@@ -742,10 +742,13 @@ def extract_prometheus_series(snapshots: list[dict], test_windows: list[dict] | 
             return val if isinstance(val, (int, float)) else None
 
         # CPU - check multiple possible field names (keep 4 decimal places for millicores)
-        cpu = _scalar(snap.get("listener_cpu_cores") or
+        # listener_cpu_cores is the name in snapshots collected before COST-8653.
+        cpu = _scalar(snap.get("upload_path_cpu_cores") or
+                      m.get("upload_path_cpu_cores") or
+                      snap.get("listener_cpu_cores") or
                       m.get("listener_cpu_cores") or
                       m.get("pod_cpu_usage"))
-        series["listener_cpu"].append(round(cpu, 4) if cpu is not None else None)
+        series["upload_path_cpu"].append(round(cpu, 4) if cpu is not None else None)
 
         # Celery CPU (keep 4 decimal places for millicores)
         celery_cpu = _scalar(snap.get("celery_worker_cpu_cores") or 
@@ -815,7 +818,7 @@ def compute_resource_summary(prom_series: dict) -> dict:
             "avg": round(sum(nums) / len(nums), decimals),
         }
     return {
-        "listener_cpu": stats(prom_series["listener_cpu"], decimals=4),
+        "upload_path_cpu": stats(prom_series["upload_path_cpu"], decimals=4),
         "celery_cpu": stats(prom_series["celery_cpu"], decimals=4),
         "postgres_cpu": stats(prom_series["postgres_cpu"], decimals=4),
         "memory_mb": stats(prom_series["memory_mb"]),
@@ -989,7 +992,7 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
     proc_rate_colors = js_colors([r["passed"] for r in proc_throughput])
 
     prom_ts    = js_array(prom_series["timestamps"])
-    prom_cpu   = js_array(prom_series["listener_cpu"])
+    prom_cpu   = js_array(prom_series["upload_path_cpu"])
     prom_celery_cpu = js_array(prom_series["celery_cpu"])
     prom_pg_cpu = js_array(prom_series["postgres_cpu"])
     prom_active_tests = js_array(prom_series["active_tests"])
@@ -1059,7 +1062,7 @@ def render_html(run_dir: Path, output_path: Path, skip_grafana_links: bool = Tru
         f"const activeTests = {prom_active_tests};"
         f"new Chart(document.getElementById('cpuChart'), {{ type: 'line', data: {{ labels: {prom_ts},"
         f" datasets: ["
-        f" {{ label: 'Listener', data: {prom_cpu},"
+        f" {{ label: 'Upload path', data: {prom_cpu},"
         f" borderColor: 'rgba(41,128,185,0.9)', backgroundColor: 'rgba(41,128,185,0.1)',"
         f" tension: 0.3, fill: true, pointRadius: 1 }},"
         f" {{ label: 'Celery Workers', data: {prom_celery_cpu},"

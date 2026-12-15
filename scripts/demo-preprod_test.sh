@@ -392,9 +392,18 @@ tmp_cr="$(mktemp)"
 render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
   "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
 cr_imgs="$(cr_workload_images "$tmp_cr")"
-assert_contains "$cr_imgs" "quay.io/project-koku/koku:422f758" "CR images include koku"
+assert_contains "$cr_imgs" "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem:2353b161432088ddd109382e944d8d8f05d3fa16" "CR images include the multi-arch koku-onprem build"
 assert_contains "$cr_imgs" "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0" "CR images include oauth2-proxy"
-assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "6" "CR yields six workload image slots (koku api + masu)"
+assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "5" "CR yields five workload image slots (koku api + masu)"
+rm -f "$tmp_cr"
+# DEMO_KOKU_IMAGE replaces the whole repository, for api and masu alike
+tmp_cr="$(mktemp)"
+DEMO_KOKU_IMAGE=quay.io/me/koku DEMO_KOKU_TAG=arm64 render_preprod_cr \
+  "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
+  "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
+ov_imgs="$(cr_workload_images "$tmp_cr")"
+assert_eq "$(printf '%s\n' "$ov_imgs" | grep -c '^quay.io/me/koku:arm64$')" "2" "koku override applies to api and masu"
+assert_not_contains "$ov_imgs" "koku-onprem" "koku override leaves no part of the default repository"
 rm -f "$tmp_cr"
 
 # installed operator image from the CSV (stub oc)
@@ -521,7 +530,6 @@ cat >"${vdir}/cmsc-alltrue.json" <<'EOF'
  {"type":"DiscoveryComplete","status":"True","reason":"Discovered"},
  {"type":"DatabaseReady","status":"True","reason":"DatabaseReachable"},
  {"type":"CacheReady","status":"True","reason":"CacheReachable"},
- {"type":"KafkaReady","status":"True","reason":"KafkaContractValid"},
  {"type":"StorageReady","status":"True","reason":"StorageBucketsAccessible"},
  {"type":"AuthenticationReady","status":"True","reason":"OIDCReachable"},
  {"type":"SchemaUpToDate","status":"True","reason":"MigrationComplete"},
@@ -536,7 +544,7 @@ cat >"${vdir}/cmsc-bad.json" <<'EOF'
  {"type":"UIReady","status":"True","reason":"OAuthClientSecretReady"},
  {"type":"Progressing","status":"True","reason":"Reconciling"},
  {"type":"Degraded","status":"True","reason":"MigrationFailed"},
- {"type":"KafkaReady","status":"False","reason":"TopicMissing"}
+ {"type":"DatabaseReady","status":"False","reason":"DatabaseUnreachable"}
 ]}}
 EOF
 mk_oc_cmsc() {
@@ -555,12 +563,13 @@ assert_eq "$good_rc" "0" "all-True conditions pass"
 assert_contains "$good_out" "Available" "table lists Available"
 assert_contains "$good_out" "PASS" "table marks passes"
 assert_not_contains "$good_out" "FAIL" "no failures on the healthy fixture"
+assert_not_contains "$good_out" "Kafka" "the table no longer requires the retired KafkaReady condition"
 
 bad_out="$(verify_conditions "${vdir}/oc-bad" cost-demo cost-management)" && bad_rc=0 || bad_rc=$?
 assert_eq "$bad_rc" "1" "failing conditions fail"
 assert_contains "$bad_out" "FAIL" "table marks failures"
-assert_contains "$bad_out" "TopicMissing" "failure row shows the reason"
-assert_contains "$bad_out" "KafkaReady" "failure row names the condition"
+assert_contains "$bad_out" "DatabaseUnreachable" "failure row shows the reason"
+assert_contains "$bad_out" "DatabaseReady" "failure row names the condition"
 assert_contains "$bad_out" "MISSING" "absent conditions are reported"
 rm -rf "${vdir}"
 
@@ -639,7 +648,8 @@ rm -f "$tmp7"
 banner7="$(demo_profile_banner)"
 assert_contains "$banner7" "not for production" "banner states the demo profile"
 assert_contains "$banner7" "docs/install/production.md" "banner points at the production docs"
-assert_contains "$banner7" "PLAINTEXT" "banner lists the insecure settings"
+assert_contains "$banner7" "sslMode=disable" "banner lists the insecure settings"
+assert_not_contains "$banner7" "Kafka" "banner no longer mentions the retired Kafka"
 
 grep -Fq 'openssl rand' "${ROOT}/scripts/demo-preprod.sh" || {
   echo "FAIL: the demo must generate a random realm password" >&2
@@ -688,10 +698,30 @@ grep -Fq 'USER_CR_FILE' "${ROOT}/scripts/demo-preprod.env.example" || {
   fail=1
 }
 
+# deploy-byoi.sh re-run with every stage skipped (the demo's healthy-infra
+# path) must exit 0: an EXIT trap ending in `[[ … ]] && rm` used to return 1
+# here, and the demo's errexit stopped with no message after the BYOI stage.
+byoi_dir="$(mktemp -d)"
+cat >"${byoi_dir}/kubectl" <<'EOF'
+#!/bin/bash
+case "$1" in
+  get) [[ "$2" == sc ]] && exit 1; exit 0 ;;  # StorageClass listing forbidden
+  apply) cat >/dev/null ;;
+esac
+exit 0
+EOF
+chmod +x "${byoi_dir}/kubectl"
+byoi_out="$(cd "$ROOT" && env -u KUBE_CONTEXT KUBECTL="${byoi_dir}/kubectl" SKIP_INFRA=1 SKIP_KEYCLOAK=1 SKIP_OAUTH_MIRROR=1 \
+  ./scripts/deploy-byoi.sh 2>&1 < /dev/null)" && byoi_rc=0 || byoi_rc=$?
+assert_eq "$byoi_rc" "0" "deploy-byoi.sh exits 0 when every stage is skipped ($byoi_out)"
+assert_contains "$byoi_out" "=== BYOI dependencies ready ===" "deploy-byoi.sh reaches its summary"
+rm -rf "$byoi_dir"
+
 # --- Task 9 (#8): single-node profile and crc.env split ---
 plan_sn="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --single-node 2>&1)"
 assert_contains "$plan_sn" "profile:     single-node" "single-node shows in the plan"
-assert_contains "$plan_sn" "Kafka 1 broker + 1 controller" "plan shows the Kafka sizing"
+assert_contains "$plan_sn" "no sizing changes since Kafka was retired" "plan says the single-node flag has no effect"
+assert_not_contains "$plan_sn" "kafka NS" "plan lists no Kafka namespace"
 assert_contains "$plan_sn" "context:     <current>" "profile does not pin KUBE_CONTEXT"
 assert_not_contains "$plan_sn" "martin_povolny" "plan has no arm64 image overrides"
 
@@ -785,12 +815,12 @@ demo_root14="$(mktemp -d)"
 mkdir -p "${demo_root14}/scripts/lib"
 cp -p "${ROOT}/scripts/demo-preprod.sh" "${ROOT}/scripts/demo-preprod.env.example" "${demo_root14}/scripts/"
 cp -p "${ROOT}/scripts/lib/demo-preprod.bash" "${demo_root14}/scripts/lib/"
-printf 'NAMESPACE=custom-ns\nKAFKA_NAMESPACE=custom-kafka\n' >"${demo_root14}/scripts/demo-preprod.local.env"
+printf 'NAMESPACE=custom-ns\nINFRA_NAMESPACE=custom-infra\n' >"${demo_root14}/scripts/demo-preprod.local.env"
 fx14="$(mktemp)"
 printf 'v0.0.1\n' >"$fx14"
 plan14="$(cd "${demo_root14}" && env -u KUBE_CONTEXT REGISTRY_TAG_FIXTURE="$fx14" ./scripts/demo-preprod.sh --dry-run 2>&1)"
 assert_contains "$plan14" "custom-ns" "local.env NAMESPACE overrides the example default"
-assert_contains "$plan14" "custom-kafka" "local.env KAFKA_NAMESPACE overrides the example default"
+assert_contains "$plan14" "custom-infra" "local.env INFRA_NAMESPACE overrides the example default"
 assert_not_contains "$plan14" "cost-byoi " "example default namespace is not used when overridden"
 rm -rf "${demo_root14}" "$fx14"
 
@@ -1205,7 +1235,7 @@ case "$*" in
   'api-resources '*)
     case "$DEMO_TEST_CASE" in
       absent-api) ;;
-      uninstall)
+      uninstall|uninstall-foreign-kafka)
         echo costmanagementserviceconfigs.service.costmanagement.openshift.io
         echo keycloakrealmimports.k8s.keycloak.org
         echo keycloaks.k8s.keycloak.org ;;
@@ -1214,7 +1244,6 @@ case "$*" in
   'get ingress.config.openshift.io '*) echo apps.demo-cluster.invalid ;;
   'get nodes '*) echo amd64 ;;
   *' get secret '*) exit 1 ;;
-  *' get kafka '*) exit 1 ;;
   *' get deploy postgresql') exit 1 ;;
   *'get deploy minio '*) echo deployment.apps/minio ;;
   'apply -f -') cat >/dev/null ;;
@@ -1225,7 +1254,7 @@ case "$*" in
       cmsc-still-present|cmsc-get-forbidden) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       forbidden) exit 1 ;;
       malformed) echo '{"items":null}' ;;
-      uninstall|reset-unowned-*) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
+      uninstall|uninstall-foreign-kafka|reset-unowned-*) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       *) echo '{"items":[]}' ;;
     esac ;;
   *' get costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management --ignore-not-found -o name')
@@ -1234,15 +1263,18 @@ case "$*" in
       cmsc-get-forbidden) exit 1 ;;
     esac ;;
   'get namespace kafka '*)
-    if [[ "$DEMO_TEST_CASE" == foreign-namespace || "$DEMO_TEST_CASE" == reset-unowned-kafka ]]; then
+    # Legacy Kafka namespace from an older demo: owned unless the case says not.
+    if [[ "$*" == *jsonpath* ]]; then
+      [[ "$DEMO_TEST_CASE" == uninstall-foreign-kafka ]] || echo 'cost-byoi/cost-management'
+    elif [[ "$DEMO_TEST_CASE" == uninstall-foreign-kafka ]]; then
       echo '{"metadata":{"name":"kafka"}}'
     else
       echo '{"metadata":{"name":"kafka","annotations":{"service.costmanagement.openshift.io/demo-owner":"cost-byoi/cost-management"}}}'
     fi ;;
   'get namespace '*)
-    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == minio-wipe-failure || "$DEMO_TEST_CASE" == reset-unowned-* ]]; then
+    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == uninstall-foreign-kafka || "$DEMO_TEST_CASE" == foreign-namespace || "$DEMO_TEST_CASE" == minio-wipe-failure || "$DEMO_TEST_CASE" == reset-unowned-* ]]; then
       ns="$3"
-      if [[ "$DEMO_TEST_CASE" == "reset-unowned-${ns}" ]]; then
+      if [[ "$DEMO_TEST_CASE" == "reset-unowned-${ns}" || ( "$DEMO_TEST_CASE" == foreign-namespace && "$ns" == cost-byoi-infra ) ]]; then
         printf '{"metadata":{"name":"%s"}}\n' "$ns"
       else
         printf '{"metadata":{"name":"%s","annotations":{"service.costmanagement.openshift.io/demo-owner":"cost-byoi/cost-management"}}}\n' "$ns"
@@ -1251,7 +1283,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$teardown_fixture/client"
-for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api cmsc-still-present cmsc-get-forbidden uninstall; do
+for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api cmsc-still-present cmsc-get-forbidden uninstall uninstall-foreign-kafka; do
   : >"$teardown_fixture/calls"
   uut_output="$(KUBECONFIG="$teardown_fixture/original" KUBECTL="$teardown_fixture/client" \
     DEMO_TEST_CALLS="$teardown_fixture/calls" DEMO_TEST_CASE="$fixture_case" \
@@ -1263,7 +1295,8 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
   if [[ "$fixture_case" == uninstall ]]; then
     assert_eq "$uut_rc" "0" "uninstall succeeds without install permissions or provisioner ($uut_output)"
     assert_contains "$uut_calls" 'demo-cluster: delete namespace cost-byoi' "uninstall deletes the owned app namespace on the selected cluster"
-    assert_contains "$uut_calls" 'demo-cluster: delete namespace kafka' "uninstall deletes the owned Kafka namespace on the selected cluster"
+    assert_contains "$uut_calls" 'demo-cluster: delete namespace kafka' "uninstall deletes the Kafka namespace an older demo left behind"
+    assert_contains "$uut_output" "created by an older demo for Kafka" "uninstall says why it removes the legacy namespace"
     assert_not_contains "$uut_calls" 'delete crd' "uninstall keeps cluster-scoped CRDs"
     assert_not_contains "$uut_calls" 'delete subscription amq-streams' "uninstall keeps the shared AMQ Streams operator"
     assert_not_contains "$uut_calls" 'delete catalogsource' "uninstall keeps shared catalogs"
@@ -1273,6 +1306,10 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
     assert_eq "$keycloak_delete_order" "ordered" "Keycloak CRs are gone before deleting the operator namespace"
     first_delete="$(printf '%s\n' "$uut_calls" | awk '/ delete / { print; exit }')"
     assert_contains "$first_delete" 'delete costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management' "CMSC finalizer runs before namespace removal"
+  elif [[ "$fixture_case" == uninstall-foreign-kafka ]]; then
+    assert_eq "$uut_rc" "0" "a kafka namespace the demo does not own does not block uninstall ($uut_output)"
+    assert_not_contains "$uut_calls" 'delete namespace kafka' "uninstall leaves a kafka namespace it does not own"
+    assert_contains "$uut_calls" 'demo-cluster: delete namespace cost-byoi' "uninstall still removes the owned namespaces"
   elif [[ "$fixture_case" == absent-api ]]; then
     assert_eq "$uut_rc" "0" "already removed CMSC API allows uninstall"
     assert_not_contains "$uut_calls" 'get costmanagementserviceconfigs.' "no CMSC list when the API is absent"
@@ -1289,7 +1326,7 @@ done
 
 # Reset must prove ownership of every retained infrastructure namespace before
 # it deletes the CMSC or wipes any data there.
-for fixture_case in reset-unowned-cost-byoi-infra reset-unowned-kafka reset-unowned-keycloak; do
+for fixture_case in reset-unowned-cost-byoi-infra reset-unowned-keycloak; do
   : >"$teardown_fixture/calls"
   uut_output="$(KUBECONFIG="$teardown_fixture/original" KUBECTL="$teardown_fixture/client" \
     DEMO_TEST_CALLS="$teardown_fixture/calls" DEMO_TEST_CASE="$fixture_case" SOURCE=local ARCH_CHECK=0 \
@@ -1400,17 +1437,25 @@ db_foreign="$(recreate_demo_databases "${td}/oc-foreign" cost-byoi custom-infra)
 assert_eq "$db_foreign_rc" "0" "foreign postgres without credentials still skips (scope guard)"
 assert_contains "$db_foreign" "skipping database wipe" "foreign infra gets the skip message"
 
-# delete_demo_kafka_topics: label-scoped delete; missing cluster skips
-rec_oc
-delete_demo_kafka_topics "${td}/oc" kafka cost-onprem-kafka
-assert_contains "$(cat "${td}/oc-args.log")" "delete kafkatopic -n kafka -l strimzi.io/cluster=cost-onprem-kafka --ignore-not-found" "topics deleted scoped to our cluster label"
-cat >"${td}/oc-nokafka" <<'EOF'
+# legacy_demo_namespace_owned: only a namespace carrying our owner annotation
+cat >"${td}/oc-legacy" <<'EOF'
 #!/bin/bash
-exit 1
+case "$3" in
+  owned) echo 'cost-byoi/cost-management' ;;
+  other) echo 'someone/else' ;;
+  error) exit 1 ;;
+esac
+exit 0
 EOF
-chmod +x "${td}/oc-nokafka"
-kt_skip="$(delete_demo_kafka_topics "${td}/oc-nokafka" kafka other-cluster)"
-assert_contains "$kt_skip" "skipping Kafka topic deletion" "missing kafka cluster skips topic deletion"
+chmod +x "${td}/oc-legacy"
+legacy_demo_namespace_owned "${td}/oc-legacy" owned cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
+assert_eq "$lg_rc" "0" "legacy namespace with our owner annotation is ours"
+legacy_demo_namespace_owned "${td}/oc-legacy" other cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
+assert_eq "$lg_rc" "1" "legacy namespace owned by someone else is not ours"
+legacy_demo_namespace_owned "${td}/oc-legacy" missing cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
+assert_eq "$lg_rc" "1" "missing or unannotated legacy namespace is not ours"
+legacy_demo_namespace_owned "${td}/oc-legacy" error cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
+assert_eq "$lg_rc" "1" "API error counts as not ours"
 
 # flush_valkey: FLUSHALL via exec, password via stdin
 : >"${td}/oc-args.log"; : >"${td}/oc-stdin.log"
@@ -1583,10 +1628,10 @@ rm -rf "$kr"
 # Flag wiring: --uninstall plan, mutual exclusion, flow wiring (cluster-only
 # paths — documented source greps per test policy).
 un_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --uninstall --context tctx 2>&1)"
-assert_contains "$un_plan" "--uninstall: demo-owned namespaces (cost-byoi, cost-byoi-infra, kafka, keycloak)" "--uninstall plan describes full teardown"
+assert_contains "$un_plan" "--uninstall: demo-owned namespaces (cost-byoi, cost-byoi-infra, keycloak)" "--uninstall plan describes full teardown"
 un_plan_skip="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --uninstall --skip-prereqs --context tctx 2>&1)"
 assert_contains "$un_plan_skip" "--uninstall: demo-owned namespaces (cost-byoi)" "skip-prereqs plan shows only the application namespace"
-assert_not_contains "$un_plan_skip" "cost-byoi-infra, kafka, keycloak" "skip-prereqs plan excludes retained infrastructure namespaces"
+assert_not_contains "$un_plan_skip" "cost-byoi-infra, keycloak" "skip-prereqs plan excludes retained infrastructure namespaces"
 rs_plan="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --reset --context tctx 2>&1)"
 assert_contains "$rs_plan" "--reset: CM instance + operator + data (keep infra" "--reset plan describes the instance reset"
 both_out="$(./scripts/demo-preprod.sh --reset --uninstall 2>&1)" && both_rc=0 || both_rc=$?
@@ -1602,7 +1647,9 @@ ctx_ok="$(env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --reset --cont
 assert_eq "$ctx_rc" "0" "--reset with an explicit context proceeds"
 demo_src="$(cat "${ROOT}/scripts/demo-preprod.sh")"
 assert_contains "$demo_src" 'scripts/deploy-dev.sh" "$NAMESPACE"' "local source bootstraps CRD+RBAC via deploy-dev.sh (#39)"
-assert_contains "$demo_src" "platform.upload.announce" "kafka_ready requires the CM topics after a reset"
+assert_not_contains "$demo_src" "kafka_ready" "the demo no longer waits for a Kafka cluster"
+assert_not_contains "$demo_src" "need_ns \"\$KAFKA_NAMESPACE\"" "the demo no longer creates the Kafka namespace"
+assert_not_contains "$demo_src" "delete_demo_kafka_topics" "reset no longer deletes Kafka topics"
 assert_contains "$demo_src" "keycloakrealmimport kubernetes-realm" "keycloak_ready requires the realm import after a reset"
 assert_contains "$demo_src" 'name: "${ns}"' "new namespace manifest emits name as a YAML string"
 # Uninstall dispatches before discovery and the architecture gate (review #5)
@@ -1616,17 +1663,6 @@ assert_contains "$manual_plan_m" "--watch --bootstrap-tenant" "manual plan point
 assert_contains "$(cat "${ROOT}/scripts/deploy-dev.sh")" "Darwin) KOS=darwin" "kustomize asset selection covers macOS"
 assert_contains "$(cat "${ROOT}/scripts/deploy-dev.sh")" "kustomize_\${KUSTOMIZE_VERSION}_\${KOS}_\${KARCH}.tar.gz" "download URL uses both OS and architecture"
 
-# Kafka topic deletion failure is fatal (review #3)
-cat >"${td}/oc-kafkafail" <<'EOF'
-#!/bin/bash
-if [[ "$1" == "get" && "$2" == "kafka" ]]; then exit 0; fi
-if [[ "$1" == "delete" ]]; then exit 1; fi
-exit 0
-EOF
-chmod +x "${td}/oc-kafkafail"
-kf_out="$(delete_demo_kafka_topics "${td}/oc-kafkafail" kafka cost-onprem-kafka 2>&1)" && kf_rc=0 || kf_rc=$?
-assert_eq "$kf_rc" "1" "failed Kafka topic deletion fails the reset"
-assert_contains "$kf_out" "topic deletion failed" "failure names the operation"
 # minio-clear wait failure is fatal (review #3)
 cat >"${td}/oc-miniofail" <<'EOF'
 #!/bin/bash
@@ -1694,6 +1730,108 @@ db3="$(recreate_demo_databases "${td2}/oc-foreign3" cost-byoi cost-byoi-infra 2>
 assert_eq "$db3_rc" "1" "credentials present + foreign postgres refuses the wipe"
 assert_contains "$db3" "not demo-owned" "refusal names the ownership mismatch"
 rm -rf "$td2"
+
+
+# --- reporting client: listed in the rendered CR when the CRD supports it ---
+tdrc="$(mktemp -d)"
+cat >"${tdrc}/oc-new-crd" <<'EOF'
+#!/bin/bash
+[[ "$1 $2" == "get crd" ]] && { echo -n "array"; exit 0; }
+exit 1
+EOF
+cat >"${tdrc}/oc-old-crd" <<'EOF'
+#!/bin/bash
+[[ "$1 $2" == "get crd" ]] && exit 0
+exit 1
+EOF
+chmod +x "${tdrc}/oc-new-crd" "${tdrc}/oc-old-crd"
+render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "${tdrc}/cr.yaml" \
+  "apps.example.test" "https://kc.apps.example.test" "cost-byoi" "cost-management" >/dev/null
+cp "${tdrc}/cr.yaml" "${tdrc}/cr-orig.yaml"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-old-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_contains "$rc_out" "skipped: the installed CRD has no spec.rbac.reportingClients" "older CRD: reporting client skipped"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "older CRD: CR unchanged"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 0)"
+assert_contains "$rc_out" "skipped: CMMO_TYPED_IDENTITY=0" "typed identity off: reporting client skipped"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "typed identity off: CR unchanged"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_eq "$rc_out" "added cost-management-operator" "supported CRD: reporting client added"
+# Decode the CR as YAML, as the API server does, and check structure and types.
+# make test-scripts passes the pinned bin/yq as YQ; a direct run uses yq on PATH.
+YQ="${YQ:-yq}"
+command -v "$YQ" >/dev/null 2>&1 || { echo "FAIL: yq is required to decode the rendered CR (run make test-scripts or set YQ)" >&2; fail=1; }
+rbac_json() {
+  "$YQ" -o=json '.spec.rbac' "$1" | python3 -c '
+import json, sys
+rbac = json.load(sys.stdin)
+print(json.dumps({"reportingClients": rbac.get("reportingClients"), "apiReplicas": rbac.get("api", {}).get("replicas")}, sort_keys=True))'
+}
+assert_eq "$(rbac_json "${tdrc}/cr.yaml")" \
+  '{"apiReplicas": 1, "reportingClients": [{"accountNumber": "7890123", "clientId": "cost-management-operator", "orgId": "1234567"}]}' \
+  "reporting client sits under spec.rbac as strings; spec.rbac.api kept"
+
+rc_out="$(add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" cost-management-operator 1234567 7890123 1)"
+assert_contains "$rc_out" "skipped: the CR already lists reporting clients" "second run is a no-op"
+assert_eq "$(grep -c "clientId:" "${tdrc}/cr.yaml")" "1" "second run adds no duplicate"
+
+cp "${tdrc}/cr-orig.yaml" "${tdrc}/cr.yaml"
+add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" 12345 1234567 7890123 1 >/dev/null
+assert_eq "$(rbac_json "${tdrc}/cr.yaml")" \
+  '{"apiReplicas": 1, "reportingClients": [{"accountNumber": "7890123", "clientId": "12345", "orgId": "1234567"}]}' \
+  "numeric-looking client ID stays a string"
+
+cp "${tdrc}/cr-orig.yaml" "${tdrc}/cr.yaml"
+rc_bad_rc=0
+add_reporting_client "${tdrc}/oc-new-crd" "${tdrc}/cr.yaml" 'evil"; x: y' 1234567 7890123 1 >/dev/null 2>&1 || rc_bad_rc=$?
+assert_eq "$rc_bad_rc" "1" "client ID outside the CRD pattern is rejected"
+assert_eq "$(cat "${tdrc}/cr.yaml")" "$(cat "${tdrc}/cr-orig.yaml")" "rejected client ID leaves the CR unchanged"
+rm -rf "$tdrc"
+
+# --- reporting client on an applied CR (completing a --source=manual install) ---
+tdlive="$(mktemp -d)"
+cat >"${tdlive}/oc" <<EOF
+#!/bin/bash
+echo "\$*" >>"${tdlive}/calls"
+case "\$1 \$2" in
+  "get crd") [[ -f "${tdlive}/old-crd" ]] || echo -n "array"; exit 0 ;;
+esac
+case "\$*" in
+  *"get cmsc"*) cat "${tdlive}/current" 2>/dev/null; exit 0 ;;
+  *"patch cmsc"*) exit 0 ;;
+esac
+exit 1
+EOF
+chmod +x "${tdlive}/oc"
+live() { ensure_live_reporting_client "${tdlive}/oc" cost-byoi cost-onprem "$@"; }
+patches() { grep -c "patch cmsc" "${tdlive}/calls" 2>/dev/null || true; }
+
+: >"${tdlive}/calls"
+assert_eq "$(live cost-management-operator 1234567 7890123 1)" "added cost-management-operator" "applied CR without clients: client added"
+patch_args="$(grep "patch cmsc" "${tdlive}/calls")"
+assert_contains "$patch_args" "-n cost-byoi patch cmsc cost-onprem --type=merge -p" "merge patch on the applied CR"
+assert_eq "$(sed -n 's/.* -p //p' <<<"$patch_args" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
+  '{"spec": {"rbac": {"reportingClients": [{"accountNumber": "7890123", "clientId": "cost-management-operator", "orgId": "1234567"}]}}}' \
+  "patch lists the client with string fields"
+
+: >"${tdlive}/calls"
+printf '[{"clientId":"other"}]' >"${tdlive}/current"
+assert_eq "$(live cost-management-operator 1234567 7890123 1)" "skipped: the CR already lists reporting clients" "applied CR with clients: unchanged"
+assert_eq "$(patches)" "0" "applied CR with clients: no patch"
+rm -f "${tdlive}/current"
+
+: >"${tdlive}/calls"
+assert_contains "$(live cost-management-operator 1234567 7890123 0)" "skipped: CMMO_TYPED_IDENTITY=0" "typed identity off: applied CR unchanged"
+touch "${tdlive}/old-crd"
+assert_contains "$(live cost-management-operator 1234567 7890123 1)" "skipped: the installed CRD has no spec.rbac.reportingClients" "older CRD: applied CR unchanged"
+rm -f "${tdlive}/old-crd"
+live_bad_rc=0
+live 'evil"; x' 1234567 7890123 1 >/dev/null 2>&1 || live_bad_rc=$?
+assert_eq "$live_bad_rc" "1" "applied CR: client ID outside the CRD pattern is rejected"
+assert_eq "$(patches)" "0" "skipped and rejected cases send no patch"
+rm -rf "$tdlive"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "demo-preprod tests FAILED" >&2

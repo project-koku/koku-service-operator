@@ -31,7 +31,6 @@ dto_print_plan() {
 Cost Management operator deploy + test
   namespace:     ${NAMESPACE}
   CR name:       ${CR_NAME}
-  kafka NS:      ${KAFKA_NAMESPACE}
   keycloak NS:   ${KEYCLOAK_NAMESPACE}
   S4:            ${DEPLOY_S4} (ns=${S4_NAMESPACE})
   ODF S3 CA:     $([[ "${DEPLOY_S4}" == "true" ]] && echo "n/a (S4 HTTP)" || echo "${ODF_S3_CA_SECRET_NAME:-odf-s3-ca} (when openshift-storage present)")
@@ -136,7 +135,6 @@ dto_create_app_namespace() {
     dto_kubectl_mutate create namespace "${NAMESPACE}"
     dto_log_success "created namespace ${NAMESPACE}"
   fi
-  dto_kubectl label namespace "${NAMESPACE}" cost_management_optimizations=true --overwrite >/dev/null
 }
 
 dto_deploy_rhbk() {
@@ -144,22 +142,10 @@ dto_deploy_rhbk() {
     dto_log_warning "skipping RHBK (--skip-rhbk)"
     return 0
   fi
-  dto_log_step "Deploying Red Hat Build of Keycloak (1/5)"
+  dto_log_step "Deploying Red Hat Build of Keycloak (1/4)"
   export RHBK_NAMESPACE="${KEYCLOAK_NAMESPACE}"
   dto_execute_script "${ROOT}/scripts/deploy-rhbk.sh"
   dto_log_success "RHBK deployment step finished"
-}
-
-dto_deploy_kafka() {
-  if [[ "${SKIP_KAFKA:-false}" == "true" ]]; then
-    dto_log_warning "skipping Kafka (--skip-kafka)"
-    return 0
-  fi
-  dto_log_step "Deploying AMQ Streams / Kafka (2/5)"
-  export KAFKA_NAMESPACE
-  export STORAGE_CLASS
-  dto_execute_script "${ROOT}/scripts/deploy-kafka.sh"
-  dto_log_success "Kafka deployment step finished"
 }
 
 dto_copy_s4_storage_credentials() {
@@ -200,7 +186,7 @@ dto_deploy_s4() {
     dto_log_verbose "skipping S4 (pass --deploy-s4 to enable)"
     return 0
   fi
-  dto_log_step "Deploying S4 storage stand-in (3/5)"
+  dto_log_step "Deploying S4 storage stand-in (2/4)"
   export STORAGE_CLASS
   dto_execute_script "${ROOT}/scripts/deploy-s4-test.sh" "${S4_NAMESPACE}"
   if [[ "${DRY_RUN:-false}" == "true" ]]; then
@@ -216,7 +202,7 @@ dto_deploy_operator() {
     dto_log_warning "skipping operator (--skip-operator)"
     return 0
   fi
-  dto_log_step "Deploying operator in-cluster (4/5)"
+  dto_log_step "Deploying operator in-cluster (3/4)"
   if [[ "${DRY_RUN:-false}" == "true" ]]; then
     dto_log_info "DRY RUN: would run IMG=${IMG} ${ROOT}/scripts/deploy-incluster.sh ${NAMESPACE}"
     return 0
@@ -278,12 +264,31 @@ dto_ensure_odf_s3_ca_secret() {
     --dry-run=client -o yaml | dto_kubectl_mutate apply -f -
 }
 
+# The UI needs {CR_NAME}-ui-oauth-client before the CMSC can reach
+# Available=True, which dto_wait_cmsc_day_one waits for. RHBK creates the
+# source Secret; an existing target Secret is left unchanged.
+dto_mirror_ui_oauth_secret() {
+  if [[ "${SKIP_CMSC:-false}" == "true" ]]; then
+    return 0
+  fi
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then
+    dto_log_info "DRY RUN: would mirror the UI OAuth client Secret into ${NAMESPACE}/${CR_NAME}-ui-oauth-client"
+    return 0
+  fi
+  dto_log_info "Mirroring the UI OAuth client Secret into ${NAMESPACE}"
+  if ! NAMESPACE="${NAMESPACE}" CR_NAME="${CR_NAME}" KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE}" \
+    "${ROOT}/config/samples/byoi/mirror-ui-oauth-secret.sh"; then
+    dto_log_warning "UI OAuth client Secret not mirrored; UIReady and Available stay False until ${NAMESPACE}/${CR_NAME}-ui-oauth-client exists"
+  fi
+}
+
 dto_apply_cmsc() {
   if [[ "${SKIP_CMSC:-false}" == "true" ]]; then
     dto_log_warning "skipping CMSC (--skip-cmsc)"
     return 0
   fi
-  dto_log_step "Applying CostManagementServiceConfig (5/5)"
+  dto_log_step "Applying CostManagementServiceConfig (4/4)"
+  dto_mirror_ui_oauth_secret
 
   if [[ "${DRY_RUN:-false}" == "true" ]]; then
     dto_log_info "DRY RUN: would apply ${CMSC_SAMPLE} and patch lab endpoints"
@@ -402,7 +407,7 @@ dto_parse_duration_seconds() {
 }
 
 # scripts/lib/perf-testing.sh expects logging helpers and globals from its parent
-# orchestrator (LOCAL_SCRIPTS_DIR, log_step, listener-cpu, perf-observability).
+# orchestrator (LOCAL_SCRIPTS_DIR, log_step, perf-observability).
 dto_setup_perf_lib() {
   LOCAL_SCRIPTS_DIR="${ROOT}/scripts"
   PROJECT_ROOT="${ROOT}"
@@ -411,7 +416,6 @@ dto_setup_perf_lib() {
   export TEST_RUNNER="${TEST_RUNNER:-operator}"
   PERF_OUTPUT_DIR="${PERF_OUTPUT_DIR:-${PROJECT_ROOT}/tests/perf-runs}"
   TEST_RUN_ID="${TEST_RUN_ID:-}"
-  CPU_BOOST_APPLIED="${CPU_BOOST_APPLIED:-false}"
   SKIP_GRAFANA_LINKS="${SKIP_GRAFANA_LINKS:-true}"
   METRICS_INTERVAL="${METRICS_INTERVAL:-30}"
 
@@ -427,8 +431,6 @@ dto_setup_perf_lib() {
   [[ -f "${scripts_lib}/perf-common.sh" ]] && source "${scripts_lib}/perf-common.sh"
   perf_sync_release_env
   # shellcheck disable=SC1090
-  [[ -f "${scripts_lib}/listener-cpu.sh" ]] && source "${scripts_lib}/listener-cpu.sh"
-  # shellcheck disable=SC1090
   [[ -f "${scripts_lib}/perf-observability.sh" ]] && source "${scripts_lib}/perf-observability.sh"
   # shellcheck disable=SC1090
   [[ -f "${scripts_lib}/perf-testing.sh" ]] && source "${scripts_lib}/perf-testing.sh"
@@ -440,65 +442,7 @@ dto_perf_cleanup_on_exit() {
     dto_log_warning "Stopping metrics collection..."
     kill -TERM "${METRICS_COLLECTOR_PID}" 2>/dev/null || true
   fi
-  if [[ "${CPU_BOOST_APPLIED:-false}" == "true" ]] && [[ -n "${ORIGINAL_LISTENER_CPU_LIMIT:-}" ]]; then
-    dto_log_warning "Resetting listener CPU to original values..."
-    reset_listener_cpu 2>/dev/null || true
-  fi
   exit "$exit_code"
-}
-
-dto_wait_deploy_ready() {
-  local deploy="$1"
-  local timeout="${2:-600}"
-  local namespace="${NAMESPACE:-cost-onprem}"
-  local deadline=$(( $(date +%s) + timeout ))
-
-  while (( $(date +%s) < deadline )); do
-    if dto_kubectl_mutate get deployment "${deploy}" -n "${namespace}" >/dev/null 2>&1; then
-      if dto_kubectl_mutate rollout status deployment "${deploy}" -n "${namespace}" --timeout=120s 2>/dev/null; then
-        return 0
-      fi
-    fi
-    sleep 10
-  done
-  dto_log_warning "Deployment ${namespace}/${deploy} did not become ready within ${timeout}s"
-  return 1
-}
-
-dto_ensure_perf_listener_resources() {
-  local namespace="${NAMESPACE:-cost-onprem}"
-  local cr_name="${CR_NAME:-${CMSC_NAME:-${HELM_RELEASE_NAME:-cost-onprem}}}"
-
-  if [[ "${DRY_RUN:-false}" == "true" ]]; then
-    dto_log_info "DRY RUN: would patch CMSC listener resources (chart small-profile defaults)"
-    return 0
-  fi
-
-  if ! dto_kubectl get cmsc "${cr_name}" -n "${namespace}" >/dev/null 2>&1; then
-    dto_log_warning "CMSC ${namespace}/${cr_name} not found — skipping listener resource patch"
-    return 0
-  fi
-
-  local limit
-  limit="$(dto_kubectl get cmsc "${cr_name}" -n "${namespace}" \
-    -o jsonpath='{.spec.costManagement.listener.resources.limits.cpu}' 2>/dev/null || true)"
-  if [[ -n "${limit}" ]]; then
-    dto_log_info "CMSC listener CPU limit already set (${limit})"
-    return 0
-  fi
-
-  dto_log_step "Patching CMSC listener resources (chart small-profile defaults)"
-  dto_kubectl_mutate patch cmsc "${cr_name}" -n "${namespace}" --type merge -p \
-    '{"spec":{"costManagement":{"listener":{"resources":{"requests":{"cpu":"150m","memory":"300Mi"},"limits":{"cpu":"300m","memory":"600Mi"}}}}}}'
-
-  local listener_deploy="${cr_name}-koku-listener"
-  if ! dto_wait_deploy_ready "${listener_deploy}" 300; then
-    dto_log_error "Listener ${namespace}/${listener_deploy} not ready after CMSC resource patch"
-    dto_kubectl_mutate get deployment "${listener_deploy}" -n "${namespace}" 2>/dev/null || true
-    dto_kubectl_mutate get pods -n "${namespace}" -l "app.kubernetes.io/component=listener" 2>/dev/null || true
-    exit 1
-  fi
-  dto_log_success "Listener resources applied via CMSC (${listener_deploy})"
 }
 
 dto_run_pytest() {
@@ -510,12 +454,12 @@ dto_run_pytest() {
   fi
 
   # ── Performance-only path ──────────────────────────────────────────────────
-  # Sources scripts/lib/perf-testing.sh which handles profile config, listener
-  # CPU tuning, suite→flag mapping, and result upload.  Mirrors the entrypoint
+  # Sources scripts/lib/perf-testing.sh which handles profile config,
+  # suite→flag mapping, and result upload.  Mirrors the entrypoint
   # used by the legacy chart orchestrator --perf-only path.
   if [[ "${PERF_ONLY:-false}" == "true" ]]; then
     if [[ "${PERF_SUITE:-all}" == "all" ]]; then
-      PERF_SUITE="api,ingestion,scale,soak,valkey,db,kafka,celery,stress,stress_ramp,stress_recovery"
+      PERF_SUITE="api,ingestion,scale,soak,valkey,db,celery,stress,stress_ramp,stress_recovery"
       export PERF_SUITE
     fi
     dto_log_step "Running performance tests (profile: ${PERF_PROFILE:-baseline}, suite: ${PERF_SUITE:-all})"
@@ -530,12 +474,9 @@ dto_run_pytest() {
       dto_log_info "DRY RUN: would call apply_perf_profile_config + run_performance_tests"
       dto_log_info "  PERF_PROFILE=${PERF_PROFILE:-baseline}"
       dto_log_info "  PERF_SUITE=${PERF_SUITE:-all}"
-      dto_log_info "  LISTENER_CPU_LIMIT=${LISTENER_CPU_LIMIT:-<auto>}"
       dto_log_info "  SKIP_PROFILE_CONFIG=${SKIP_PROFILE_CONFIG:-false}"
       return 0
     fi
-
-    dto_ensure_perf_listener_resources
 
     # Homebrew Python sets REQUESTS_CA_BUNDLE; scope the unset to the subprocess
     # so it doesn't bleed into subsequent shell operations.

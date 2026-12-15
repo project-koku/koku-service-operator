@@ -25,17 +25,6 @@ data:
           - targets: ['cost-management-koku-masu.cost-byoi.svc:9000']
             labels: {component: masu}
 
-      - job_name: listener
-        static_configs:
-          - targets: ['cost-management-koku-listener.cost-byoi.svc:9000']
-            labels: {component: listener}
-
-      # ── Ingress upload handler ────────────────────────────────────────────
-      - job_name: ingress
-        static_configs:
-          - targets: ['cost-management-ingress.cost-byoi.svc:9000']
-            labels: {component: ingress}
-
       # ── Prometheus self-monitoring ────────────────────────────────────────
       - job_name: prometheus
         static_configs:

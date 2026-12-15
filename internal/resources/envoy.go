@@ -243,7 +243,7 @@ func EnvoyDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Depl
 }
 
 // envoyVolumes builds the volume list for the Envoy Deployment.
-// User CA secrets (Keycloak, Kafka, cache, object storage) are projected at
+// User CA secrets (Keycloak, cache, object storage) are projected at
 // /ca-extra so CACombineInitContainer merges them into the bundle Envoy uses
 // for JWKS TLS verification.
 func envoyVolumes(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.Volume {
@@ -376,6 +376,12 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	}
 
 	knobs := ProfileKnobsFor(cfg)
+	timeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout)
+	perTryTimeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressPerTryTimeout, knobs.EnvoyIngressPerTryTimeout)
+	// Uploads use the Koku API cluster with the upload timeouts. The readiness
+	// path reaches the API's probe server.
+	uploadRoute := fmt.Sprintf(kokuUploadEnvoyRoute, kokuUploadPath, timeout, perTryTimeout)
+
 	replacer := strings.NewReplacer(
 		"__HTTP_PORT__", strconv.Itoa(int(envoyHTTPPort)),
 		"__ADMIN_PORT__", strconv.Itoa(int(envoyAdminPort)),
@@ -384,9 +390,9 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 		"__JWKS_URI__", jwks,
 		"__LUA__", indentLua(envoyLuaFilter),
 		"__KOKU_HOST__", serviceFQDN(NameKokuAPI(cfg), ns),
-		"__INGRESS_TIMEOUT__", envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout),
-		"__INGRESS_PER_TRY_TIMEOUT__", envoyDuration(cfg.Spec.Auth.Envoy.IngressPerTryTimeout, knobs.EnvoyIngressPerTryTimeout),
-		"__INGRESS_HOST__", serviceFQDN(NameIngress(cfg), ns),
+		"__KOKU_UPLOAD_ROUTE__", uploadRoute,
+		"__KOKU_HEALTH_PORT__", strconv.Itoa(int(kokuAPIHealthPort)),
+		"__UPLOAD_READY_PATH__", kokuUploadHealthPath,
 		"__RBAC_HOST__", serviceFQDN(NameRBACAPI(cfg), ns),
 		"__KC_HOST__", kcHost,
 		"__KC_PORT__", strconv.Itoa(int(kcPort)),
@@ -394,6 +400,23 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	)
 	return replacer.Replace(envoyYAMLTemplate)
 }
+
+// The route timeout starts only after Envoy has received the request body.
+// max_stream_duration bounds the whole upload, so a slow client cannot hold a
+// shared Koku API thread longer than the upload timeout, and the API pod's
+// termination grace period covers every upload in flight.
+const kokuUploadEnvoyRoute = `              - match:
+                  path: "%[1]s"
+                route:
+                  cluster: koku-api-backend
+                  timeout: %[2]s
+                  max_stream_duration:
+                    max_stream_duration: %[2]s
+                  retry_policy:
+                    retry_on: 5xx,reset,connect-failure,refused-stream
+                    num_retries: 2
+                    per_try_timeout: %[3]s
+`
 
 func indentLua(s string) string {
 	lines := strings.Split(s, "\n")
@@ -458,19 +481,10 @@ const envoyYAMLTemplate = `static_resources:
               - match:
                   path: "/api/ingress/ready"
                 route:
-                  cluster: ingress-backend
+                  cluster: koku-api-health
                   timeout: 10s
-                  prefix_rewrite: "/"
-              - match:
-                  prefix: "/api/ingress/"
-                route:
-                  cluster: ingress-backend
-                  timeout: __INGRESS_TIMEOUT__
-                  retry_policy:
-                    retry_on: 5xx,reset,connect-failure,refused-stream
-                    num_retries: 2
-                    per_try_timeout: __INGRESS_PER_TRY_TIMEOUT__
-          http_filters:
+                  prefix_rewrite: "__UPLOAD_READY_PATH__"
+__KOKU_UPLOAD_ROUTE__          http_filters:
           - name: envoy.filters.http.jwt_authn
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
@@ -514,18 +528,18 @@ __LUA__
               socket_address:
                 address: __KOKU_HOST__
                 port_value: 8000
-  - name: ingress-backend
+  - name: koku-api-health
     connect_timeout: 5s
     type: STRICT_DNS
     load_assignment:
-      cluster_name: ingress-backend
+      cluster_name: koku-api-health
       endpoints:
       - lb_endpoints:
         - endpoint:
             address:
               socket_address:
-                address: __INGRESS_HOST__
-                port_value: 8080
+                address: __KOKU_HOST__
+                port_value: __KOKU_HEALTH_PORT__
   - name: rbac-api-backend
     connect_timeout: 5s
     type: STRICT_DNS
@@ -583,27 +597,39 @@ local function has_realm_role(jwt_data, role_name)
   return false
 end
 
-local function build_xrhid_json(org_id, account_number, user_type, username, email, is_org_admin)
-  local function escape_json(str)
-    if type(str) ~= "string" then
-      str = tostring(str)
-    end
-    str = string.gsub(str, "\\", "\\\\")
-    str = string.gsub(str, '"', '\\"')
-    str = string.gsub(str, "\n", "\\n")
-    str = string.gsub(str, "\r", "\\r")
-    str = string.gsub(str, "\t", "\\t")
-    return str
+local function escape_json(str)
+  str = tostring(str)
+  return (string.gsub(str, '[%z\1-\31\\"]', function(char)
+    if char == "\\" or char == '"' then return "\\" .. char end
+    return string.format("\\u%04x", string.byte(char))
+  end))
+end
+
+local function build_reporting_identity(org_id, account_number, jwt_data)
+  local client_id = jwt_data["azp"]
+  local issuer = jwt_data["iss"]
+  local subject = jwt_data["sub"]
+  if type(client_id) ~= "string" or client_id == "" or #client_id > 255
+    or type(issuer) ~= "string" or issuer == "" or #issuer > 1024
+    or type(subject) ~= "string" or subject == "" or #subject > 255 then
+    return nil
   end
+  return string.format(
+    '{"org_id":"%s","identity":{"org_id":"%s","account_number":"%s","type":"ServiceAccount","service_account":{"username":"%s","client_id":"%s","issuer":"%s","subject":"%s"}},"entitlements":{"cost_management":{"is_entitled":true}}}',
+    escape_json(org_id), escape_json(org_id), escape_json(account_number),
+    escape_json("service-account-" .. client_id), escape_json(client_id), escape_json(issuer), escape_json(subject)
+  )
+end
+
+local function build_xrhid_json(org_id, account_number, username, email, is_org_admin)
   org_id = escape_json(org_id)
   account_number = escape_json(account_number)
-  user_type = escape_json(user_type)
   username = escape_json(username or "user")
   email = escape_json(email or (username .. "@noreply.local"))
   local admin_str = is_org_admin and "true" or "false"
   return string.format(
-    '{"org_id":"%s","identity":{"org_id":"%s","account_number":"%s","type":"%s","user":{"username":"%s","email":"%s","is_org_admin":%s}},"entitlements":{"cost_management":{"is_entitled":true}}}',
-    org_id, org_id, account_number, user_type, username, email, admin_str
+    '{"org_id":"%s","identity":{"org_id":"%s","account_number":"%s","type":"User","user":{"username":"%s","email":"%s","is_org_admin":%s}},"entitlements":{"cost_management":{"is_entitled":true}}}',
+    org_id, org_id, account_number, username, email, admin_str
   )
 end
 
@@ -642,15 +668,26 @@ function envoy_on_request(request_handle)
       request_handle:respond({[":status"] = "401"}, "Unauthorized: Invalid account_number")
       return
     end
-    local username = jwt_data["preferred_username"] or jwt_data["sub"] or "user"
-    username = tostring(username)
-    local email = jwt_data["email"]
-    if email then email = tostring(email) end
-    if not email or email == "" then
-      email = username .. "@example.com"
+    local xrhid_json
+    local machine = jwt_data["rh_service_account"]
+    if machine ~= nil then
+      -- The mapper belongs only to confidential client-credentials clients.
+      -- A marked token always takes this path, even with a realm admin role.
+      if machine == true then
+        xrhid_json = build_reporting_identity(org_id, account_number, jwt_data)
+      end
+      if xrhid_json == nil then
+        request_handle:respond({[":status"] = "401"}, "Unauthorized: Invalid reporting identity claims")
+        return
+      end
+    else
+      local username = tostring(jwt_data["preferred_username"] or jwt_data["sub"] or "user")
+      local email = jwt_data["email"]
+      if email then email = tostring(email) end
+      if not email or email == "" then email = username .. "@example.com" end
+      local is_org_admin = has_realm_role(jwt_data, "org-admin")
+      xrhid_json = build_xrhid_json(org_id, account_number, username, email, is_org_admin)
     end
-    local is_org_admin = has_realm_role(jwt_data, "org-admin")
-    local xrhid_json = build_xrhid_json(org_id, account_number, "User", username, email, is_org_admin)
     local xrhid_b64 = request_handle:base64Escape(xrhid_json)
     request_handle:headers():replace("X-Rh-Identity", xrhid_b64)
     local auth_header = request_handle:headers():get("authorization")

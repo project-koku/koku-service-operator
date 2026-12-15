@@ -5,7 +5,7 @@ Tests per-queue worker replica scaling to find diminishing-returns points,
 and worker memory OOM thresholds.
 
 Test IDs:
-- PERF-CEL-001: Per-queue replica sweep (OCP / summary / listener)
+- PERF-CEL-001: Per-queue replica sweep (OCP / summary)
 - PERF-CEL-002: Worker OOM threshold (memory constraint)
 """
 
@@ -98,7 +98,6 @@ def run_ingestion_batch(
     namespace: str,
     concurrent_sources: int,
     ingress_url: str,
-    ingress_pod: str,
     koku_api_pod: str,
     koku_api_url: str,
     rh_identity_header: str,
@@ -112,10 +111,10 @@ def run_ingestion_batch(
     """Register sources, upload concurrently, wait for processing, drain queues.
 
     Reusable building block for any test that needs a controlled ingestion
-    workload without Kafka-specific monitoring.
+    workload.
 
     ``koku_api_pod`` is used for source registration because the operator
-    NetworkPolicy does not allow ingress_pod to reach koku-api:8000.
+    NetworkPolicy admits only selected pods to koku-api:8000.
     """
     result = IngestionBatchResult(
         label=label,
@@ -214,17 +213,14 @@ _CEL_001_EXPERIMENTS = {
     "medium": [
         pytest.param("ocp", [1, 2, 4], id="ocp-1-2-4"),
         pytest.param("summary", [1, 2, 4], id="summary-1-2-4"),
-        pytest.param("listener", [1, 2, 3], id="listener-1-2-3"),
     ],
     "large": [
         pytest.param("ocp", [1, 2, 4], id="ocp-1-2-4"),
         pytest.param("summary", [1, 2, 4], id="summary-1-2-4"),
-        pytest.param("listener", [1, 2, 3], id="listener-1-2-3"),
     ],
     "xlarge": [
         pytest.param("ocp", [1, 2, 4], id="ocp-1-2-4"),
         pytest.param("summary", [1, 2, 4], id="summary-1-2-4"),
-        pytest.param("listener", [1, 2, 3], id="listener-1-2-3"),
     ],
 }
 CEL_001_EXPERIMENTS = _CEL_001_EXPERIMENTS.get(
@@ -247,10 +243,6 @@ WORKER_COMPONENTS = {
         "deployment_suffix": "celery-worker-summary",
         "label": "cost-onprem.io/worker-queue=summary",
     },
-    "listener": {
-        "deployment_suffix": "koku-listener",
-        "label": "app.kubernetes.io/component=listener",
-    },
 }
 
 
@@ -264,7 +256,7 @@ WORKER_COMPONENTS = {
 class TestCeleryReplicaSweep:
     """PERF-CEL-001: Per-queue replica sweep.
 
-    For each worker type (OCP, summary, listener), scales replicas through
+    For each worker type (OCP, summary), scales replicas through
     a series of levels while holding other components constant.  Measures
     end-to-end processing time and DB CPU at each level to identify
     diminishing returns and bottleneck shifts.
@@ -293,7 +285,6 @@ class TestCeleryReplicaSweep:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup: PerfCleanupTracker,
-        ingress_pod: str,
         koku_api_pod: str,
     ):
         """Scale one worker component through replica levels, measuring processing time."""
@@ -323,7 +314,6 @@ class TestCeleryReplicaSweep:
                         namespace=self.namespace,
                         concurrent_sources=concurrent,
                         ingress_url=ingress_url,
-                        ingress_pod=ingress_pod,
                         koku_api_pod=koku_api_pod,
                         koku_api_url=koku_api_url,
                         rh_identity_header=rh_identity_header,
@@ -456,7 +446,6 @@ class TestWorkerOOMThreshold:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup: PerfCleanupTracker,
-        ingress_pod: str,
         koku_api_pod: str,
     ):
         """Constrain OCP worker memory and run ingestion to detect OOMKill."""
@@ -489,7 +478,6 @@ class TestWorkerOOMThreshold:
                     namespace=self.namespace,
                     concurrent_sources=3,
                     ingress_url=ingress_url,
-                    ingress_pod=ingress_pod,
                     koku_api_pod=koku_api_pod,
                     koku_api_url=koku_api_url,
                     rh_identity_header=rh_identity_header,
@@ -578,7 +566,6 @@ class TestColdWarmCharacterization:
         perf_collector: PerfResultCollector,
         rh_identity_header: str,
         perf_cleanup: PerfCleanupTracker,
-        ingress_pod: str,
         koku_api_pod: str,
     ):
         """Run two sequential batches, capturing warm-state indicators around each."""
@@ -604,7 +591,6 @@ class TestColdWarmCharacterization:
                     namespace=self.namespace,
                     concurrent_sources=concurrent,
                     ingress_url=ingress_url,
-                    ingress_pod=ingress_pod,
                     koku_api_pod=koku_api_pod,
                     koku_api_url=koku_api_url,
                     rh_identity_header=rh_identity_header,

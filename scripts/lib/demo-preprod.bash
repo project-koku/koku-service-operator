@@ -25,7 +25,6 @@ patch_operator_dockerfile() {
 # Optional workload image overrides (used by `demo-preprod.sh --crc` for arm64;
 # unset on the amd64/clusterbot path, so the rendered CR is byte-identical there):
 #   DEMO_KOKU_IMAGE / DEMO_KOKU_TAG              koku api + masu
-#   DEMO_INGRESS_IMAGE / DEMO_INGRESS_TAG        ingress
 #   DEMO_UI_IMAGE / DEMO_UI_TAG                  koku-ui-onprem
 
 render_preprod_cr() {
@@ -70,10 +69,8 @@ text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer
 # config/samples/byoi/app/costmanagementserviceconfig.yaml; when the matching
 # env var is empty the line is left untouched (amd64 path renders unchanged).
 _overrides = [
-    ("DEMO_KOKU_IMAGE",       "repository: quay.io/project-koku/koku"),
-    ("DEMO_KOKU_TAG",         'tag: "422f758"'),
-    ("DEMO_INGRESS_IMAGE",    "repository: quay.io/iop/ingress"),
-    ("DEMO_INGRESS_TAG",      'tag: "sha-6dde23d"'),
+    ("DEMO_KOKU_IMAGE",       "repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem"),
+    ("DEMO_KOKU_TAG",         'tag: "2353b161432088ddd109382e944d8d8f05d3fa16"'),
     ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
     ("DEMO_UI_TAG",           'tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"'),
 ]
@@ -439,7 +436,7 @@ assert_arch_compatible() {
   echo "error: cluster architecture is ${arch}, but these images cannot run on it:" >&2
   printf '  - %s\n' "${bad[@]}" >&2
   if [[ "$arch" == "arm64" ]]; then
-    echo "  The published v0.0.1 operator and workload images are amd64-only; multi-arch" >&2
+    echo "  The published v0.0.1 operator and UI images are amd64-only; multi-arch" >&2
     echo "  builds are pending in project-koku/koku-service-operator#219. Pin arm64" >&2
     echo "  rebuilds via the DEMO_*_IMAGE overrides, or set ARCH_CHECK=0 to skip this check." >&2
   else
@@ -568,7 +565,7 @@ import json, sys
 d = json.load(sys.stdin)
 conds = {c["type"]: c for c in d.get("status", {}).get("conditions", [])}
 positive = ["Available", "UIReady", "DiscoveryComplete", "DatabaseReady",
-            "CacheReady", "KafkaReady", "StorageReady", "AuthenticationReady",
+            "CacheReady", "StorageReady", "AuthenticationReady",
             "SchemaUpToDate", "RBACReady", "IngressReady", "GatewayReady"]
 negative = ["Progressing", "Degraded"]
 fails = 0
@@ -885,28 +882,18 @@ DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE);
   fi
 }
 
-# Delete the Cost Management Kafka topics (label-scoped to OUR Kafka cluster —
-# a shared namespace with foreign topics on other clusters is not touched).
-# The cluster itself and the AMQ Streams operator are kept by the instance
-# reset; deploy-kafka.sh recreates missing topics on re-install.
-delete_demo_kafka_topics() {
+# An older demo created a namespace for Kafka (KAFKA_NAMESPACE, default kafka).
+# True only when that namespace exists and carries this demo's owner
+# annotation, so --uninstall removes our leftover but never a namespace the
+# demo does not own. An API error counts as "not ours".
+legacy_demo_namespace_owned() {
   local kubectl="${1:?kubectl/oc binary}"
   local ns="${2:?namespace required}"
-  local cluster="${3:?kafka cluster name required}"
-  if ! "$kubectl" -n "$ns" get kafka "$cluster" >/dev/null 2>&1; then
-    echo "  skipping Kafka topic deletion: kafka/${cluster} not found in ${ns}"
-    return 0
-  fi
-  echo "  deleting Cost Management Kafka topics (cluster ${cluster})…"
-  # A failed delete (not a missing resource — that skips above) is fatal:
-  # stale topics with old messages would contaminate the next install while
-  # the reset claims success (review).
-  if ! "$kubectl" delete kafkatopic -n "$ns" -l "strimzi.io/cluster=${cluster}" \
-      --ignore-not-found --timeout=120s >/dev/null 2>&1; then
-    echo "error: Kafka topic deletion failed in ${ns} — the reset will not continue over" >&2
-    echo "  possibly-stale topics. Inspect: ${kubectl} -n ${ns} get kafkatopic -l strimzi.io/cluster=${cluster}" >&2
-    return 1
-  fi
+  local owner="${3:?owner required}"
+  local value
+  value="$("$kubectl" get namespace "$ns" --ignore-not-found \
+    -o jsonpath='{.metadata.annotations.service\.costmanagement\.openshift\.io/demo-owner}' 2>/dev/null)" || return 1
+  [[ -n "$value" && "$value" == "$owner" ]]
 }
 
 # Delete the Cost Management realm via the Keycloak Admin API, keeping the
@@ -1113,7 +1100,7 @@ EOF
 demo_profile_banner() {
   cat <<'EOF'
 Demo/evaluation profile — not for production.
-  Insecure settings in use: demo realm user, Kafka PLAINTEXT, sslMode=disable,
+  Insecure settings in use: demo realm user, sslMode=disable,
   OIDC insecureSkipVerify. For production see docs/install/production.md.
 EOF
 }
@@ -1265,4 +1252,107 @@ oauth_mirror_needed() {
   fi
   # Secret exists: still needed when Keycloak is being (re)provisioned.
   [[ "$keycloak_skipped" != "1" ]]
+}
+
+# List the realm's CMMO client under spec.rbac.reportingClients of a rendered CR,
+# so the operator bootstraps its service-account principal. deploy-rhbk.sh adds
+# the rh_service_account mapper to that client unless CMMO_TYPED_IDENTITY=0, and
+# its tokens carry the demo admin's org_id and account_number. Runs only when the
+# installed CRD has the field: an older operator's CRD would reject the CR.
+# Prints one line: "added <client>" or "skipped: <reason>".
+add_reporting_client() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local cr_file="${2:?CR file}"
+  local client="${3:?client ID}"
+  local org_id="${4:?org_id}"
+  local account="${5:?account number}"
+  local typed="${6:-1}"
+  local var
+  if [[ "$typed" == "0" ]]; then
+    echo "skipped: CMMO_TYPED_IDENTITY=0 (the CMMO client keeps the User identity)"
+    return 0
+  fi
+  for var in "$client" "$org_id" "$account"; do
+    if [[ ! "$var" =~ ^[a-zA-Z0-9._-]{1,128}$ ]]; then
+      echo "error: reporting client values must match ^[a-zA-Z0-9._-]{1,128}\$ (got: ${var})" >&2
+      return 1
+    fi
+  done
+  local field_type
+  field_type="$("$kubectl" get crd costmanagementserviceconfigs.service.costmanagement.openshift.io \
+    -o jsonpath='{.spec.versions[?(@.name=="v1alpha1")].schema.openAPIV3Schema.properties.spec.properties.rbac.properties.reportingClients.type}' 2>/dev/null)" || field_type=""
+  if [[ "$field_type" != "array" ]]; then
+    echo "skipped: the installed CRD has no spec.rbac.reportingClients"
+    return 0
+  fi
+  python3 - "$cr_file" "$client" "$org_id" "$account" <<'PY'
+import sys
+from pathlib import Path
+
+path, client, org_id, account = sys.argv[1:5]
+text = Path(path).read_text()
+if "reportingClients:" in text:
+    print("skipped: the CR already lists reporting clients")
+    sys.exit(0)
+needle = "\n  rbac:\n"
+if text.count(needle) != 1:
+    raise SystemExit("add_reporting_client: expected exactly one top-level spec.rbac block in the CR")
+block = (
+    "    reportingClients:\n"
+    f'      - clientId: "{client}"\n'
+    f'        orgId: "{org_id}"\n'
+    f'        accountNumber: "{account}"\n'
+)
+Path(path).write_text(text.replace(needle, needle + block, 1))
+print(f"added {client}")
+PY
+}
+
+# ensure_live_reporting_client is add_reporting_client for a CR that is already
+# applied, as after a --source=manual install: the console flow applies the
+# rendered CR as is. It lists the CMMO client with a merge patch only when the
+# CRD has the field and the CR lists no reporting clients.
+# Prints one line: "added <client>" or "skipped: <reason>".
+ensure_live_reporting_client() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace}"
+  local cr_name="${3:?CR name}"
+  local client="${4:?client ID}"
+  local org_id="${5:?org_id}"
+  local account="${6:?account number}"
+  local typed="${7:-1}"
+  local var current field_type patch
+  if [[ "$typed" == "0" ]]; then
+    echo "skipped: CMMO_TYPED_IDENTITY=0 (the CMMO client keeps the User identity)"
+    return 0
+  fi
+  for var in "$client" "$org_id" "$account"; do
+    if [[ ! "$var" =~ ^[a-zA-Z0-9._-]{1,128}$ ]]; then
+      echo "error: reporting client values must match ^[a-zA-Z0-9._-]{1,128}\$ (got: ${var})" >&2
+      return 1
+    fi
+  done
+  field_type="$("$kubectl" get crd costmanagementserviceconfigs.service.costmanagement.openshift.io \
+    -o jsonpath='{.spec.versions[?(@.name=="v1alpha1")].schema.openAPIV3Schema.properties.spec.properties.rbac.properties.reportingClients.type}' 2>/dev/null)" || field_type=""
+  if [[ "$field_type" != "array" ]]; then
+    echo "skipped: the installed CRD has no spec.rbac.reportingClients"
+    return 0
+  fi
+  if ! current="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.reportingClients}')"; then
+    echo "error: cannot read CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
+  if [[ -n "$current" && "$current" != "[]" ]]; then
+    echo "skipped: the CR already lists reporting clients"
+    return 0
+  fi
+  patch="$(python3 -c 'import json, sys
+c, o, a = sys.argv[1:4]
+print(json.dumps({"spec": {"rbac": {"reportingClients": [{"clientId": c, "orgId": o, "accountNumber": a}]}}}))' \
+    "$client" "$org_id" "$account")"
+  if ! "$kubectl" -n "$namespace" patch cmsc "$cr_name" --type=merge -p "$patch" >/dev/null; then
+    echo "error: cannot add the reporting client to CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
+  echo "added ${client}"
 }
