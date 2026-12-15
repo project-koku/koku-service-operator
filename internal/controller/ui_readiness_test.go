@@ -2,14 +2,17 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
 	"github.com/project-koku/koku-service-operator/internal/resources"
@@ -53,7 +56,7 @@ func uiReadyFixture(t *testing.T) (*CostManagementServiceConfigReconciler, *cost
 }
 
 // A valid OAuth Secret is not enough: UIReady and Available wait for the UI
-// Deployment (oauth2-proxy + app) to be ready.
+// Deployment (auth sidecar + app) to be ready.
 func TestReconcileUI_DeploymentNotReady_BlocksUIReady(t *testing.T) {
 	r, cfg, _ := uiReadyFixture(t)
 
@@ -71,6 +74,46 @@ func TestReconcileUI_DeploymentNotReady_BlocksUIReady(t *testing.T) {
 	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonWaitingForUI {
 		t.Fatalf("expected Available=False %s, got %+v", reasonWaitingForUI, avail)
+	}
+}
+
+// reconcileUI renders the auth sidecar config with the client-id from the
+// user's OAuth Secret, and the Deployment carries the matching config hash.
+func TestReconcileUI_AppliesAuthConfigFromOAuthSecret(t *testing.T) {
+	r, cfg, c := uiReadyFixture(t)
+	if _, err := r.reconcileUI(context.Background(), cfg); err != nil {
+		t.Fatalf("reconcileUI: %v", err)
+	}
+	cm := &corev1.ConfigMap{}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: resources.NameUIAuthConfigMap(cfg)}, cm); err != nil {
+		t.Fatalf("get UI auth ConfigMap: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(cm.Data["envoy.yaml"]), &doc); err != nil {
+		t.Fatalf("UI auth config is not valid YAML: %v", err)
+	}
+	var clientIDs, secrets []string
+	walkYAMLStrings(doc, "", func(key, value string) {
+		if key == "client_id" {
+			clientIDs = append(clientIDs, value)
+		}
+		if strings.Contains(value, "s3cret") {
+			secrets = append(secrets, key)
+		}
+	})
+	if len(clientIDs) != 1 || clientIDs[0] != "cost-ui" {
+		t.Errorf("client_id values = %v, want the Secret's client-id [cost-ui]", clientIDs)
+	}
+	if len(secrets) != 0 {
+		t.Fatalf("the client secret must never be rendered into the ConfigMap (found under %v)", secrets)
+	}
+	dep := &appsv1.Deployment{}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: resources.NameUI(cfg)}, dep); err != nil {
+		t.Fatalf("get UI Deployment: %v", err)
+	}
+	want := resources.UIDeployment(cfg, "cost-ui").Spec.Template.Annotations
+	if got := dep.Spec.Template.Annotations["koku.costmanagement.io/ui-auth-config-hash"]; got == "" || got != want["koku.costmanagement.io/ui-auth-config-hash"] {
+		t.Errorf("config hash = %q, want %q", got, want["koku.costmanagement.io/ui-auth-config-hash"])
 	}
 }
 
@@ -95,7 +138,7 @@ func TestReconcileUI_DeploymentReady_SetsUIReady(t *testing.T) {
 	}
 }
 
-// Cluster-observed misreport: after Ready, the UI pod crash-looped (oauth2-proxy
+// Cluster-observed misreport: after Ready, the UI pod crash-looped (the auth proxy
 // could not verify Keycloak TLS) while the CR kept UIReady=True and
 // Available=True AllComponentsReady. A drift pass must flip both to False.
 func TestReconcileUI_DriftPass_UICrash_ClearsAvailable(t *testing.T) {
@@ -365,5 +408,22 @@ func TestReconcileUI_Degraded_StableAcrossMigrationPass(t *testing.T) {
 	deg := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionDegraded)
 	if deg == nil || deg.Status != metav1.ConditionTrue || !deg.LastTransitionTime.Equal(&degradedSince) {
 		t.Fatalf("expected Degraded=True with stable LastTransitionTime %s, got %+v", degradedSince, deg)
+	}
+}
+
+// walkYAMLStrings calls fn with the enclosing key of every string value in an
+// unmarshalled YAML document.
+func walkYAMLStrings(node any, key string, fn func(key, value string)) {
+	switch v := node.(type) {
+	case map[string]any:
+		for k, child := range v {
+			walkYAMLStrings(child, k, fn)
+		}
+	case []any:
+		for _, child := range v {
+			walkYAMLStrings(child, key, fn)
+		}
+	case string:
+		fn(key, v)
 	}
 }
