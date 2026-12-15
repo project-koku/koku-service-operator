@@ -3,7 +3,9 @@ UI tests for Keycloak logout flow.
 
 These tests validate the OAuth/OIDC logout flow through the browser,
 ensuring users are properly logged out via Keycloak and the SSO session
-is fully terminated.
+is fully terminated. The Envoy auth-proxy sidecar handles /logout: it
+clears its session cookies and redirects to the Keycloak end_session
+endpoint, which redirects back to / and then to the Keycloak login.
 
 Verifies: FLPATH-2966 - Add logout to the UI
 """
@@ -12,6 +14,13 @@ import re
 
 import pytest
 from playwright.sync_api import Page, expect
+
+# Session cookies the Envoy auth-proxy sidecar (oauth2 filter) sets after login.
+SESSION_COOKIES = ("BearerToken", "OauthHMAC", "OauthExpires", "IdToken", "RefreshToken")
+
+
+def _session_cookie_names(page: Page) -> set:
+    return {c["name"] for c in page.context.cookies()} & set(SESSION_COOKIES)
 
 
 @pytest.mark.ui
@@ -23,9 +32,17 @@ class TestLogoutFlow:
     def test_logout_redirects_to_login(
         self, authenticated_page: Page, ui_url: str, keycloak_config
     ):
-        """Verify /logout redirects through oauth2-proxy sign_out to Keycloak login."""
+        """Verify /logout goes through Keycloak end_session back to the Keycloak login."""
         authenticated_page.goto(ui_url)
         authenticated_page.wait_for_load_state("networkidle")
+
+        end_session_requests = []
+        authenticated_page.on(
+            "request",
+            lambda req: end_session_requests.append(req.url)
+            if "/protocol/openid-connect/logout" in req.url
+            else None,
+        )
 
         # Navigate to logout endpoint
         authenticated_page.goto(f"{ui_url}/logout")
@@ -41,13 +58,21 @@ class TestLogoutFlow:
         # Login form should be visible (session fully terminated)
         expect(authenticated_page.locator('input[name="username"]')).to_be_visible()
 
+        assert end_session_requests, "Expected /logout to redirect to the Keycloak end_session endpoint"
+        assert "id_token_hint=" in end_session_requests[0], (
+            f"end_session redirect lacks id_token_hint: {end_session_requests[0]}"
+        )
+        assert "post_logout_redirect_uri=" in end_session_requests[0], (
+            f"end_session redirect lacks post_logout_redirect_uri: {end_session_requests[0]}"
+        )
+
     def test_session_invalidated_after_logout(
         self, authenticated_page: Page, ui_url: str, keycloak_config
     ):
         """Verify accessing a protected page after logout requires re-authentication.
 
         This confirms the Keycloak SSO session is destroyed (via id_token_hint),
-        not just the local oauth2-proxy cookie.
+        not just the local auth-proxy session cookies.
         """
         authenticated_page.goto(ui_url)
         authenticated_page.wait_for_load_state("networkidle")
@@ -67,21 +92,16 @@ class TestLogoutFlow:
         )
         expect(authenticated_page.locator('input[name="username"]')).to_be_visible()
 
-    def test_oauth_cookie_cleared_after_logout(
+    def test_session_cookies_cleared_after_logout(
         self, authenticated_page: Page, ui_url: str, keycloak_config
     ):
-        """Verify the _oauth2_proxy session cookie is removed after logout."""
+        """Verify the auth-proxy session cookies are removed after logout."""
         authenticated_page.goto(ui_url)
         authenticated_page.wait_for_load_state("networkidle")
 
-        cookies_before = authenticated_page.context.cookies()
-        session_cookies_before = [
-            c for c in cookies_before
-            if c["name"].startswith("_oauth2_proxy")
-            and c["name"] != "_oauth2_proxy_csrf"
-        ]
-        assert session_cookies_before, (
-            "Expected _oauth2_proxy session cookie(s) to exist before logout"
+        before = _session_cookie_names(authenticated_page)
+        assert {"BearerToken", "OauthHMAC"} <= before, (
+            f"Expected BearerToken and OauthHMAC session cookies before logout, got {sorted(before)}"
         )
 
         authenticated_page.goto(f"{ui_url}/logout")
@@ -89,14 +109,9 @@ class TestLogoutFlow:
             f"**/{keycloak_config.realm}/**", timeout=15000
         )
 
-        cookies_after = authenticated_page.context.cookies()
-        session_cookies_after = [
-            c for c in cookies_after
-            if c["name"].startswith("_oauth2_proxy")
-            and c["name"] != "_oauth2_proxy_csrf"
-        ]
-        assert not session_cookies_after, (
-            "Expected _oauth2_proxy session cookie(s) to be cleared after logout"
+        after = _session_cookie_names(authenticated_page)
+        assert not after, (
+            f"Expected auth-proxy session cookies to be cleared after logout, still set: {sorted(after)}"
         )
 
     def test_back_button_after_logout_does_not_restore_session(

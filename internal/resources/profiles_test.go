@@ -46,7 +46,7 @@ func smallCells() []profileCell {
 		cell(CeleryWorkload("cost_model"), 1, "100m", "200m", "1Gi", "2Gi"),
 		noReplicas(WorkloadKeycloakSync, "100m", "250m", "256Mi", "512Mi"),
 		cell(WorkloadEnvoy, 2, "100m", "500m", "128Mi", "256Mi"),
-		cell(WorkloadUIOAuthProxy, 1, "50m", "100m", "64Mi", "128Mi"),
+		cell(WorkloadUIAuthProxy, 1, "50m", "100m", "64Mi", "128Mi"),
 		noReplicas(WorkloadUIApp, "50m", "100m", "64Mi", "128Mi"),
 	}
 }

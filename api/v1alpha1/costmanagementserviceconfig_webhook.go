@@ -3,6 +3,8 @@ package v1alpha1
 import (
 	"context"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,12 +39,52 @@ var _ admission.Validator[*CostManagementServiceConfig] = &CostManagementService
 
 // ValidateCreate implements admission.Validator.
 func (c *CostManagementServiceConfig) ValidateCreate(_ context.Context, obj *CostManagementServiceConfig) (admission.Warnings, error) {
-	return nil, obj.validateCostManagementServiceConfig()
+	return obj.admissionWarnings(), obj.validateCostManagementServiceConfig()
 }
 
 // ValidateUpdate implements admission.Validator.
 func (c *CostManagementServiceConfig) ValidateUpdate(_ context.Context, _, newObj *CostManagementServiceConfig) (admission.Warnings, error) {
-	return nil, newObj.validateCostManagementServiceConfig()
+	return newObj.admissionWarnings(), newObj.validateCostManagementServiceConfig()
+}
+
+func (c *CostManagementServiceConfig) admissionWarnings() admission.Warnings {
+	return append(c.deprecationWarnings(), c.uiEnvoyWarnings()...)
+}
+
+// envoyMinorTag matches the Envoy minor version in upstream image tags such as
+// v1.32.13 or distroless-v1.38.2.
+var envoyMinorTag = regexp.MustCompile(`v1\.(\d+)`)
+
+// uiEnvoyWarnings flags gateway images known to predate Envoy 1.39, which the
+// UI auth sidecar needs (oauth2 end_session, refresh token, deny redirect). An
+// explicit image overrides the release image under every image policy.
+func (c *CostManagementServiceConfig) uiEnvoyWarnings() admission.Warnings {
+	img := c.Spec.Auth.Envoy.Image
+	tooOld := strings.HasSuffix(img.Repository, "/proxyv2-rhel9")
+	if strings.HasSuffix(img.Repository, "envoyproxy/envoy") {
+		if m := envoyMinorTag.FindStringSubmatch(img.Tag); m != nil {
+			if minor, err := strconv.Atoi(m[1]); err == nil && minor < 39 {
+				tooOld = true
+			}
+		}
+	}
+	if !tooOld {
+		return nil
+	}
+	return admission.Warnings{"spec.auth.envoy.image predates Envoy 1.39, which the UI auth sidecar needs; " +
+		"the UI will not start. Remove the override or use OSSM 3 istio-proxyv2-rhel9 (1.31.4 or later)"}
+}
+
+// deprecationWarnings flags settings that no longer take effect. The CRD
+// defaults cookieExpire/cookieRefresh, so every CR carries them; only the
+// image, which users set deliberately, is reported.
+func (c *CostManagementServiceConfig) deprecationWarnings() admission.Warnings {
+	img := c.Spec.UI.OAuthProxy.Image
+	if img.Repository == "" && img.Tag == "" && img.Digest == "" {
+		return nil
+	}
+	return admission.Warnings{"spec.ui.oauthProxy.image is deprecated and ignored: " +
+		"the UI login runs in an Envoy sidecar that uses spec.auth.envoy.image"}
 }
 
 // ValidateDelete implements admission.Validator.

@@ -9,13 +9,15 @@ organization attributes separately after the client is configured.
 
 ## What this client does
 
-The Cost Management UI includes oauth2-proxy, which redirects a browser to
-your identity provider for sign-in. After a successful login, the provider
-redirects the browser back to oauth2-proxy. oauth2-proxy exchanges the
-authorization code using this client's ID and secret, then maintains the user
-session.
+The Cost Management UI includes an Envoy auth-proxy sidecar, which redirects a
+browser to your identity provider for sign-in. After a successful login, the
+provider redirects the browser back to the sidecar. The sidecar exchanges the
+authorization code using this client's ID and secret, then keeps the user
+session in encrypted cookies and refreshes the access token when it expires.
+On logout, it ends the provider session and returns the browser to the UI.
 
-The provider must issue an access token that contains the user's `org_id` and
+The sidecar forwards the access token to the gateway. The provider must issue
+an access token that contains the user's `org_id` and
 `account_number` claims. The Cost Management gateway rejects a token that is
 missing either claim.
 
@@ -58,6 +60,7 @@ and create a client with these settings.
 | Standard flow | Enabled |
 | Direct access grants | Disabled in production |
 | Valid redirect URI | The exact UI callback URL shown above |
+| Valid post logout redirect URIs | The UI base URL followed by `/*` |
 | Web origins | The UI base URL |
 
 Copy the client secret from the client's Credentials tab. Do not put this
@@ -125,7 +128,7 @@ stringData:
 ```
 
 Apply the Secret, then allow the operator to reconcile. The UI Deployment's
-oauth2-proxy container reads these two values; neither key may be empty.
+auth-proxy container reads these two values; neither key may be empty.
 
 ## Validate the configuration
 
@@ -136,8 +139,11 @@ oauth2-proxy container reads these two values; neither key may be empty.
    method. Confirm that it includes `org_id`, `account_number`, a matching
    `aud` value, and `org-admin` in `realm_access.roles` for an administrator.
 4. Confirm that an administrator can open Cost Management and User Access.
+5. Open `/logout` and confirm that the browser returns to the identity
+   provider sign-in page.
 
 If `UIReady=False` has reason `OAuthClientSecretMissing`, check the Secret name
 and its non-empty `client-id` and `client-secret` keys. If login returns to the
 UI with an error, verify that the registered redirect URI exactly matches the
-UI callback URL.
+UI callback URL. If logout stops on an identity provider error page, verify
+the post logout redirect URI.

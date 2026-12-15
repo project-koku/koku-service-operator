@@ -138,10 +138,10 @@ func RBACAPINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networ
 }
 
 // -----------------------------------------------------------------------------
-// UI (oauth2-proxy)
+// UI (Envoy auth sidecar)
 // -----------------------------------------------------------------------------
 
-// UINetworkPolicy allows OpenShift ingress to reach the UI oauth2-proxy on 8443.
+// UINetworkPolicy allows OpenShift ingress to reach the UI auth sidecar on 8443.
 func UINetworkPolicy(cfg *costv1alpha1.CostManagementServiceConfig) *networkingv1.NetworkPolicy {
 	return netpol(cfg, cfg.Name+"-ui", "ui", []networkingv1.NetworkPolicyIngressRule{{
 		From: []networkingv1.NetworkPolicyPeer{

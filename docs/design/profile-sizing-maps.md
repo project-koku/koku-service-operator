@@ -40,7 +40,7 @@ CPU values are requests/limits; memory values are requests/limits.
 | Celery worker `cost_model` | 1 | 100m / 200m | 1Gi / 2Gi |
 | Keycloak sync CronJob | — | 100m / 250m | 256Mi / 512Mi |
 | Envoy gateway | 2 | 100m / 500m | 128Mi / 256Mi |
-| UI oauth proxy | 1 | 50m / 100m | 64Mi / 128Mi |
+| UI auth proxy (`ui-auth-proxy`) | 1 | 50m / 100m | 64Mi / 128Mi |
 | UI app container | Shares UI pod | 50m / 100m | 64Mi / 128Mi |
 
 The four workers `default`, `cost_model`, `refresh`, and `download` use 1Gi/2Gi
