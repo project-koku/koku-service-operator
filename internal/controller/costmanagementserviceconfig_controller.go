@@ -405,7 +405,17 @@ func (r *CostManagementServiceConfigReconciler) reconcileStack(ctx context.Conte
 	r.completeProgressing(cfg, priorProgressing)
 	// Periodic drift correction: re-apply all desired state every 5 minutes so
 	// manual edits to managed resources are reverted without waiting for an event.
-	return ctrl.Result{RequeueAfter: requeueDrift}, nil
+	return ctrl.Result{RequeueAfter: bootstrapRetryRequeue(cfg)}, nil
+}
+
+// bootstrapRetryRequeue shortens the drift interval while the reporting-client
+// bootstrap Job could not be reconciled. That error does not stop the pass, so
+// its retry comes from the requeue of the completed pass.
+func bootstrapRetryRequeue(cfg *costv1alpha1.CostManagementServiceConfig) time.Duration {
+	if rbac := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady); rbac != nil && rbac.Reason == reasonReportingClientBootstrapError {
+		return requeueSlow
+	}
+	return requeueDrift
 }
 
 // markReady publishes the success state at the end of a full pipeline pass.
@@ -697,8 +707,29 @@ func (r *CostManagementServiceConfigReconciler) reconcileCoreServices(ctx contex
 		r.setCondition(cfg, costv1alpha1.ConditionAvailable, metav1.ConditionFalse, reasonWaitingForRBAC, msgWaitingForRBACAPI)
 		return Result{RequeueAfter: requeueSlow}, nil
 	}
-	r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionTrue, reasonRBACAvailable, "")
 
+	// Reporting-client bootstrap runs beside the rollout and never blocks it:
+	// a running Job does not requeue the pass, because a requeue would stop
+	// the later phases. The controller owns the Job, so its completion or
+	// failure triggers the next reconcile.
+	// Errors maintaining the Job are reported the same way and retried by
+	// bootstrapRetryRequeue at the end of the pass.
+	bootstrap, err := r.reconcileRBACBootstrap(ctx, cfg)
+	if err != nil {
+		msg := fmt.Sprintf("Reporting-client bootstrap could not be reconciled and will be retried: %v", err)
+		log.FromContext(ctx).Error(err, "reporting-client bootstrap")
+		if prev := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionRBACReady); prev == nil || prev.Reason != reasonReportingClientBootstrapError {
+			r.Recorder.Event(cfg, corev1.EventTypeWarning, reasonReportingClientBootstrapError, msg)
+		}
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionFalse, reasonReportingClientBootstrapError, msg)
+	} else if bootstrap.Failure != "" {
+		if bootstrap.NewFailure {
+			r.Recorder.Event(cfg, corev1.EventTypeWarning, reasonReportingClientBootstrapFailed, bootstrap.Failure)
+		}
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionFalse, reasonReportingClientBootstrapFailed, bootstrap.Failure)
+	} else {
+		r.setCondition(cfg, costv1alpha1.ConditionRBACReady, metav1.ConditionTrue, reasonRBACAvailable, "")
+	}
 	return r.waitForCoreServiceReadiness(ctx, cfg)
 }
 
