@@ -2007,6 +2007,63 @@ assert_eq "$live_bad_rc" "1" "applied CR: client ID outside the CRD pattern is r
 assert_eq "$(patches)" "0" "skipped and rejected cases send no patch"
 rm -rf "$tdlive"
 
+# --- Keycloak principal sync on an applied CR (completing a --source=manual install) ---
+lsdir="$(mktemp -d)"
+cat >"${lsdir}/oc" <<EOF
+#!/bin/bash
+args="\$*"
+echo "\$args" >>"${lsdir}/calls"
+case "\$args" in
+  *"get secret "*) [[ -f "${lsdir}/has-secret" ]]; exit \$? ;;
+  *"keycloakSync.enabled"*) cat "${lsdir}/enabled" 2>/dev/null; exit 0 ;;
+  *"get cmsc "*) cat "${lsdir}/current" 2>/dev/null; exit 0 ;;
+  *"patch cmsc "*) exit 0 ;;
+  *"get cronjob "*)
+    n=\$(( \$(cat "${lsdir}/cron-polls" 2>/dev/null || echo 0) + 1 )); echo \$n >"${lsdir}/cron-polls"
+    [[ -f "${lsdir}/cron-after" ]] && (( n > \$(cat "${lsdir}/cron-after") )); exit \$? ;;
+  *"create job "*) exit 0 ;;
+  *"get job "*) echo Complete; exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "${lsdir}/oc"
+lsync() { ensure_live_keycloak_sync "${lsdir}/oc" cost-demo cost-management "$@"; }
+lpatches() { grep -c "patch cmsc" "${lsdir}/calls" 2>/dev/null || true; }
+
+: >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: no Secret cost-demo/keycloak-client-secret-rbac-sync" "applied CR: no sync Secret, no change"
+assert_eq "$(lpatches)" "0" "applied CR: no patch without the Secret"
+
+touch "${lsdir}/has-secret"; : >"${lsdir}/calls"
+assert_eq "$(lsync)" "enabled (keycloak-client-secret-rbac-sync)" "applied CR: sync enabled"
+ls_patch="$(grep "patch cmsc" "${lsdir}/calls")"
+assert_contains "$ls_patch" "-n cost-demo patch cmsc cost-management --type=merge -p" "applied CR: merge patch"
+assert_eq "$(sed -n 's/.* -p //p' <<<"$ls_patch" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
+  '{"spec": {"rbac": {"keycloakSync": {"clientSecretRef": {"key": "CLIENT_SECRET", "name": "keycloak-client-secret-rbac-sync"}, "enabled": true}}}}' \
+  "applied CR: patch enables keycloakSync with the Secret"
+
+printf '{"enabled":false}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: the CR already configures spec.rbac.keycloakSync" "applied CR: existing keycloakSync left alone"
+assert_eq "$(lpatches)" "0" "applied CR: no patch when keycloakSync is configured"
+rm -f "${lsdir}/current"
+ls_rc=0; lsync 'bad name;x' >/dev/null 2>&1 || ls_rc=$?
+assert_eq "$ls_rc" "1" "applied CR: invalid Secret name rejected"
+
+# run_keycloak_sync_once waits for the CronJob once the CR enables the sync
+echo true >"${lsdir}/enabled"; echo 2 >"${lsdir}/cron-after"; rm -f "${lsdir}/cron-polls"
+ls_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${lsdir}/oc" cost-demo cost-management 30 2>&1)" && ls_rc=0 || ls_rc=$?
+assert_eq "$ls_rc" "0" "sync enabled on the CR: waits for the CronJob, then runs"
+assert_contains "$ls_out" "completed (cost-management-rbac-keycloak-sync-demo-" "sync Job runs once the CronJob appears"
+rm -f "${lsdir}/cron-after" "${lsdir}/cron-polls"
+ls_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${lsdir}/oc" cost-demo cost-management 0 2>&1)" && ls_rc=0 || ls_rc=$?
+assert_eq "$ls_rc" "1" "sync enabled but no CronJob: times out"
+assert_contains "$ls_out" "did not appear within 0s" "CronJob timeout is reported"
+rm -f "${lsdir}/enabled"
+ls_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${lsdir}/oc" cost-demo cost-management 30 2>&1)" && ls_rc=0 || ls_rc=$?
+assert_eq "$ls_rc" "0" "sync disabled: still skipped"
+assert_contains "$ls_out" "skipped: no CronJob" "sync disabled: skip message kept"
+rm -rf "$lsdir"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "demo-preprod tests FAILED" >&2
   exit 1

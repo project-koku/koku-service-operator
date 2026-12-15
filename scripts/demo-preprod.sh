@@ -879,6 +879,10 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
         "${COST_MGMT_OPERATOR_CLIENT_ID:-cost-management-operator}" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" \
         "${CMMO_TYPED_IDENTITY:-1}")" || exit 1
       echo "  reporting client: ${reporting_client_result}"
+      # Same for the principal sync: without it the realm users never become
+      # RBAC principals and the smoke check below gets 403.
+      keycloak_sync_result="$(ensure_live_keycloak_sync "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || exit 1
+      echo "  Keycloak principal sync: ${keycloak_sync_result}"
       sync_result="$(run_keycloak_sync_once "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || {
         echo "error: Keycloak principal sync failed — see the log above" >&2
         exit 1
@@ -1206,7 +1210,7 @@ Install the operator through the OpenShift console:
 
         $(printf %q "$KUBECTL")${context_option} apply -f $(printf %q "$CR_FILE")
 
-Then finish the install (reporting client, demo tenant bootstrap + smoke check) and observe:
+Then finish the install (reporting client, principal sync, demo tenant bootstrap + smoke check) and observe:
 
   ./scripts/demo-preprod.sh${context_option} --watch --bootstrap-tenant
 EOF

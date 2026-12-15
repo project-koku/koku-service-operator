@@ -1349,6 +1349,42 @@ print(f"enabled ({secret})")
 PY
 }
 
+# ensure_live_keycloak_sync is add_keycloak_sync for a CR that is already
+# applied, as after a --source=manual install: the console flow applies the
+# rendered CR without spec.rbac.keycloakSync. Enables it with a merge patch when
+# the sync client Secret exists and the CR does not configure keycloakSync.
+# Prints one line: "enabled (<secret>)" or "skipped: <reason>".
+ensure_live_keycloak_sync() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace}"
+  local cr_name="${3:?CR name}"
+  local secret="${4:-keycloak-client-secret-rbac-sync}"
+  local current patch
+  if [[ ! "$secret" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]]; then
+    echo "error: invalid Secret name for the Keycloak sync client: ${secret}" >&2
+    return 1
+  fi
+  if ! "$kubectl" -n "$namespace" get secret "$secret" >/dev/null 2>&1; then
+    echo "skipped: no Secret ${namespace}/${secret} (deploy-rhbk.sh creates it)"
+    return 0
+  fi
+  if ! current="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync}')"; then
+    echo "error: cannot read CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
+  if [[ -n "$current" && "$current" != "{}" ]]; then
+    echo "skipped: the CR already configures spec.rbac.keycloakSync"
+    return 0
+  fi
+  patch="$(python3 -c 'import json, sys
+print(json.dumps({"spec": {"rbac": {"keycloakSync": {"enabled": True, "clientSecretRef": {"name": sys.argv[1], "key": "CLIENT_SECRET"}}}}}))' "$secret")"
+  if ! "$kubectl" -n "$namespace" patch cmsc "$cr_name" --type=merge -p "$patch" >/dev/null; then
+    echo "error: cannot enable spec.rbac.keycloakSync on CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
+  echo "enabled (${secret})"
+}
+
 # Run one Keycloak principal sync now instead of waiting for the CronJob's
 # first scheduled run (up to 15 minutes), so the realm users exist as RBAC
 # principals before the tenant smoke check. Skips when the CronJob is absent
@@ -1362,8 +1398,22 @@ run_keycloak_sync_once() {
   local cronjob="${cr_name}-rbac-keycloak-sync"
   local job state deadline
   if ! "$kubectl" -n "$namespace" get cronjob "$cronjob" >/dev/null 2>&1; then
-    echo "skipped: no CronJob ${namespace}/${cronjob} (spec.rbac.keycloakSync is disabled)"
-    return 0
+    local enabled
+    enabled="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync.enabled}' 2>/dev/null)" || enabled=""
+    if [[ "$enabled" != "true" ]]; then
+      echo "skipped: no CronJob ${namespace}/${cronjob} (spec.rbac.keycloakSync is disabled)"
+      return 0
+    fi
+    # Just enabled (as after a manual install): wait for the operator to
+    # create the CronJob.
+    deadline=$((SECONDS + timeout))
+    until "$kubectl" -n "$namespace" get cronjob "$cronjob" >/dev/null 2>&1; do
+      if (( SECONDS >= deadline )); then
+        echo "error: spec.rbac.keycloakSync is enabled but CronJob ${namespace}/${cronjob} did not appear within ${timeout}s" >&2
+        return 1
+      fi
+      sleep "${DEMO_SYNC_POLL_SECONDS:-5}"
+    done
   fi
   # Job names are DNS labels (63 characters); keep room for the suffix.
   job="${cronjob:0:46}-demo-$(date +%s)"

@@ -90,7 +90,7 @@ For **arm64 clusters** until #219 lands: copy the opt-in
                                            # operator only, on your own infrastructure
 ./scripts/demo-preprod.sh --watch          # observe an existing install (read-only) until the UI is ready
 ./scripts/demo-preprod.sh --watch --bootstrap-tenant
-                                           # also list the CMMO reporting client and provision the demo tenant — completes a manual-source install
+                                           # also list the CMMO reporting client, enable the principal sync and provision the demo tenant — completes a manual-source install
 ./scripts/demo-preprod.sh --console        # print the OpenShift console URL and username
 ```
 
@@ -214,8 +214,9 @@ in `openshift-marketplace` with the resolved catalog image (grpc), install
 `beta`, All namespaces, the demo namespace, Automatic), wait for the CSV to be
 `Succeeded`, then `oc apply -f` the rendered CR file, then finish and observe
 with `--watch --bootstrap-tenant` (read-only observing is plain `--watch`).
-That step also lists the CMMO client under `spec.rbac.reportingClients`, which
-the console flow leaves out.
+That step also lists the CMMO client under `spec.rbac.reportingClients` and
+enables `spec.rbac.keycloakSync`, which the console flow leaves out, then runs
+one principal sync once the operator has created its CronJob.
 
 ## Configuration
 
