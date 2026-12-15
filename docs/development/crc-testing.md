@@ -238,42 +238,69 @@ Use the helper script (port-forward + skopeo):
 ./scripts/push-image-crc.sh <host>/<namespace>/<image>:<tag>
 ```
 
-### Object storage mock on arm64 CRC
+### Object storage on CRC (S4)
 
-`scripts/deploy-s4-test.sh` pulls `quay.io/rh-aiservices-bu/s4:latest`, whose
-image index has no `linux/arm64` entry — on an Apple Silicon CRC the pod stays
-in `ImagePullBackOff`. MinIO's own images are not an alternative anymore: the
-community edition was archived in early 2026 and its images were removed from
-Docker Hub and Quay. A working arm64 route is a maintained MinIO mirror,
-pulled locally and pushed to the internal registry:
+CRC has no ODF/NooBaa, so use S4 (Ceph RGW with a web UI) as the S3 endpoint.
+`scripts/deploy-s4-test.sh` installs the S4 Helm chart **and pins the matching
+container image** (default release `v0.4.2` → image `0.4.2`; override with
+`S4_RELEASE_TAG` / `S4_IMAGE_TAG`).
+
+**Apple Silicon (arm64):** S4 `0.4.2` and later publish `linux/arm64` and
+`linux/amd64` in one image index, so the script works on an arm64 CRC as is.
+S4 `0.4.1` and earlier were amd64-only and ended in `ImagePullBackOff` on
+arm64 — do not pin those there. S4 0.4 also changed its storage engine and has
+no in-place migration from 0.3.x: use a fresh PVC (`./scripts/deploy-s4-test.sh
+s4-test cleanup` first when redeploying over an older install).
+
+Always `cleanup` before re-running the script. Each run generates a new secret
+key, but S4 creates the `s4admin` user only once per PVC, so re-running over an
+existing volume leaves the stored user on the old key and S3 answers `403`.
 
 ```bash
-docker pull --platform linux/arm64 docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-docker tag docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z \
-  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
-# certificate-based kubeconfig: mint a ServiceAccount token with
-# system:image-builder on cost-onprem first, then export REGISTRY_CREDS
-# (see scripts/push-image-crc.sh)
-REGISTRY_CREDS="regpush:<token>" ./scripts/push-image-crc.sh \
-  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
+# kubectl/helm must target CRC: oc whoami --show-server → https://api.crc.testing:6443
+./scripts/deploy-s4-test.sh s4-test          # honours STORAGE_CLASS, STORAGE_SIZE
+kubectl get pods -n s4-test                  # s4-... 1/1 Running
 ```
 
-Deploy it **in the CR namespace** (same-namespace ServiceAccounts pull their
-own registry images out of the box), reference the in-cluster registry path
-`image-registry.openshift-image-registry.svc:5000/cost-onprem/minio:smoke`,
-source `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from a Secret with keys
-`access-key` / `secret-key` (the same keys `objectStorage.secretName`
-expects), and give it a **PVC** — buckets on an `emptyDir` evaporate when the
-pod is recreated. Then point `spec.objectStorage` at
-`<service>.<namespace>.svc.cluster.local:9000` with `useSSL: false` and create
-the bucket; the koku image ships boto3:
+What the script gives you:
 
-```python
-s3 = boto3.client("s3", endpoint_url="http://<service>.<ns>.svc.cluster.local:9000",
-                  aws_access_key_id="<access-key>", aws_secret_access_key="<secret-key>",
-                  config=Config(s3={"addressing_style": "path"}))
-s3.create_bucket(Bucket="koku-bucket")
+- A **PVC** (`s4-data`, mounted at `/var/lib/ceph/radosgw`) from the cluster
+  default StorageClass — buckets on an `emptyDir` would evaporate with the pod.
+- The S3 API on `s4.s4-test.svc.cluster.local:7480` (plain HTTP). Set
+  `spec.objectStorage.endpoint: s4.s4-test.svc.cluster.local`, `port: 7480` and
+  `useSSL: false`. The operator uses path-style addressing.
+- Secret `s4-credentials` in the S4 namespace with keys `access-key` /
+  `secret-key` (user `s4admin`). `objectStorage.secretName` expects a Secret
+  with those same keys in the CR namespace, so copy it. `deploy-test-operator.sh
+  --deploy-s4` does this for you as `cost-onprem-storage-credentials`; by hand:
+
+```bash
+ACCESS_KEY=$(kubectl get secret s4-credentials -n s4-test -o jsonpath='{.data.access-key}' | base64 -d)
+SECRET_KEY=$(kubectl get secret s4-credentials -n s4-test -o jsonpath='{.data.secret-key}' | base64 -d)
+kubectl create secret generic cost-onprem-storage-credentials -n cost-onprem \
+  --from-literal=access-key="$ACCESS_KEY" --from-literal=secret-key="$SECRET_KEY" \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
+
+The script does **not** create the bucket, and `StorageReady` stays False
+(`HeadBucket` 404) until it exists. The koku image ships boto3; once the koku
+API pod is up:
+
+```bash
+oc -n cost-onprem exec deploy/cost-onprem-koku-api -- python3 -c "
+import boto3, os
+from botocore.config import Config
+s3 = boto3.client('s3', endpoint_url=os.environ['S3_ENDPOINT'],
+  aws_access_key_id=os.environ['AWS_ACCESS_KEY_ID'],
+  aws_secret_access_key=os.environ['AWS_SECRET_ACCESS_KEY'],
+  config=Config(s3={'addressing_style': 'path'}))
+s3.create_bucket(Bucket='koku-bucket')
+"
+```
+
+Before the koku API exists, run the same snippet from any pod with boto3 and
+the credentials above. See also
+[clusterbot-operator-pytest.md](clusterbot-operator-pytest.md#s3-buckets-before-cmsc-recommended).
 
 ### UI OAuth client Secret (Keycloak stays external)
 
