@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests for safe_curl in scripts/deploy-rhbk.sh (no cluster required).
+# Unit tests for scripts/deploy-rhbk.sh helpers: safe_curl and the
+# reporting-client mapper step (no cluster required).
 #
 # Prow e2e-pytest failed in assign_sync_client_realm_roles: curl exit 6
 # (Could not resolve host) under `set -e` aborted the script with no log
@@ -289,6 +290,87 @@ case "$tls_out" in
   *"TLS verification failed"*) : ;;
   *) echo "FAIL: TLS failure is named as such" >&2; fail=1 ;;
 esac
+
+# ensure_reporting_client_mapper: an existing realm (no realm import) gets
+# exactly the mapper the gateway accepts when CMMO_TYPED_IDENTITY=1, and none
+# when it is 0. The stub keeps the client's mappers in a JSON file.
+kc_state="${stub_dir}/kc"
+mkdir -p "$kc_state"
+cat >"${stub_dir}/curl" <<EOF
+#!/usr/bin/env bash
+method=GET url="" data=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -X) method="\$2"; shift 2 ;;
+    --data|-d) data="\$2"; shift 2 ;;
+    --header|-H|--max-time|--cacert|-o|-w) shift 2 ;;
+    -*) shift ;;
+    *) url="\$1"; shift ;;
+  esac
+done
+[[ "\$data" == @* ]] && data="\$(cat "\${data#@}")"
+echo "\$method \$url" >> "${kc_state}/calls"
+store="${kc_state}/mappers.json"
+case "\$url" in
+  */protocol/openid-connect/token) printf '{"access_token":"tok"}' ;;
+  *"/clients?clientId=cost-management-operator") printf '[{"id":"uuid-1","clientId":"cost-management-operator"}]' ;;
+  *"/clients?clientId="*) printf '[]' ;;
+  */clients/uuid-1/protocol-mappers/models)
+    if [ "\$method" = POST ]; then
+      [ -f "${kc_state}/ignore-post" ] || jq --argjson m "\$data" '. + [\$m + {id: "new-\(length)"}]' "\$store" > "\$store.tmp" && mv "\$store.tmp" "\$store"
+    else
+      cat "\$store"
+    fi ;;
+  */clients/uuid-1/protocol-mappers/models/*)
+    jq --arg id "\${url##*/}" 'map(select(.id != \$id))' "\$store" > "\$store.tmp" && mv "\$store.tmp" "\$store" ;;
+  *) printf '{}' ;;
+esac
+EOF
+chmod +x "${stub_dir}/curl"
+get_admin_credentials() { ADMIN_USERNAME=admin; ADMIN_PASSWORD=pw; }
+good_mapper='{"id":"good","protocolMapper":"oidc-hardcoded-claim-mapper","config":{"claim.name":"rh_service_account","claim.value":"true","jsonType.label":"boolean","access.token.claim":"true"}}'
+string_mapper='{"id":"str","protocolMapper":"oidc-hardcoded-claim-mapper","config":{"claim.name":"rh_service_account","claim.value":"true","jsonType.label":"String","access.token.claim":"true"}}'
+other_mapper='{"id":"org","protocolMapper":"oidc-hardcoded-claim-mapper","config":{"claim.name":"org_id","claim.value":"1"}}'
+set_mappers() { printf '%s' "$1" >"${kc_state}/mappers.json"; : >"${kc_state}/calls"; }
+count() { grep -c "^$1 .*/protocol-mappers/models" "${kc_state}/calls" 2>/dev/null || true; }
+reporting() { jq -c '[.[] | select(.config["claim.name"] == "rh_service_account") | {type: .config["jsonType.label"]}]' "${kc_state}/mappers.json"; }
+ids() { jq -c '[.[].id]' "${kc_state}/mappers.json"; }
+mapper_rc() {
+  local rc=0
+  ( KEYCLOAK_ADMIN_BASE=https://kc.example CMMO_TYPED_IDENTITY="$1" COST_MGMT_OPERATOR_CLIENT_ID="${2:-cost-management-operator}" \
+      ensure_reporting_client_mapper ) >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+
+set_mappers "[$other_mapper]"
+assert_eq "$(mapper_rc 1)" "0" "existing realm: mapper added"
+assert_eq "$(reporting)" '[{"type":"boolean"}]' "existing realm: one boolean mapper"
+assert_eq "$(count POST)" "1" "existing realm: one mapper POST"
+: >"${kc_state}/calls"
+assert_eq "$(mapper_rc 1)" "0" "second run succeeds"
+assert_eq "$(count POST)$(count DELETE)" "00" "second run changes nothing"
+
+set_mappers "[$other_mapper,$good_mapper]"
+assert_eq "$(mapper_rc 1)" "0" "correct mapper: step succeeds"
+assert_eq "$(ids)" '["org","good"]' "correct mapper: left unchanged"
+
+set_mappers "[$other_mapper,$string_mapper]"
+assert_eq "$(mapper_rc 1)" "0" "string-typed mapper: repaired"
+assert_eq "$(reporting)" '[{"type":"boolean"}]' "string-typed mapper replaced by a boolean one"
+assert_eq "$(count DELETE)" "1" "string-typed mapper deleted"
+
+set_mappers "[$other_mapper,$good_mapper,$string_mapper]"
+assert_eq "$(mapper_rc 0)" "0" "typed identity off: step succeeds"
+assert_eq "$(ids)" '["org"]' "typed identity off: every rh_service_account mapper removed, others kept"
+: >"${kc_state}/calls"
+assert_eq "$(mapper_rc 0)" "0" "typed identity off, second run succeeds"
+assert_eq "$(count POST)$(count DELETE)" "00" "typed identity off, second run changes nothing"
+
+set_mappers "[]"; touch "${kc_state}/ignore-post"
+assert_eq "$(mapper_rc 1)" "1" "a mapper that does not read back fails the step"
+rm -f "${kc_state}/ignore-post"
+assert_eq "$(mapper_rc 1 missing-client)" "1" "a missing CMMO client fails the step"
+assert_eq "$(mapper_rc 2)" "1" "an invalid CMMO_TYPED_IDENTITY fails the step"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2

@@ -7,7 +7,10 @@ connect to Valkey.
 
 Configure API replicas and resources under `spec.rbac.api`. Enable periodic
 Keycloak membership sync with `spec.rbac.keycloakSync`; its `clientSecretRef`
-must point to a Secret containing the client secret. The binary is built into
+must point to a Secret containing the client secret. List reporting clients
+under `spec.rbac.reportingClients`; the `<cr>-rbac-bootstrap` Job runs
+`rbac-mini bootstrap` for each one (see
+[CMMO setup](../install/cmmo.md#register-a-reporting-client)). The binary is built into
 the operator image, so an operator image update also updates the RBAC service.
 
 ## Updating the rbac-mini source
@@ -29,17 +32,14 @@ make crc-operator-image RBAC_MINI_LOCAL_DIR=../rbac-mini
 Leaving `RBAC_MINI_LOCAL_DIR` unset clears any staged source and builds the
 Dockerfile pin.
 
-The current pin includes the Sources administrator bootstrap behavior from
-[rbac-mini PR #10](https://github.com/project-koku/rbac-mini/pull/10) and the
-org-admin write authorization from
-[PR #17](https://github.com/project-koku/rbac-mini/pull/17). The IQE harness
-uses `rbac-mini bootstrap` for its service-account principals; this bootstrap
-grants Sources administrator only. Confirm whether the IQE cost-model cases
-need an additional least-privilege Cost Management role.
-[rbac-mini PR #19](https://github.com/project-koku/rbac-mini/pull/19) merged as
-`2083d1c`. The operator still pins `981142b`, which predates that change;
-updating the pin and adding operator coverage for permission-based RBAC reads
-and writes remains an open follow-up.
+The current pin includes service-account group membership
+([rbac-mini PR #23](https://github.com/project-koku/rbac-mini/pull/23)),
+upstream membership parity and principal type matching
+([PR #24](https://github.com/project-koku/rbac-mini/pull/24)), and the
+RBAC-on-RBAC authorization from
+[PR #19](https://github.com/project-koku/rbac-mini/pull/19). Bootstrap grants
+Sources administrator only. Confirm whether the IQE cost-model cases need an
+additional least-privilege Cost Management role.
 
 ## Existing Django RBAC data
 
