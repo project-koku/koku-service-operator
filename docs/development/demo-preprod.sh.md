@@ -189,6 +189,10 @@ later reports `Unauthorized`.
 - `--reset` deletes the selected CMSC, wipes the demo Keycloak realm, PostgreSQL databases, Valkey cache, and MinIO buckets,
   then recreates the application namespace for reinstall. If a wipe fails,
   reset stops before deleting the namespace and its database credentials.
+  The reinstall re-imports the realm, which gives every client a new secret.
+  A CMMO on the cluster keeps the old one in `cost-management-auth-secret` and
+  gets `unauthorized_client`; refresh it after the reinstall (see
+  [Troubleshooting](#troubleshooting)).
 - `--uninstall` removes the demo-owned application and infrastructure
   namespaces and then exits. A `kafka` namespace (`KAFKA_NAMESPACE`) left by
   an older demo is removed too, but only if it carries this demo's owner
@@ -258,6 +262,18 @@ overrides).
   exist. Recovery: re-run the installer (its App Secrets step recreates the
   secret), then rerun `--reset`. For a demo-owned infra namespace,
   `--uninstall` removes the namespace and its databases.
+- **CMMO reports `unauthorized_client` after `--reset`** — the realm re-import
+  gave the `cost-management-operator` client a new secret, and CMMO's
+  `cost-management-auth-secret` still holds the old one. Copy the new secret
+  from the Keycloak namespace:
+
+  ```bash
+  oc -n costmanagement-metrics-operator patch secret cost-management-auth-secret --type=merge \
+    -p "{\"data\":{\"client_secret\":\"$(oc -n keycloak get secret \
+      keycloak-client-secret-cost-management-operator -o jsonpath='{.data.CLIENT_SECRET}')\"}}"
+  ```
+
+  CMMO uses it on its next upload cycle.
 - **CMSC deletion times out** — verify that the operator is running and can
   complete finalizer cleanup, then retry. See the [manual recovery
   procedure](../install/uninstall.md#if-the-namespace-is-already-terminating)
