@@ -8,7 +8,6 @@ Cleanup includes:
   - S3 data files (uploaded cost data)
   - Database processing records (manifests, report status)
   - Valkey cache (optional, via pod restart)
-  - Koku listener state (optional, via pod restart)
 """
 
 import subprocess
@@ -283,52 +282,6 @@ def restart_valkey(namespace: str, timeout: int = 120) -> dict:
         return {"success": False, "error": str(e)}
 
 
-def restart_koku_listener(namespace: str, timeout: int = 180) -> dict:
-    """Restart Koku listener to clear in-memory state.
-    
-    Args:
-        namespace: Kubernetes namespace
-        timeout: Timeout in seconds to wait for pod to be ready
-        
-    Returns:
-        Dict with restart status
-    """
-    try:
-        # Delete listener pod
-        result = subprocess.run(
-            [
-                "oc", "delete", "pod", "-n", namespace,
-                "-l", "app.kubernetes.io/component=listener",
-                "--wait=false"
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        
-        # Wait for pod to be ready
-        time.sleep(10)  # Brief pause before checking
-        
-        result = subprocess.run(
-            [
-                "oc", "wait", "--for=condition=ready", "pod",
-                "-l", "app.kubernetes.io/component=listener",
-                "-n", namespace,
-                f"--timeout={timeout}s"
-            ],
-            capture_output=True,
-            text=True,
-            timeout=timeout + 10,
-        )
-        
-        return {"success": result.returncode == 0}
-        
-    except subprocess.TimeoutExpired:
-        return {"success": False, "error": "Timeout waiting for listener"}
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
-
 def full_cleanup(
     namespace: str,
     db_pod: str,
@@ -348,7 +301,7 @@ def full_cleanup(
         org_id: Organization ID to clean up
         s3_config: Optional S3 configuration dict with endpoint, access_key, secret_key, bucket
         cluster_id: Optional cluster ID to limit cleanup scope
-        restart_services: Whether to restart Valkey and listener (slower but more thorough)
+        restart_services: Whether to restart Valkey (slower but more thorough)
         verbose: Whether to print progress
         database: Database name (detected from deployment, defaults to 'koku')
         db_user: Database user (detected from deployment, defaults to 'koku')
@@ -411,16 +364,7 @@ def full_cleanup(
                 print("     ✅ Valkey restarted")
             else:
                 print(f"     ⚠️  Valkey restart failed: {valkey_result.get('error')}")
-        
-        if verbose:
-            print("  🔄 Restarting Koku listener...")
-        listener_result = restart_koku_listener(namespace)
-        results["listener"] = listener_result
-        if verbose:
-            if listener_result.get("success"):
-                print("     ✅ Listener restarted")
-            else:
-                print(f"     ⚠️  Listener restart failed: {listener_result.get('error')}")
+
     
     if verbose:
         print("  ✅ Cleanup complete\n")

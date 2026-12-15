@@ -383,21 +383,18 @@ extract_cluster_config() {
     export DYNACONF_ONPREM_MASU_PORT=""
     export DYNACONF_ONPREM_MASU_SCHEME="https"
     
-    # S3/object storage configuration (used by cost_minio_settings fixture for ROS tests).
+    # S3/object storage configuration for the IQE object storage fixtures.
     # Fetch all needed env vars from masu in a single kubectl exec to avoid repeated pod calls.
     local masu_deploy="deploy/${HELM_RELEASE_NAME}-koku-masu"
     local masu_env
     masu_env=$(kubectl exec -n "$NAMESPACE" "$masu_deploy" -c masu -- env 2>/dev/null \
-        | grep -E '^(S3_ENDPOINT|REQUESTED_BUCKET|REQUESTED_ROS_BUCKET)=' || true)
+        | grep -E '^(S3_ENDPOINT|REQUESTED_BUCKET)=' || true)
 
     local s3_internal_endpoint
     s3_internal_endpoint=$(echo "$masu_env" | grep '^S3_ENDPOINT=' | cut -d= -f2- || true)
     export S3_KOKU_BUCKET
     S3_KOKU_BUCKET=$(echo "$masu_env" | grep '^REQUESTED_BUCKET=' | cut -d= -f2-)
     S3_KOKU_BUCKET="${S3_KOKU_BUCKET:-koku-bucket}"
-    export S3_ROS_BUCKET
-    S3_ROS_BUCKET=$(echo "$masu_env" | grep '^REQUESTED_ROS_BUCKET=' | cut -d= -f2-)
-    S3_ROS_BUCKET="${S3_ROS_BUCKET:-ros-data}"
     export S3_SECRET_NAME="${HELM_RELEASE_NAME}-storage-credentials"
 
     # The masu pod uses in-cluster DNS (e.g. https://s3.openshift-storage.svc).
@@ -434,9 +431,9 @@ extract_cluster_config() {
     fi
 
     if [ -n "$S3_ENDPOINT" ]; then
-        log "  S3: ${S3_ENDPOINT} (buckets: koku=${S3_KOKU_BUCKET}, ros=${S3_ROS_BUCKET})"
+        log "  S3: ${S3_ENDPOINT} (bucket: koku=${S3_KOKU_BUCKET})"
     else
-        log "WARNING: S3_ENDPOINT not found on MASU deployment — ROS tests will skip S3 operations"
+        log "WARNING: S3_ENDPOINT not found on MASU deployment"
     fi
 
     
@@ -514,14 +511,13 @@ extract_cluster_config() {
         log "  DYNACONF_ONPREM_MASU_HOSTNAME: $DYNACONF_ONPREM_MASU_HOSTNAME"
         log "  S3_ENDPOINT: ${S3_ENDPOINT:-<not set>}"
         log "  S3_KOKU_BUCKET: ${S3_KOKU_BUCKET:-<not set>}"
-        log "  S3_ROS_BUCKET: ${S3_ROS_BUCKET:-<not set>}"
     fi
     
     log "✓ Cluster configuration extracted"
     log "  - Koku API: https://$DYNACONF_ONPREM_KOKU_HOSTNAME"
     log "  - Keycloak: $DYNACONF_ONPREM_OAUTH_URL"
     log "  - Masu: https://$DYNACONF_ONPREM_MASU_HOSTNAME (via route)"
-    log "  - S3: ${S3_ENDPOINT:-<not configured>} (ros=${S3_ROS_BUCKET:-n/a})"
+    log "  - S3: ${S3_ENDPOINT:-<not configured>}"
 }
 
 # =============================================================================

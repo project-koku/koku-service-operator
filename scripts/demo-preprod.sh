@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Full pre-prod demo: prerequisites (AMQ Streams Kafka, PostgreSQL, Valkey,
-# MinIO-compatible object storage, RHBK Keycloak) → koku-service-operator →
+# Full pre-prod demo: prerequisites (PostgreSQL, Valkey, MinIO-compatible
+# object storage, RHBK Keycloak) → koku-service-operator →
 # Cost Management UI.
 #
 # The prerequisites are "BYOI" (bring your own infrastructure): the operator
@@ -30,7 +30,7 @@
 #   ./scripts/demo-preprod.sh --console        # print the OpenShift console URL and username
 #   ./scripts/demo-preprod.sh --prereqs-only   # install prerequisites only, then stop
 #   ./scripts/demo-preprod.sh --skip-prereqs --cr-file <cmsc.yaml>  # operator on existing infra
-#   ./scripts/demo-preprod.sh --single-node   # small-cluster Kafka sizing (alias: --crc)
+#   ./scripts/demo-preprod.sh --single-node   # accepted for compatibility; no effect since Kafka was retired (alias: --crc)
 #
 # Common examples:
 #   # Evaluate on a full OpenShift cluster — latest stable operator (registry via OLM)
@@ -53,7 +53,7 @@
 #
 # tmux (default, when installed): left pane = numbered steps; top-right =
 # kubectl klock pods in NAMESPACE; bottom-right = kubectl klock pods in
-# KAFKA_NAMESPACE. Disable with --no-tmux; detach with Ctrl-b d.
+# INFRA_NAMESPACE. Disable with --no-tmux; detach with Ctrl-b d.
 #
 # HELP-END — usage output ends at this marker.
 set -euo pipefail
@@ -314,22 +314,15 @@ for _nsvar in NAMESPACE CR_NAME INFRA_NAMESPACE KAFKA_NAMESPACE KEYCLOAK_NAMESPA
     exit 2
   fi
 done
-if [[ "$SINGLE_NODE" == "1" ]]; then
-  # Single-node / small-cluster sizing — nothing else. Architecture is
-  # autodiscovered; KUBE_CONTEXT and BUILD_MODE are never forced; arm64 image
-  # overrides are the opt-in demo-preprod.arm64.env template.
-  KAFKA_BROKER_REPLICAS="${KAFKA_BROKER_REPLICAS:-1}"
-  KAFKA_CONTROLLER_REPLICAS="${KAFKA_CONTROLLER_REPLICAS:-1}"
-  KAFKA_BROKER_STORAGE="${KAFKA_BROKER_STORAGE:-10Gi}"
-  KAFKA_CONTROLLER_STORAGE="${KAFKA_CONTROLLER_STORAGE:-5Gi}"
-  export KAFKA_BROKER_REPLICAS KAFKA_CONTROLLER_REPLICAS KAFKA_BROKER_STORAGE KAFKA_CONTROLLER_STORAGE
-fi
+# SINGLE_NODE (--single-node / --crc) only shrank the demo Kafka; with Kafka
+# retired it has no effect and is kept so existing invocations still work.
 NAMESPACE="${NAMESPACE:-cost-byoi}"
 CR_NAME="${CR_NAME:-cost-management}"
 INFRA_NAMESPACE="${INFRA_NAMESPACE:-cost-byoi-infra}"
-KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
-KAFKA_CLUSTER_NAME="${KAFKA_CLUSTER_NAME:-cost-onprem-kafka}"
+# Older demos created this namespace for Kafka. The demo no longer creates it;
+# --uninstall removes it only if it still carries this demo's owner annotation.
+KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 CATALOG_REPO="${CATALOG_REPO:-quay.io/project-koku}"
 # A bare namespace would build a docker.io image reference while discovery
 # still queries quay.io (cross-model review #7) — normalize to a full host.
@@ -375,7 +368,7 @@ LOG_LEVEL="${LOG_LEVEL:-INFO}"
 KUBECTL="${KUBECTL:-oc}"
 
 RHBK_SCRIPT="${RHBK_SCRIPT:-${ROOT}/scripts/deploy-rhbk.sh}"
-export RHBK_SCRIPT NAMESPACE CR_NAME INFRA_NAMESPACE KAFKA_NAMESPACE KEYCLOAK_NAMESPACE LOG_LEVEL SOURCE
+export RHBK_SCRIPT NAMESPACE CR_NAME INFRA_NAMESPACE KEYCLOAK_NAMESPACE LOG_LEVEL SOURCE
 
 IMG="${IMG:-image-registry.openshift-image-registry.svc:5000/${NAMESPACE}/koku-service-operator:${IMAGE_TAG}}"
 export IMG
@@ -391,7 +384,8 @@ export DEMO_RESET DEMO_UNINSTALL DEMO_REBUILD DEMO_NO_OPEN SINGLE_NODE PREREQS_O
        USER_CR_FILE VERSION CHANNEL CATALOG_REPO ARCH_CHECK CONTAINER_TOOL \
        KUBE_CONTEXT OPEN_BROWSER CONSOLE_USERNAME CONSOLE_PASSWORD CR_FILE \
        BUILD_MODE IMAGE_TAG IMG WATCHER STORAGE_CLASS DEMO_SMOKE DEMO_RHBK_CHANNEL \
-       SINGLE_NODE DEMO_ORG_ID DEMO_ACCOUNT_NUMBER REALM_NAME
+       SINGLE_NODE DEMO_ORG_ID DEMO_ACCOUNT_NUMBER REALM_NAME \
+       CMMO_TYPED_IDENTITY COST_MGMT_OPERATOR_CLIENT_ID
 case "$SOURCE" in
   registry) STEP_TOTAL=8 ;;
   local) STEP_TOTAL=9 ;;
@@ -448,7 +442,7 @@ set_teardown_namespaces() {
   local mode="${1:?teardown mode required}"
   DEMO_TEARDOWN_NAMESPACES=("$NAMESPACE")
   if [[ "$mode" == "uninstall" && "$SKIP_PREREQS" != "1" ]]; then
-    DEMO_TEARDOWN_NAMESPACES+=("$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
+    DEMO_TEARDOWN_NAMESPACES+=("$INFRA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
   fi
 }
 
@@ -469,7 +463,6 @@ Pre-prod demo plan
   version:     ${CATALOG_VERSION}
   app NS:      ${NAMESPACE}  (CR ${CR_NAME})
   infra NS:    ${INFRA_NAMESPACE}
-  kafka NS:    ${KAFKA_NAMESPACE}
   keycloak NS: ${KEYCLOAK_NAMESPACE}
   RHBK script: ${RHBK_SCRIPT}
   IMG:         ${IMG}
@@ -479,11 +472,11 @@ Pre-prod demo plan
   reset:       ${DEMO_RESET}
   uninstall:   ${DEMO_UNINSTALL}
   rebuild:     ${DEMO_REBUILD}
-  profile:     $([[ "$SINGLE_NODE" == "1" ]] && echo "single-node (Kafka 1 broker + 1 controller, 10Gi/5Gi)" || echo default)
+  profile:     $([[ "$SINGLE_NODE" == "1" ]] && echo "single-node (no sizing changes since Kafka was retired)" || echo default)
   open UI:     ${OPEN_BROWSER} (NO_OPEN=${DEMO_NO_OPEN})
 
   [1/${STEP_TOTAL}] Preflight (context, oc, RHBK script, StorageClass)
-  [2/${STEP_TOTAL}] teardown: $([[ "$DEMO_UNINSTALL" == "1" ]] && echo "--uninstall: demo-owned namespaces (${teardown_ns_plan}) — then exit" || echo "--reset: CM instance + operator + data (keep infra: ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})")
+  [2/${STEP_TOTAL}] teardown: $([[ "$DEMO_UNINSTALL" == "1" ]] && echo "--uninstall: demo-owned namespaces (${teardown_ns_plan}) — then exit" || echo "--reset: CM instance + operator + data (keep infra: ${INFRA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})")
 EOF
   if [[ "$DEMO_UNINSTALL" == "1" ]]; then
     cat <<EOF
@@ -567,7 +560,7 @@ start_tmux() {
 
   tmux select-pane -t "${TMUX_SESSION}:demo.0" -T "steps"
   tmux select-pane -t "${TMUX_SESSION}:demo.1" -T "klock pods ${NAMESPACE}"
-  tmux select-pane -t "${TMUX_SESSION}:demo.2" -T "klock pods ${KAFKA_NAMESPACE}"
+  tmux select-pane -t "${TMUX_SESSION}:demo.2" -T "klock pods ${INFRA_NAMESPACE}"
 
   local watch1 watch2
   klock_watch() {
@@ -583,7 +576,7 @@ start_tmux() {
   else
     watch1="$(klock_watch "$NAMESPACE")"
   fi
-  watch2="$(klock_watch "$KAFKA_NAMESPACE")"
+  watch2="$(klock_watch "$INFRA_NAMESPACE")"
 
   tmux send-keys -t "${TMUX_SESSION}:demo.1" "until ${watch1}; do echo 'watcher retry in 3s…'; sleep 3; done" C-m
   tmux send-keys -t "${TMUX_SESSION}:demo.2" "until ${watch2}; do echo 'watcher retry in 3s…'; sleep 3; done" C-m
@@ -627,6 +620,11 @@ teardown_demo() {
   local mode="$1" owner="${NAMESPACE}/${CR_NAME}" candidate cmsc remaining
   set_teardown_namespaces "$mode"
   local namespaces=("${DEMO_TEARDOWN_NAMESPACES[@]}")
+  if [[ "$mode" == "uninstall" && "$SKIP_PREREQS" != "1" ]] \
+      && legacy_demo_namespace_owned "$KUBECTL" "$KAFKA_NAMESPACE" "$owner"; then
+    echo "  also removing ${KAFKA_NAMESPACE}: created by an older demo for Kafka"
+    namespaces+=("$KAFKA_NAMESPACE")
+  fi
   cmsc="$(demo_cmsc_for_teardown "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || return 1
   local checked=" "
   for candidate in "${namespaces[@]}"; do
@@ -640,7 +638,7 @@ teardown_demo() {
   if [[ "$mode" == "reset" && "$SKIP_PREREQS" != "1" ]]; then
     # Reset retains these namespaces but mutates data inside all three. Check
     # ownership before deleting the CMSC or touching any infrastructure.
-    for candidate in "$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE"; do
+    for candidate in "$INFRA_NAMESPACE" "$KEYCLOAK_NAMESPACE"; do
       demo_namespace_owned "$KUBECTL" "$candidate" "$owner" || return 1
     done
   fi
@@ -667,7 +665,6 @@ teardown_demo() {
   if [[ "$mode" == "reset" ]]; then
     if [[ "$SKIP_PREREQS" != "1" ]]; then
       # Keep the app credentials until every wipe succeeds so retry can resume.
-      delete_demo_kafka_topics "$KUBECTL" "$KAFKA_NAMESPACE" "$KAFKA_CLUSTER_NAME" || return 1
       delete_keycloak_realm "$KUBECTL" "$KEYCLOAK_NAMESPACE" "$REALM_NAME" || return 1
       recreate_demo_databases "$KUBECTL" "$NAMESPACE" "$INFRA_NAMESPACE" || return 1
       flush_valkey "$KUBECTL" "$INFRA_NAMESPACE" || return 1
@@ -749,15 +746,15 @@ fi
 if [[ "$SKIP_PREREQS" == "1" ]]; then
   _ns_list=("$NAMESPACE")
 else
-  _ns_list=("$NAMESPACE" "$INFRA_NAMESPACE" "$KAFKA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
+  _ns_list=("$NAMESPACE" "$INFRA_NAMESPACE" "$KEYCLOAK_NAMESPACE")
 fi
 for _ns in "${_ns_list[@]}"; do
   if ! "$KUBECTL" get ns "$_ns" >/dev/null 2>&1; then
     if ! "$KUBECTL" auth can-i create namespaces >/dev/null 2>&1; then
       echo "error: namespace '${_ns}' does not exist and this user cannot create namespaces." >&2
-      echo "  The demo needs four namespaces (${NAMESPACE}, ${INFRA_NAMESPACE}, ${KAFKA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})." >&2
+      echo "  The demo needs three namespaces (${NAMESPACE}, ${INFRA_NAMESPACE}, ${KEYCLOAK_NAMESPACE})." >&2
       echo "  Ask your cluster administrator, or point NAMESPACE/INFRA_NAMESPACE/" >&2
-      echo "  KAFKA_NAMESPACE/KEYCLOAK_NAMESPACE at namespaces you can already use." >&2
+      echo "  KEYCLOAK_NAMESPACE at namespaces you can already use." >&2
       exit 1
     fi
   fi
@@ -871,6 +868,12 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
     # provisioning the demo tenant so Settings works without a first source
     # (#223) — is an explicit opt-in: --bootstrap-tenant.
     if [[ "$DEMO_BOOTSTRAP_TENANT" == "1" ]]; then
+      # The console flow applied the rendered CR without the CMMO reporting
+      # client; list it now so the operator bootstraps its principal.
+      reporting_client_result="$(ensure_live_reporting_client "$KUBECTL" "$NAMESPACE" "$CR_NAME" \
+        "${COST_MGMT_OPERATOR_CLIENT_ID:-cost-management-operator}" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" \
+        "${CMMO_TYPED_IDENTITY:-1}")" || exit 1
+      echo "  reporting client: ${reporting_client_result}"
       bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
         echo "error: tenant bootstrap failed — see the log above" >&2
         exit 1
@@ -954,7 +957,7 @@ operator_ready() {
 }
 
 # Pre-create so klock panes have a namespace from the start (empty table, not
-# NotFound). deploy-kafka.sh / deploy-rhbk.sh will then warn that the NS
+# NotFound). deploy-rhbk.sh will then warn that the NS
 # already exists — that is expected and harmless. With --skip-prereqs only the
 # application namespace is ours to create; the user's infrastructure lives
 # wherever their CR points.
@@ -963,20 +966,9 @@ if [[ "$SKIP_PREREQS" == "1" ]]; then
 else
   need_ns "$NAMESPACE"
   need_ns "$INFRA_NAMESPACE"
-  need_ns "$KAFKA_NAMESPACE"
   need_ns "$KEYCLOAK_NAMESPACE"
 fi
 
-kafka_ready() {
-  # Ready cluster AND our topics present: an instance --reset deletes the
-  # KafkaTopics (data wipe) — without this check a re-install would skip
-  # deploy-kafka.sh and leave the apps without their topics.
-  [[ "$("$KUBECTL" -n "$KAFKA_NAMESPACE" get kafka "$KAFKA_CLUSTER_NAME" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)" == "True" ]] || return 1
-  local topic
-  for topic in platform.upload.announce; do
-    "$KUBECTL" -n "$KAFKA_NAMESPACE" get kafkatopic "$topic" >/dev/null 2>&1 || return 1
-  done
-}
 infra_ready() {
   # SKIP_INFRA skips Postgres AND Valkey AND MinIO AND the minio-init job —
   # all four must be healthy before skipping (cross-model review #4: one
@@ -1091,12 +1083,11 @@ fix_keycloak_hostname_v2() {
 if [[ "$SKIP_PREREQS" == "1" ]]; then
   skip_step "BYOI skipped (--skip-prereqs): the operator installs on existing infrastructure"
 else
-step "BYOI dependencies (Kafka, Postgres, Valkey, MinIO, Keycloak)"
+step "BYOI dependencies (Postgres, Valkey, MinIO, Keycloak)"
 if [[ "$NODE_ARCH" == "arm64" ]] && ! keycloak_ready; then
   ensure_rhbk_channel "$KEYCLOAK_NAMESPACE" "${DEMO_RHBK_CHANNEL:-stable-v26}"
 fi
-SKIP_KAFKA=0 SKIP_INFRA=0 SKIP_KEYCLOAK=0 SKIP_OAUTH_MIRROR=0
-kafka_ready && SKIP_KAFKA=1 && skip "Kafka ${KAFKA_CLUSTER_NAME} already Ready"
+SKIP_INFRA=0 SKIP_KEYCLOAK=0 SKIP_OAUTH_MIRROR=0
 infra_ready && SKIP_INFRA=1 && skip "infra in ${INFRA_NAMESPACE} already rolled out"
 keycloak_ready && SKIP_KEYCLOAK=1 && skip "Keycloak already Ready"
 # The OAuth mirror must re-run when Keycloak is being (re)provisioned even if
@@ -1114,10 +1105,10 @@ if [[ "$SKIP_KEYCLOAK" != "1" && -z "${REALM_ADMIN_PASSWORD:-}" ]]; then
   REALM_ADMIN_PASSWORD="$(openssl rand -hex 12)"
   export REALM_ADMIN_PASSWORD
 fi
-if [[ "${SKIP_KAFKA}${SKIP_INFRA}${SKIP_KEYCLOAK}${SKIP_OAUTH_MIRROR}" == "1111" ]]; then
+if [[ "${SKIP_INFRA}${SKIP_KEYCLOAK}${SKIP_OAUTH_MIRROR}" == "111" ]]; then
   skip "all BYOI stages healthy"
 else
-  export SKIP_KAFKA SKIP_INFRA SKIP_KEYCLOAK SKIP_OAUTH_MIRROR
+  export SKIP_INFRA SKIP_KEYCLOAK SKIP_OAUTH_MIRROR
   KC_FIX_PID=""
   if [[ "$NODE_ARCH" == "arm64" && "$SKIP_KEYCLOAK" != "1" ]]; then
     fix_keycloak_hostname_v2 "$KEYCLOAK_NAMESPACE" &
@@ -1140,7 +1131,7 @@ fi
 # scripts, not in the CR — verify what actually got scheduled.
 if [[ "$ARCH_CHECK" == "1" ]]; then
   pod_images=()
-  for _pns in "$KAFKA_NAMESPACE" "$INFRA_NAMESPACE" "$KEYCLOAK_NAMESPACE"; do
+  for _pns in "$INFRA_NAMESPACE" "$KEYCLOAK_NAMESPACE"; do
     while IFS= read -r _pimg; do
       [[ -n "$_pimg" ]] && pod_images+=("$_pimg")
     done < <(byoi_pod_images "$KUBECTL" "$_pns")
@@ -1162,7 +1153,6 @@ if [[ "$PREREQS_ONLY" == "1" ]]; then
 Prerequisites are ready:
   app NS:      ${NAMESPACE}
   infra NS:    ${INFRA_NAMESPACE}
-  kafka NS:    ${KAFKA_NAMESPACE}
   keycloak NS: ${KEYCLOAK_NAMESPACE}
 
 Next steps:
@@ -1206,7 +1196,7 @@ Install the operator through the OpenShift console:
 
         $(printf %q "$KUBECTL")${context_option} apply -f $(printf %q "$CR_FILE")
 
-Then finish the install (demo tenant bootstrap + smoke check) and observe:
+Then finish the install (reporting client, demo tenant bootstrap + smoke check) and observe:
 
   ./scripts/demo-preprod.sh${context_option} --watch --bootstrap-tenant
 EOF
@@ -1228,7 +1218,7 @@ verify_bundle_match() {
   csv="$("$KUBECTL" -n "$NAMESPACE" get csv -o name 2>/dev/null | grep 'koku-service-operator' | head -1 || true)"
   [[ -n "$csv" ]] || return 0
   installed="$("$KUBECTL" -n "$NAMESPACE" get "$csv" -o jsonpath='{.spec.install.spec.deployments[0].spec.template.spec.containers[0].image}' 2>/dev/null || true)"
-  expected="$(opm render "$CATALOG_IMG" 2>/dev/null | grep -E '^[[:space:]]*image: .*koku-service-operator@sha256:' | head -1 | sed 's/^[[:space:]]*image: //')"
+  expected="$(opm render "$CATALOG_IMG" 2>/dev/null | grep -E '^[[:space:]]*image: .*koku-service-operator@sha256:' | head -1 | sed 's/^[[:space:]]*image: //' || true)"
   if [[ -z "$installed" || -z "$expected" ]]; then
     return 0
   fi
@@ -1274,7 +1264,7 @@ olm_install() {
     exit 1
   fi
   local csv
-  csv="$("$KUBECTL" -n "$NAMESPACE" get csv -o name 2>/dev/null | grep 'koku-service-operator' | head -1)"
+  csv="$("$KUBECTL" -n "$NAMESPACE" get csv -o name 2>/dev/null | grep 'koku-service-operator' | head -1 || true)"
   ok "CSV ${csv#*/} Succeeded"
   verify_bundle_match
 }
@@ -1418,6 +1408,13 @@ fi
 step "Apply CostManagementServiceConfig"
 if [[ -n "$USER_CR_FILE" ]]; then
   echo "  applying user-provided CR ${USER_CR_FILE}"
+else
+  # The realm's CMMO client becomes a reporting client: the operator bootstraps
+  # its service-account principal (docs/install/cmmo.md).
+  reporting_client_result="$(add_reporting_client "$KUBECTL" "$CR_TO_APPLY" \
+    "${COST_MGMT_OPERATOR_CLIENT_ID:-cost-management-operator}" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" \
+    "${CMMO_TYPED_IDENTITY:-1}")" || exit 1
+  echo "  reporting client: ${reporting_client_result}"
 fi
 "$KUBECTL" apply -f "$CR_TO_APPLY"
 if [[ -n "${CR_RENDER_TMP:-}" ]]; then

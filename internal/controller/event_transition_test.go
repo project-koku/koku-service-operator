@@ -80,7 +80,7 @@ func TestCoreServices_Ready_NoSuccessEvent(t *testing.T) {
 	}
 	for _, name := range []string{
 		resources.NameRBACAPI(cfg), resources.NameKokuAPI(cfg),
-		resources.NameMasu(cfg), resources.NameListener(cfg),
+		resources.NameMasu(cfg),
 	} {
 		markDeploymentReady(t, c, testNamespace, name)
 	}

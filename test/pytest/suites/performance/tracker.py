@@ -183,7 +183,8 @@ class PerfCleanupTracker:
         print(f"\n[PERF CLEANUP] Cleaning {total} tracked resources "
               f"(timeout: {self.CLEANUP_TIMEOUT_S}s)...")
 
-        ingress_pod = get_pod_by_label(self.namespace, "app.kubernetes.io/component=ingress")
+        # Delete sources from the koku-api pod; the NetworkPolicy admits it to koku-api:8000
+        koku_api_pod = get_pod_by_label(self.namespace, "app.kubernetes.io/component=cost-management-api")
         db_pod = get_pod_by_label(self.namespace, "app.kubernetes.io/component=database")
 
         koku_api_url = build_koku_api_url(self.helm_release, self.namespace)
@@ -200,15 +201,15 @@ class PerfCleanupTracker:
                 failures.append(msg)
                 break
 
-            if resource.source_id and ingress_pod:
+            if resource.source_id and koku_api_pod:
                 try:
                     if delete_source(
                         self.namespace,
-                        ingress_pod,
+                        koku_api_pod,
                         koku_api_url,
                         rh_identity_header,
                         resource.source_id,
-                        container="ingress",
+                        container="koku-api",
                     ):
                         print(f"  Deleted source {resource.source_id}")
                     else:

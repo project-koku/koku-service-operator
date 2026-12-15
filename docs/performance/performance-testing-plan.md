@@ -7,6 +7,9 @@
 > **Historical chart plan:** ROS/Kruize and Django insights-rbac measurements
 > describe the legacy Helm stack. The Koku service operator no longer deploys
 > those workloads; the old RBAC performance module has been removed.
+> Kafka, the Koku Listener, and insights-ingress-go were also retired from the
+> operator (COST-8653): the Koku API receives uploads and the OCP worker extracts
+> them, so Listener, Kafka, and ingress-go measurements apply to the chart only.
 
 ---
 
@@ -551,7 +554,7 @@ Red Hat VPN to reach the internal S3 endpoint.
 | Requirement | Why |
 |-------------|-----|
 | **Dedicated cluster** | No other workloads should share the cluster during the soak |
-| **Stable deployment** | Deploy with `--sizing-profile medium` (or target profile) first |
+| **Stable deployment** | Deploy with `spec.profile: medium` (or the target profile) on the CostManagementServiceConfig first |
 | **Hypervisor access** | SSH to the machine hosting the cluster (always-on, unaffected by VPN) |
 | **No scheduled jobs** | Disable any cron-based cluster operations that could interfere |
 

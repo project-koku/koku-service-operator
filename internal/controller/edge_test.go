@@ -447,9 +447,11 @@ func TestReconcileUI_AdmittedRoute_SetsUIReady(t *testing.T) {
 func mustIsolationNetworkPolicies(t *testing.T, c client.Client, cfg *costv1alpha1.CostManagementServiceConfig) {
 	t.Helper()
 	for _, suffix := range []string{
-		"-gateway", "-ingress", "-rbac-api", "-koku-api",
-		"-ui", "-listener", "-masu",
+		"-gateway", "-rbac-api", "-koku-api", "-ui", "-masu",
 	} {
 		mustExist(t, c, testNamespace, cfg.Name+suffix, &networkingv1.NetworkPolicy{})
+	}
+	for _, suffix := range []string{"-ingress", "-listener"} {
+		mustNotExist(t, c, testNamespace, cfg.Name+suffix, &networkingv1.NetworkPolicy{})
 	}
 }

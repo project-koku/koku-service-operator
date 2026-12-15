@@ -786,20 +786,13 @@ def _resolve_deployed_bucket(
 
 
 def get_actual_bucket_names(cluster_config: ClusterConfig) -> List[str]:
-    lookups = [
-        ("koku-api", "REQUESTED_BUCKET"),
-        ("ingress", "INGRESS_STAGEBUCKET"),
-    ]
-    bucket_names = []
-    for deployment_suffix, env_var in lookups:
-        name = _resolve_deployed_bucket(cluster_config, deployment_suffix, env_var)
-        if name:
-            bucket_names.append(name)
+    """Return the object-store buckets the deployment uses.
 
-    if not bucket_names:
-        bucket_names = ["koku-bucket", "insights-upload-perma"]
-
-    return bucket_names
+    Koku keeps reports and staged uploads in one bucket (REQUESTED_BUCKET on
+    the koku-api Deployment); the retired Ingress used a second staging bucket.
+    """
+    name = _resolve_deployed_bucket(cluster_config, "koku-api", "REQUESTED_BUCKET")
+    return [name or "koku-bucket"]
 
 
 @pytest.fixture(scope="session", autouse=True)

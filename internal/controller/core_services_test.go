@@ -40,7 +40,6 @@ func TestReconcileCoreServices_APINotReady(t *testing.T) {
 	mustExist(t, r.Client, testNamespace, resources.NameKokuAPI(cfg), &corev1.Service{})
 	mustExist(t, r.Client, testNamespace, resources.NameMasu(cfg), &appsv1.Deployment{})
 	mustExist(t, r.Client, testNamespace, resources.NameMasu(cfg), &corev1.Service{})
-	mustExist(t, r.Client, testNamespace, resources.NameListener(cfg), &appsv1.Deployment{})
 
 	cond := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != reasonWaitingForRBAC {
@@ -73,7 +72,6 @@ func TestReconcileCoreServices_APIReady(t *testing.T) {
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameListener(cfg))
 
 	result, err = r.reconcileCoreServices(context.Background(), cfg)
 	if err != nil {
@@ -97,8 +95,8 @@ func TestReconcileCoreServices_APIReady(t *testing.T) {
 }
 
 // Koku Ready must not make the CR Available while the RBAC API is still down.
-// Masu and Listener are COST-7686 ticket-owned Deployments. Koku API ready
-// must not let core services return a zero Result while they are still down
+// Masu is a COST-7686 ticket-owned Deployment. Koku API ready
+// must not let core services return a zero Result while it is still down
 // (G3 — otherwise reconcile() can emit Ready / AllComponentsReady).
 func TestReconcileCoreServices_MasuNotReady_BlocksProgress(t *testing.T) {
 	scheme := ownershipScheme(t)
@@ -126,36 +124,6 @@ func TestReconcileCoreServices_MasuNotReady_BlocksProgress(t *testing.T) {
 	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
 	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonWaitingForMasu {
 		t.Fatalf("expected Available=False %s, got %+v", reasonWaitingForMasu, avail)
-	}
-}
-
-func TestReconcileCoreServices_ListenerNotReady_BlocksProgress(t *testing.T) {
-	scheme := ownershipScheme(t)
-	cfg := minimalCR(testCRName, testNamespace)
-	c := fakeClientPreservingStatus(scheme)
-	r := &CostManagementServiceConfigReconciler{
-		Client:   c,
-		Scheme:   scheme,
-		Recorder: &noopRecorder{},
-	}
-
-	if _, err := r.reconcileCoreServices(context.Background(), cfg); err != nil {
-		t.Fatalf("first pass: %v", err)
-	}
-	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
-
-	result, err := r.reconcileCoreServices(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("second pass: %v", err)
-	}
-	if result.RequeueAfter == 0 {
-		t.Fatal("expected requeue while Listener is not ready")
-	}
-	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
-	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonWaitingForListener {
-		t.Fatalf("expected Available=False %s, got %+v", reasonWaitingForListener, avail)
 	}
 }
 
@@ -203,7 +171,7 @@ func TestReconcileCoreServices_MasuNotReady_TimeoutDegrades(t *testing.T) {
 	}
 }
 
-func TestReconcileCoreServices_MasuTimeout_ClearsDegradedWhenListenerWaits(t *testing.T) {
+func TestReconcileCoreServices_MasuTimeout_ClearsDegradedWhenMasuRecovers(t *testing.T) {
 	scheme := ownershipScheme(t)
 	cfg := minimalCR(testCRName, testNamespace)
 	c := fakeClientPreservingStatus(scheme)
@@ -233,14 +201,10 @@ func TestReconcileCoreServices_MasuTimeout_ClearsDegradedWhenListenerWaits(t *te
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
 	result, err := r.reconcileCoreServices(context.Background(), cfg)
 	if err != nil {
-		t.Fatalf("listener wait pass: %v", err)
+		t.Fatalf("recovery pass: %v", err)
 	}
-	if result.RequeueAfter == 0 {
-		t.Fatal("expected requeue while Listener is not ready")
-	}
-	avail := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAvailable)
-	if avail == nil || avail.Status != metav1.ConditionFalse || avail.Reason != reasonWaitingForListener {
-		t.Fatalf("expected Available=False %s, got %+v", reasonWaitingForListener, avail)
+	if !result.IsZero() {
+		t.Fatalf("expected core services to finish once Masu is ready, got %+v", result)
 	}
 	assertDegradedNotDeploymentNotReady(t, cfg)
 }
@@ -280,7 +244,7 @@ func TestReconcileCoreServices_ShortWait_LeavesReconcileError(t *testing.T) {
 	}
 }
 
-func TestReconcileCoreThenWorkers_MasuTimeout_ClearsDegradedWhenIngressWaits(t *testing.T) {
+func TestReconcileCoreThenWorkers_MasuTimeout_ClearsDegradedThroughWorkers(t *testing.T) {
 	scheme := ownershipScheme(t)
 	cfg := minimalCR(testCRName, testNamespace)
 	c := fakeClientPreservingStatus(scheme)
@@ -308,7 +272,6 @@ func TestReconcileCoreThenWorkers_MasuTimeout_ClearsDegradedWhenIngressWaits(t *
 	}
 
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameListener(cfg))
 	if _, err := r.reconcileCoreServices(context.Background(), cfg); err != nil {
 		t.Fatalf("core ready pass: %v", err)
 	}
@@ -321,12 +284,13 @@ func TestReconcileCoreThenWorkers_MasuTimeout_ClearsDegradedWhenIngressWaits(t *
 	}
 	assertDegradedNotDeploymentNotReady(t, cfg)
 
+	// The Koku API is ready, so the upload gate in the worker stage passes.
 	result, err := r.reconcileWorkers(context.Background(), cfg)
 	if err != nil {
-		t.Fatalf("ingress wait pass: %v", err)
+		t.Fatalf("workers pass: %v", err)
 	}
-	if result.RequeueAfter == 0 {
-		t.Fatal("expected requeue while Ingress is not ready")
+	if !result.IsZero() {
+		t.Fatalf("expected workers to finish with the Koku API ready, got %+v", result)
 	}
 	assertDegradedNotDeploymentNotReady(t, cfg)
 }
@@ -420,7 +384,6 @@ func TestReconcileCoreServices_RBACAPIReady_DoesNotWaitForWorker(t *testing.T) {
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameListener(cfg))
 
 	result, err := r.reconcileCoreServices(context.Background(), cfg)
 	if err != nil {
@@ -459,7 +422,6 @@ func TestReconcileCoreServices_DriftPass_KeepsAvailable(t *testing.T) {
 	markDeploymentReady(t, c, testNamespace, resources.NameRBACAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameKokuAPI(cfg))
 	markDeploymentReady(t, c, testNamespace, resources.NameMasu(cfg))
-	markDeploymentReady(t, c, testNamespace, resources.NameListener(cfg))
 	r.setCondition(cfg, costv1alpha1.ConditionAvailable, metav1.ConditionTrue, "AllComponentsReady", "All components are running")
 
 	result, err := r.reconcileCoreServices(context.Background(), cfg)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Operator local/CI deploy + pytest orchestration (chart-parity entrypoint).
 #
-# Fresh cluster: RHBK + AMQ Streams + S4 → in-cluster operator → CMSC → pytest.
+# Fresh cluster: RHBK + S4 → in-cluster operator → CMSC → pytest.
 # Does NOT use Helm (deprecated chart path). Prow (COST-7699) can invoke the same
 # phases; the install step may use OLM instead of deploy-incluster.sh.
 #
@@ -38,7 +38,6 @@ source "${ROOT}/scripts/lib/deploy-test-operator.bash"
 NAMESPACE="${NAMESPACE:-cost-onprem}"
 CR_NAME="${CR_NAME:-cost-onprem}"
 HELM_RELEASE_NAME="${HELM_RELEASE_NAME:-$CR_NAME}"
-KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 S4_NAMESPACE="${S4_NAMESPACE:-s4-test}"
 CMSC_SAMPLE=$(printenv CMSC_SAMPLE || true)
@@ -52,7 +51,6 @@ LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
 DEPLOY_S4="${DEPLOY_S4:-false}"
 SKIP_RHBK=false
-SKIP_KAFKA=false
 SKIP_S4=false
 SKIP_OPERATOR=false
 SKIP_CMSC=false
@@ -66,7 +64,6 @@ NO_UI=false
 # Performance test options (consumed by scripts/lib/perf-testing.sh)
 PERF_PROFILE="${PERF_PROFILE:-baseline}"
 PERF_SUITE="${PERF_SUITE:-all}"
-LISTENER_CPU_LIMIT="${LISTENER_CPU_LIMIT:-}"
 SKIP_PROFILE_CONFIG="${SKIP_PROFILE_CONFIG:-false}"
 COLLECT_METRICS="${COLLECT_METRICS:-false}"
 UPLOAD_METRICS="${UPLOAD_METRICS:-false}"
@@ -85,7 +82,7 @@ Options:
   --skip-byoi-infra      Reuse an existing external PostgreSQL/Valkey deployment
   --s4-namespace NAME    S4 namespace (default: s4-test)
   --skip-rhbk            Skip Keycloak deployment
-  --skip-kafka           Skip AMQ Streams / Kafka deployment
+  --skip-kafka           Accepted for compatibility; no effect (Kafka was retired)
   --skip-s4              Skip S4 (use when cluster has ODF/NooBaa instead)
   --skip-operator        Skip in-cluster operator rollout (requires prior install)
   --skip-cmsc            Skip CMSC apply and wait
@@ -93,9 +90,9 @@ Options:
   --tests-only           Skip all deploy steps; run pytest only
   --perf-only            Skip all deploy steps; run only performance tests
   --perf-profile PROFILE Performance profile: baseline, small, medium, large, xlarge (default: baseline)
-  --perf-suite SUITES    Suite(s): all, api, ingestion, scale, soak, valkey, db, kafka, celery,
+  --perf-suite SUITES    Suite(s): all, api, ingestion, scale, soak, valkey, db, celery,
                          stress, stress_ramp, stress_recovery, rbac. Comma-separated for multiple.
-  --listener-cpu LIMIT   Set listener CPU before tests: 500m, 1000m, max, none (default: from cluster)
+  --listener-cpu LIMIT   Accepted for compatibility; no effect (the operator has no Listener)
   --skip-profile-config  Skip apply_perf_profile_config — test with cluster defaults
   --collect-metrics      Collect Prometheus metrics during performance tests
   --upload-metrics       Upload results to S3 after tests (requires S3_BUCKET, S3_ENDPOINT)
@@ -144,7 +141,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --skip-rhbk) SKIP_RHBK=true; shift ;;
-    --skip-kafka) SKIP_KAFKA=true; shift ;;
+    --skip-kafka) dto_log_warning "--skip-kafka has no effect: Kafka was retired (COST-8653)"; shift ;;
     --skip-s4) SKIP_S4=true; shift ;;
     --skip-operator) SKIP_OPERATOR=true; shift ;;
     --skip-cmsc) SKIP_CMSC=true; shift ;;
@@ -153,7 +150,7 @@ while [[ $# -gt 0 ]]; do
     --perf-only) PERF_ONLY=true; TESTS_ONLY=true; shift ;;
     --perf-profile) PERF_PROFILE="$2"; shift 2 ;;
     --perf-suite) PERF_SUITE="$2"; shift 2 ;;
-    --listener-cpu) LISTENER_CPU_LIMIT="$2"; shift 2 ;;
+    --listener-cpu) dto_log_warning "--listener-cpu has no effect: the operator has no Listener (COST-8653)"; shift 2 ;;
     --skip-profile-config) SKIP_PROFILE_CONFIG=true; shift ;;
     --collect-metrics) COLLECT_METRICS=true; shift ;;
     --upload-metrics) UPLOAD_METRICS=true; shift ;;
@@ -169,16 +166,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-export NAMESPACE CR_NAME HELM_RELEASE_NAME KAFKA_NAMESPACE KEYCLOAK_NAMESPACE
+export NAMESPACE CR_NAME HELM_RELEASE_NAME KEYCLOAK_NAMESPACE
 export S4_NAMESPACE CMSC_SAMPLE CMSC_READY_TIMEOUT STORAGE_CLASS LOG_LEVEL BYOI_NAMESPACE
 export DEPLOY_S4 DRY_RUN VERBOSE SKIP_BYOI_INFRA
-export PERF_ONLY PERF_PROFILE PERF_SUITE LISTENER_CPU_LIMIT SKIP_PROFILE_CONFIG
+export PERF_ONLY PERF_PROFILE PERF_SUITE SKIP_PROFILE_CONFIG
 export COLLECT_METRICS UPLOAD_METRICS
 export SOAK_TESTS SOAK_CONDENSED SOAK_DURATION_HOURS
 
 if [[ "$TESTS_ONLY" == "true" ]]; then
   SKIP_RHBK=true
-  SKIP_KAFKA=true
   SKIP_S4=true
   SKIP_OPERATOR=true
   SKIP_CMSC=true
@@ -217,7 +213,6 @@ if [[ "$TESTS_ONLY" != "true" ]]; then
       dto_execute_script "$ROOT/scripts/deploy-byoi-infra.sh"
   fi
   dto_deploy_rhbk
-  dto_deploy_kafka
   dto_deploy_s4
   dto_deploy_operator
   dto_apply_cmsc

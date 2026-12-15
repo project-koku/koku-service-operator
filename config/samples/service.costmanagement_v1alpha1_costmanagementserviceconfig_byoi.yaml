@@ -1,8 +1,8 @@
 # BYOI (Bring Your Own Infrastructure) sample CR
-# All dependencies (DB, Cache, Kafka, S3, OIDC) are pre-existing external services.
+# All dependencies (DB, Cache, S3, OIDC) are pre-existing external services.
 # The operator connects to them via connection details and secretName fields.
 #
-# For a ready-to-apply local fixture (PG + Valkey + Kafka + MinIO in another
+# For a ready-to-apply local fixture (PG + Valkey + MinIO in another
 # namespace), see config/samples/byoi/README.md.
 #
 # Pre-create these Secrets before applying this CR:
@@ -47,26 +47,6 @@ spec:
     tls:
       enabled: false
 
-  # External Kafka (AMQ Streams managed separately)
-  kafka:
-    bootstrapServers: "kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
-    securityProtocol: "PLAINTEXT"
-    # For TLS-secured Kafka:
-    # securityProtocol: "SSL"
-    # tls:
-    #   enabled: true
-    #   caCertSecret: "kafka-cluster-ca-cert"
-    # For SASL+TLS:
-    # securityProtocol: "SASL_SSL"
-    # sasl:
-    #   mechanism: "SCRAM-SHA-512"
-    #   existingSecret: "my-kafka-sasl-credentials"
-
-  ingress:
-    image:
-      repository: quay.io/iop/ingress
-      tag: "sha-6dde23d"
-
   # External S3-compatible storage (ODF, AWS S3, etc.)
   objectStorage:
     endpoint: "s3.openshift-storage.svc.cluster.local"
@@ -75,10 +55,6 @@ spec:
     secretName: "my-s3-credentials"
     buckets:
       koku: "koku-bucket"
-      # Optional: ingress uploads inherit buckets.koku when unset (uploads land in
-      # the same bucket Koku reads). Set a distinct bucket only to route ingress
-      # uploads separately — shown here to document the override.
-      ingress: "koku-upload-bucket"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -102,12 +78,12 @@ spec:
   costManagement:
     api:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
     masu:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
   ui:
     # User-provided OAuth client Secret (keys: client-id, client-secret).
     # Default: {metadata.name}-ui-oauth-client — see byoi/mirror-ui-oauth-secret.sh

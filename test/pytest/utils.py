@@ -899,68 +899,6 @@ def create_upload_package_from_files(
 
 
 # =============================================================================
-# Helm Utilities
-# =============================================================================
-
-
-def run_helm_command(
-    args: list[str],
-    check: bool = True,
-    timeout: int = 120,
-) -> subprocess.CompletedProcess:
-    """Run a helm command and return the result."""
-    cmd = ["helm"] + args
-    return subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=check,
-        timeout=timeout,
-    )
-
-
-def helm_lint(chart_path: str) -> tuple[bool, str]:
-    """Run helm lint on a chart.
-    
-    Returns:
-        Tuple of (success, output)
-    """
-    try:
-        result = run_helm_command(["lint", chart_path], check=False)
-        success = result.returncode == 0
-        output = result.stdout + result.stderr
-        return success, output
-    except subprocess.TimeoutExpired:
-        return False, "Helm lint timed out"
-
-
-def helm_template(
-    chart_path: str,
-    release_name: str = "test-release",
-    values_file: Optional[str] = None,
-    set_values: Optional[dict] = None,
-) -> tuple[bool, str]:
-    """Run helm template on a chart.
-    
-    Returns:
-        Tuple of (success, rendered_yaml)
-    """
-    try:
-        args = ["template", release_name, chart_path]
-        if values_file:
-            args.extend(["-f", values_file])
-        if set_values:
-            for key, value in set_values.items():
-                args.extend(["--set", f"{key}={value}"])
-        
-        result = run_helm_command(args, check=False)
-        success = result.returncode == 0
-        return success, result.stdout if success else result.stderr
-    except subprocess.TimeoutExpired:
-        return False, "Helm template timed out"
-
-
-# =============================================================================
 # Validation Helpers
 # =============================================================================
 

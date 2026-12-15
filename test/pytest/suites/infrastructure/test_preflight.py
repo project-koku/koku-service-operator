@@ -19,12 +19,12 @@ from utils import (
 class TestPodHealth:
     """Tests for pod health status."""
 
-    def test_ingress_pod_exists(self, cluster_config):
-        """Verify ingress pod exists."""
+    def test_koku_api_pod_exists(self, cluster_config):
+        """Verify the Koku API pod exists (it serves uploads; ingress was retired)."""
         assert check_pod_exists(
             cluster_config.namespace,
-            "app.kubernetes.io/component=ingress"
-        ), "Ingress pod not found"
+            "app.kubernetes.io/component=cost-management-api"
+        ), "Koku API pod not found"
 
     def test_masu_pod_exists(self, cluster_config):
         """Verify MASU pod exists."""
@@ -32,13 +32,6 @@ class TestPodHealth:
             cluster_config.namespace,
             "app.kubernetes.io/component=cost-processor"
         ), "MASU pod not found"
-
-    def test_listener_pod_exists(self, cluster_config):
-        """Verify Koku listener pod exists."""
-        assert check_pod_exists(
-            cluster_config.namespace,
-            "app.kubernetes.io/component=listener"
-        ), "Listener pod not found"
 
 
 @pytest.mark.infrastructure
@@ -97,9 +90,9 @@ class TestS3Connectivity:
         if s3_config is None:
             pytest.skip("S3 configuration not available")
         
-        # Find a pod to test from (use masu or listener)
+        # Find a pod to test from (use masu or the Koku API)
         pod_name = None
-        for label in ["app.kubernetes.io/component=cost-processor", "app.kubernetes.io/component=listener"]:
+        for label in ["app.kubernetes.io/component=cost-processor", "app.kubernetes.io/component=cost-management-api"]:
             result = run_oc_command([
                 "get", "pods", "-n", cluster_config.namespace,
                 "-l", label,

@@ -16,8 +16,9 @@
 #   KEYCLOAK_NAMESPACE  Keycloak namespace          (default: keycloak)
 #   PYTHON             Python interpreter           (default: python3)
 #
-# `oc` must be logged in to the target cluster. masu processes the upload
-# asynchronously off the Kafka topic; data appears in the UI a few minutes later.
+# `oc` must be logged in to the target cluster. The Koku API accepts the upload
+# and the OCP worker processes it asynchronously; data appears in the UI a few
+# minutes later.
 # `--no-venv` requires test/pytest/requirements.txt to be installed in the
 # active Python environment.
 # Set REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE when the OpenShift routes use a
@@ -234,11 +235,16 @@ org_id = org_id_arg or claims.get("org_id") or "1234567"
 acct_number = claims.get("account_number") or "7890123"
 print(f"  org_id={org_id} account_number={acct_number}")
 sa_default = f"service-account-{client_id}"
-sa_usernames = list(dict.fromkeys([
-    claims.get("preferred_username") or claims.get("sub") or sa_default,
-    "cost-mgmt-operator",
-    sa_default,
-]))
+if claims.get("rh_service_account") is True:
+    # The gateway forwards a ServiceAccount identity named after the client.
+    sa_usernames = [sa_default]
+else:
+    # Legacy realm without the mapper: the gateway forwards a User identity.
+    sa_usernames = list(dict.fromkeys([
+        claims.get("preferred_username") or claims.get("sub") or sa_default,
+        "cost-mgmt-operator",
+        sa_default,
+    ]))
 try:
     requests.get(f"{gateway_url}/cost-management/v1/status/",
                  headers={"Authorization": f"Bearer {jwt.access_token}"},

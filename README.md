@@ -5,7 +5,7 @@
 Kubernetes operator for self-managed (on-premise) Cost Management on OpenShift.
 Users install via OLM, apply a single `CostManagementServiceConfig` CR, and the
 operator deploys and manages the full Cost Management stack against their
-existing external infrastructure (PostgreSQL, Kafka, S3, OIDC).
+existing external infrastructure (PostgreSQL, cache, S3, OIDC).
 
 ## Documentation
 
@@ -14,14 +14,14 @@ existing external infrastructure (PostgreSQL, Kafka, S3, OIDC).
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branch/PR naming with Jira (`COST-####`) |
 | [releases/README.md](releases/README.md) | Refresh CVE release notes for component images |
 | [docs/install/](docs/install/) | **Install and configure** (prerequisites, quickstart, production, CMMO) |
-| [docs/development/clusterbot.md](docs/development/clusterbot.md) | Cluster Bot day-one: Redpanda BYOI → in-cluster operator |
+| [docs/development/clusterbot.md](docs/development/clusterbot.md) | Cluster Bot day-one: BYOI fixture → in-cluster operator |
 | [docs/development/demo-preprod.sh.md](docs/development/demo-preprod.sh.md) | Pre-prod demo runbook: one script, three operator install sources (registry/local/manual), version and architecture discovery |
 | [docs/development/allnamespaces.md](docs/development/allnamespaces.md) | AllNamespaces install/watch model and RBAC shape |
 | [docs/development/crc-testing.md](docs/development/crc-testing.md) | Local development and CRC testing guide |
 | [docs/development/olm-bundle-testing.md](docs/development/olm-bundle-testing.md) | Build/push/run OLM bundle via `operator-sdk run bundle` |
 | [docs/development/fips.md](docs/development/fips.md) | Native Go FIPS build, check-payload scan, and cluster verification |
 | [docs/openshift-ci/openshift-ci.md](docs/openshift-ci/openshift-ci.md) | OpenShift CI (Prow): jobs, this repo’s scripts/images, redaction |
-| [config/samples/byoi/README.md](config/samples/byoi/README.md) | BYOI fixture (Postgres, Valkey, Kafka, MinIO, OAuth mirror) |
+| [config/samples/byoi/README.md](config/samples/byoi/README.md) | BYOI fixture (Postgres, Valkey, MinIO, OAuth mirror) |
 | [docs/tasks.md](docs/tasks.md) | Implementation status per JIRA ticket |
 | [docs/code-review-fixmes.md](docs/code-review-fixmes.md) | Open code review issues |
 | [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md) | Design decisions and Kubernetes best-practice analysis |

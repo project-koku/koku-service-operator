@@ -92,14 +92,17 @@ scope and **same** `org_id` / `account_number` mappers as the UI client.
 Service-account tokens must carry those claims (set them on the
 service-account user, or as hardcoded mapper values).
 
-Optional but recommended: a Hardcoded claim mapper so
-`preferred_username` is a stable gateway identity (labs often use
-`cost-mgmt-operator`). Without it, Envoy falls back to `sub` (see optional
-claims below).
+Also add a **Hardcoded claim** mapper named `rh_service_account` (type
+Boolean, value `true`, access token only). With it, the gateway forwards the
+token as a `ServiceAccount` identity named `service-account-<client-id>`,
+never as an org admin. Without it, the token is a `User` identity, which is not
+supported for reporting clients: uploads work but source creation is refused.
+Do not add a `preferred_username` mapper for this purpose.
 
-For RBAC (Sources administrator on the gateway principal), see
-[cmmo.md](cmmo.md#rbac-for-the-cmmo-service-account). The `org-admin` realm
-role in this page is for **human** first administrators, not the CMMO client.
+Then register the client under `spec.rbac.reportingClients`, which grants it
+Sources administrator; see
+[cmmo.md](cmmo.md#register-a-reporting-client). The `org-admin` realm role
+in this page is for **human** first administrators, not the CMMO client.
 
 On each reporting cluster, store `client_id` / `client_secret` (underscore
 keys) as described in [cmmo.md](cmmo.md).
@@ -191,6 +194,9 @@ Do **not** map `organization_id`, `tenant_id`, `account_id`, or `account`.
 Lua does not read those names.
 
 ### Optional claims
+
+These apply to `User` identities. A reporting client's identity comes from
+`azp`, `iss` and `sub` instead.
 
 | Claim | If missing |
 |-------|------------|

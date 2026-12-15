@@ -4,8 +4,9 @@ This directory contains performance material for the Koku service operator and
 the legacy Helm chart (COST-8147, ported from FLPATH-4036 / COST-7567).
 
 ROS/Kruize and Django insights-rbac performance tests have been removed from
-the operator path. Chart findings and older chart measurements remain as
-historical records.
+the operator path, and so were the Kafka throughput suite and Listener checks
+when Kafka was retired (COST-8653). Chart findings and older chart measurements
+remain as historical records.
 
 ## Contents
 
@@ -30,7 +31,6 @@ historical records.
 ./scripts/run-pytest.sh --perf-scale
 ./scripts/run-pytest.sh --perf-valkey
 ./scripts/run-pytest.sh --perf-db  # observe the external database during ingestion
-./scripts/run-pytest.sh --perf-kafka
 ./scripts/run-pytest.sh --perf-celery
 
 # Long-running

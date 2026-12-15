@@ -1,14 +1,13 @@
-# DEV ONLY — no TLS. sslMode=disable, Kafka PLAINTEXT, useSSL=false.
+# DEV ONLY — no TLS. sslMode=disable, useSSL=false.
 # Not for production. See docs/install/production.md and the _production sample.
 #
 # Separate BYOI CostManagementServiceConfig for Cluster Bot / day-one smoke.
-# Uses lightweight Redpanda in cost-byoi-infra (no AMQ Streams OLM install).
 #
 # Happy path:
 #   ./scripts/clusterbot-smoke.sh
 #   IMG=… ./scripts/deploy-incluster.sh cost-byoi
 #
-# Or manually: apply infra + kafka.yaml, copy secrets, then this CR.
+# Or manually: apply infra, copy secrets, then this CR.
 # Patch spec.global.clusterDomain to your apps.* domain before relying on Routes.
 # Without Keycloak, gateway/UI auth conditions stay False — core BYOI still progresses.
 apiVersion: service.costmanagement.openshift.io/v1alpha1
@@ -35,12 +34,6 @@ spec:
     tls:
       enabled: false
 
-  kafka:
-    # Redpanda stand-in — config/samples/byoi/infra/kafka.yaml
-    # For AMQ Streams instead, use the default sample CR + deploy-kafka.sh / deploy-byoi.sh.
-    bootstrapServers: "kafka.cost-byoi-infra.svc.cluster.local:9092"
-    securityProtocol: "PLAINTEXT"
-
   objectStorage:
     endpoint: "minio.cost-byoi-infra.svc.cluster.local"
     port: 9000
@@ -48,7 +41,6 @@ spec:
     secretName: "byoi-s3-credentials"
     buckets:
       koku: "koku-bucket"
-      ingress: "koku-upload-bucket"
     s3:
       region: "us-east-1"
       addressingStyle: "path"
@@ -56,15 +48,13 @@ spec:
   costManagement:
     api:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
       replicas: 1
     masu:
       image:
-        repository: quay.io/project-koku/koku
-        tag: "422f758"
-      replicas: 1
-    listener:
+        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
+        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
       replicas: 1
     celery:
       workers:
@@ -81,11 +71,6 @@ spec:
   rbac:
     api:
       replicas: 1
-
-  ingress:
-    image:
-      repository: quay.io/iop/ingress
-      tag: "sha-6dde23d"
 
   auth:
     keycloak:
