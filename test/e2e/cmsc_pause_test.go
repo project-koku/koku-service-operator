@@ -67,7 +67,9 @@ var _ = Describe("CMSC pause and resume", Ordered, Label("cmsc", "pause"), func(
 		Expect(prog.Reason).To(Equal("Paused"))
 	})
 
-	// OP-E2E-002 — resume clears pause and drift corrects.
+	// OP-E2E-002 — resume clears pause and the held drift is reverted. Removing the
+	// annotation triggers a reconcile, so the revert is normally prompt (seconds);
+	// cmscDriftWait is only the upper bound (requeueDrift is a backstop).
 	It("OP-E2E-002: resume restores desired state", func() {
 		depName := kokuAPIDeploymentName()
 		cmsc := getCMSC()
@@ -77,7 +79,7 @@ var _ = Describe("CMSC pause and resume", Ordered, Label("cmsc", "pause"), func(
 		setCMSCPaused(false)
 		waitCMSCCondition(costv1alpha1.ConditionPaused, string(metav1.ConditionFalse), cmscDriftWait, "Resumed")
 
-		By("waiting for SSA drift correction (requeueDrift + buffer)")
+		By("waiting for SSA drift correction after the resume reconcile (up to cmscDriftWait)")
 		Eventually(func(g Gomega) {
 			g.Expect(deploymentReplicas(depName)).To(Equal(desired))
 		}, cmscDriftWait, 15*time.Second).Should(Succeed())
