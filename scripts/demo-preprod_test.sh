@@ -2074,6 +2074,16 @@ assert_eq "$(sed -n 's/.* -p //p' <<<"$ls_patch" | python3 -c 'import json,sys; 
 printf '{"enabled":false}' >"${lsdir}/current"; : >"${lsdir}/calls"
 assert_contains "$(lsync)" "skipped: the CR already configures spec.rbac.keycloakSync" "applied CR: existing keycloakSync left alone"
 assert_eq "$(lpatches)" "0" "applied CR: no patch when keycloakSync is configured"
+# The operator's finalizer update leaves a placeholder (empty clientSecretRef
+# plus CRD defaults); that is not configuration, so the sync is still enabled.
+printf '{"clientId":"rbac-keycloak-sync","clientSecretRef":{"key":"","name":""},"pruneOrphans":true,"schedule":"*/15 * * * *"}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_eq "$(lsync)" "enabled (keycloak-client-secret-rbac-sync)" "applied CR: reconciled placeholder still gets the sync"
+assert_eq "$(lpatches)" "1" "applied CR: placeholder is patched"
+printf '{"enabled":true,"clientSecretRef":{"key":"CLIENT_SECRET","name":"my-sync"}}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: the CR already configures" "applied CR: enabled sync left alone"
+printf '{"clientSecretRef":{"key":"CLIENT_SECRET","name":"my-sync"}}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: the CR already configures" "applied CR: a named Secret counts as configuration"
+assert_eq "$(lpatches)" "0" "applied CR: no patch for a named Secret"
 rm -f "${lsdir}/current"
 ls_rc=0; lsync 'bad name;x' >/dev/null 2>&1 || ls_rc=$?
 assert_eq "$ls_rc" "1" "applied CR: invalid Secret name rejected"

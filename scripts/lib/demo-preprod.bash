@@ -1371,6 +1371,21 @@ print(f"enabled ({secret})")
 PY
 }
 
+# keycloak_sync_configured reports whether a live spec.rbac.keycloakSync JSON
+# object was configured: it has an enabled key or clientSecretRef names a Secret.
+keycloak_sync_configured() {
+  python3 -c 'import json, sys
+raw = sys.argv[1].strip()
+try:
+    spec = json.loads(raw) if raw else {}
+except ValueError:
+    sys.exit(0)  # unreadable: leave it alone
+if not isinstance(spec, dict):
+    sys.exit(0)
+ref = spec.get("clientSecretRef") or {}
+sys.exit(0 if "enabled" in spec or (isinstance(ref, dict) and ref.get("name")) else 1)' "$1"
+}
+
 # ensure_live_keycloak_sync is add_keycloak_sync for a CR that is already
 # applied, as after a --source=manual install: the console flow applies the
 # rendered CR without spec.rbac.keycloakSync. Enables it with a merge patch when
@@ -1398,7 +1413,11 @@ ensure_live_keycloak_sync() {
     echo "error: cannot read CMSC ${namespace}/${cr_name}" >&2
     return 1
   fi
-  if [[ -n "$current" && "$current" != "{}" ]]; then
+  # The operator's finalizer update writes keycloakSync back as a placeholder:
+  # the field is a struct, so it serializes as {clientSecretRef: {name: "",
+  # key: ""}} plus the CRD defaults, never an enabled key (omitempty drops
+  # false). An enabled key (true or false) or a named Secret is configuration.
+  if keycloak_sync_configured "$current"; then
     echo "skipped: the CR already configures spec.rbac.keycloakSync"
     return 0
   fi
