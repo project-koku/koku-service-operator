@@ -1249,6 +1249,9 @@ fi)
           - "${UI_BASE_URL}/oauth2/callback"
         webOrigins:
           - "$UI_BASE_URL"
+        attributes:
+          # The UI auth-proxy sidecar's /logout redirects here via Keycloak end_session.
+          post.logout.redirect.uris: "${UI_BASE_URL}/*"
         defaultClientScopes:
           - openid
           - api.console
@@ -1650,7 +1653,7 @@ extract_client_secret() {
     # Extract operator client secret
     extract_single_client_secret "$COST_MGMT_OPERATOR_CLIENT_ID" "keycloak-client-secret-cost-management-operator" || echo_warning "Failed to extract operator client secret"
 
-    # Extract UI client secret (used by oauth2-proxy for authorization_code flow)
+    # Extract UI client secret (used by the UI auth-proxy sidecar for authorization_code flow)
     extract_single_client_secret "$COST_MGMT_UI_CLIENT_ID" "keycloak-client-secret-cost-management-ui" || echo_warning "Failed to extract UI client secret"
 
     # Extract RBAC sync client secret and mirror to cost-mgmt namespace.
@@ -2088,6 +2091,66 @@ ensure_reporting_client_mapper() {
     fi
 }
 
+# Allow the UI auth-proxy's post-logout redirect on the UI client. The realm
+# import sets post.logout.redirect.uris only on a new realm; a realm created
+# before the Envoy auth-proxy keeps "+" (the redirect URIs, which allow only
+# /oauth2/callback), and Keycloak then rejects every logout from the UI.
+# Other configured entries are kept. The value is read back.
+ensure_ui_client_logout_uri() {
+    echo_header "ENSURING THE POST-LOGOUT REDIRECT ON THE UI CLIENT"
+    if [ -z "$UI_BASE_URL" ]; then
+        echo_warning "UI_BASE_URL is not set; skipping the post-logout redirect on '$COST_MGMT_UI_CLIENT_ID'"
+        return 0
+    fi
+    local want="${UI_BASE_URL}/*" kc_url token clients client current updated
+    ensure_keycloak_admin_base
+    kc_url="$(keycloak_admin_base || true)"
+    if [ -z "$kc_url" ]; then
+        echo_error "Could not determine the Keycloak URL to configure the UI client logout"
+        return 1
+    fi
+    get_admin_credentials
+    token="$(_obtain_admin_token "$kc_url" "$ADMIN_USERNAME" "$ADMIN_PASSWORD")"
+    if [ -z "$token" ]; then
+        echo_error "Could not obtain a Keycloak admin token to configure the UI client logout"
+        return 1
+    fi
+    _ui_client() {
+        clients="$(safe_curl "$kc_url/admin/realms/$REALM_NAME/clients?clientId=$COST_MGMT_UI_CLIENT_ID" \
+            -H "Authorization: Bearer $token")"
+        safe_jq -c --arg cid "$COST_MGMT_UI_CLIENT_ID" '[.[] | select(.clientId == $cid)][0] // empty' "$clients"
+    }
+    # Entries are "##"-separated; "+" alone means "same as the redirect URIs".
+    _has_logout_uri() {
+        safe_jq -r --arg want "$want" \
+            '(.attributes["post.logout.redirect.uris"] // "") | split("##") | index($want) != null' "$1"
+    }
+    client="$(_ui_client)"
+    if [ -z "$client" ]; then
+        echo_error "Client '$COST_MGMT_UI_CLIENT_ID' not found in realm '$REALM_NAME'"
+        return 1
+    fi
+    if [ "$(_has_logout_uri "$client")" = "true" ]; then
+        echo_success "✓ Client '$COST_MGMT_UI_CLIENT_ID' allows the post-logout redirect $want"
+        return 0
+    fi
+    current="$(safe_jq -r '.attributes["post.logout.redirect.uris"] // ""' "$client")"
+    echo_info "Adding post-logout redirect $want to client '$COST_MGMT_UI_CLIENT_ID' (was: '${current}')"
+    updated="$(safe_jq -c --arg want "$want" '
+        (.attributes["post.logout.redirect.uris"] // "") as $cur
+        | .attributes["post.logout.redirect.uris"] =
+            (if $cur == "" or $cur == "+" then $want else $cur + "##" + $want end)
+        | del(.secret)' "$client")"
+    safe_curl -X PUT "$kc_url/admin/realms/$REALM_NAME/clients/$(safe_jq -r '.id' "$client")" \
+        -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "$updated" >/dev/null
+    client="$(_ui_client)"
+    if [ -z "$client" ] || [ "$(_has_logout_uri "$client")" != "true" ]; then
+        echo_error "Could not set the post-logout redirect on client '$COST_MGMT_UI_CLIENT_ID'"
+        return 1
+    fi
+    echo_success "✓ Client '$COST_MGMT_UI_CLIENT_ID' allows the post-logout redirect $want"
+}
+
 _obtain_admin_token() {
     local url="$1" user="$2" pass="$3"
     local body
@@ -2390,8 +2453,9 @@ display_summary() {
 
     echo_info "Cost Management UI Client Information:"
     echo_info "  Client ID: $COST_MGMT_UI_CLIENT_ID"
-    echo_info "  Client Type: Confidential (authorization_code flow for oauth2-proxy)"
+    echo_info "  Client Type: Confidential (authorization_code flow for the UI auth-proxy sidecar)"
     echo_info "  Redirect URI: ${UI_BASE_URL}/oauth2/callback"
+    echo_info "  Post Logout Redirect URI: ${UI_BASE_URL}/*"
     echo_info "  Web Origin: $UI_BASE_URL"
     echo_info "  Default Scopes: openid, api.console, profile, email"
     echo_info "  Optional Scopes: offline_access"
@@ -2525,6 +2589,7 @@ main() {
     configure_admin_console
     extract_client_secret
     ensure_reporting_client_mapper || exit 1
+    ensure_ui_client_logout_uri || exit 1
     assign_sync_client_realm_roles
     if [ "$SKIP_REALM_USERS" = "1" ]; then
         echo_info "Skipping realm user and org group provisioning (SKIP_REALM_USERS=1)"

@@ -15,6 +15,9 @@
 #   - CRC running; oc logged in
 #   - skopeo installed (brew install skopeo)
 #   - image present in local Docker (Rancher Desktop) or passable via docker-archive
+#   - a token-based oc login, or REGISTRY_CREDS="user:token" for
+#     certificate-based sessions (the kubeadmin kubeconfig CRC ships is
+#     certificate-based and has no `oc whoami -t` token)
 set -euo pipefail
 
 IMG="${1:?Usage: $0 <registry-host/namespace/image:tag>}"
@@ -77,7 +80,12 @@ for _ in $(seq 1 30); do
   if ! pf_alive; then
     fail_pf
   fi
-  if curl -sf -o /dev/null "http://localhost:${PORT}/v2/" 2>/dev/null; then
+  # The integrated registry serves TLS on 5000 (self-signed cluster cert), so
+  # probe HTTPS without cert verification. GET /v2/ answers 401 when auth is
+  # required — that is the registry being up, not a failure: plain -f would
+  # treat 401 as an error and the loop would never see readiness.
+  registry_code="$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost:${PORT}/v2/" 2>/dev/null || true)"
+  if [[ "$registry_code" == "200" || "$registry_code" == "401" ]]; then
     ready=true
     break
   fi
@@ -106,8 +114,20 @@ if ! pf_alive; then
   fail_pf
 fi
 
+# Registry auth: `oc whoami -t` is empty for certificate-based sessions (the
+# kubeadmin kubeconfig ships certificate-based), whose pushes then fail with
+# only skopeo's bare "authentication required". REGISTRY_CREDS="user:token"
+# overrides; for a cert-based session mint a ServiceAccount token with
+# system:image-builder on the target namespace and pass it via REGISTRY_CREDS.
+REGISTRY_TOKEN="$(oc whoami -t 2>/dev/null || true)"
+if [[ -z "${REGISTRY_TOKEN}" && -z "${REGISTRY_CREDS:-}" ]]; then
+  echo "No oc token in this session (certificate-based kubeconfig?) and REGISTRY_CREDS is unset." >&2
+  echo "Create a push ServiceAccount with system:image-builder on the target namespace" >&2
+  echo "and export REGISTRY_CREDS=\"<user>:<token>\", or log in with a token-based session." >&2
+  exit 1
+fi
 skopeo copy \
-  --dest-creds "$(oc whoami):$(oc whoami -t)" \
+  --dest-creds "${REGISTRY_CREDS:-$(oc whoami 2>/dev/null || echo user):${REGISTRY_TOKEN}}" \
   --dest-tls-verify=false \
   "docker-archive:${TAR}" \
   "docker://localhost:${PORT}/${REPO_TAG}"
