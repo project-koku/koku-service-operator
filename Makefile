@@ -407,9 +407,9 @@ endif
 
 
 YQ_VERSION ?= v4.53.6
-# Explicit development images and CI drift checks need no registry lookup.
+# Explicit development builds keep tagged operands and require no registry lookup.
 ifneq ($(filter-out file,$(origin IMG) $(origin IMAGE_TAG_BASE)),)
-IMAGE_SHA ?= $(IMG)
+DEVELOPMENT_BUNDLE := true
 endif
 OCP_VERSION ?= v4.22
 MIN_KUBE_VERSION = 1.25.0
@@ -427,6 +427,22 @@ ifeq (,$(wildcard $(YQ)))
 	}
 endif
 
+# Resolve the raw multi-arch index, never a host-specific manifest.
+define resolve_index
+resolve_index() { \
+	local ref="$$1" digest; \
+	[[ "$$ref" =~ ^(quay\.io|docker\.io)/[a-z0-9._/-]+:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$$ ]] || \
+		{ echo "Expected a public Quay or Docker Hub tag: $$ref" >&2; return 1; }; \
+	echo "Resolving $$ref" >&2; \
+	skopeo inspect --no-creds --raw "docker://$$ref" > "$$tmp/index.json" || return 1; \
+	jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null' "$$tmp/index.json" >/dev/null || \
+		{ echo "Expected linux/amd64 and linux/arm64 in $$ref" >&2; return 1; }; \
+	digest=$$(skopeo manifest-digest "$$tmp/index.json") || return 1; \
+	[[ "$$digest" =~ ^sha256:[a-f0-9]{64}$$ ]] || return 1; \
+	echo "$${ref%:*}@$$digest"; \
+}
+endef
+
 .PHONY: bundle
 bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and metadata, then validate generated files.
 	$(OPERATOR_SDK) generate kustomize manifests -q
@@ -434,16 +450,27 @@ bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and met
 	# Keep the release digest out of the development manager overlay.
 	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	operator="$(IMAGE_SHA)"; \
-	if [[ -z "$$operator" ]]; then \
-		echo "Resolving $(VERSIONED_IMG)"; \
-		skopeo inspect --no-creds --raw "docker://$(VERSIONED_IMG)" > "$$tmp/index.json"; \
-		for arch in amd64 arm64; do \
-			ARCH="$$arch" $(YQ) -e '.manifests[] | select(.platform.os == "linux" and .platform.architecture == strenv(ARCH))' "$$tmp/index.json" >/dev/null || \
-				{ echo "Missing linux/$$arch in $(VERSIONED_IMG)" >&2; exit 1; }; \
+	images=internal/release/images.json; \
+	if [[ "$(DEVELOPMENT_BUNDLE)" == true ]]; then \
+		[[ -z "$$operator" ]] || { echo "Use IMG or IMAGE_TAG_BASE for development, or IMAGE_SHA for release preparation." >&2; exit 1; }; \
+		operator="$(IMG)"; \
+	else \
+		[[ -z "$$operator" || "$$operator" =~ ^[^[:space:]@]+@sha256:[a-f0-9]{64}$$ ]] || \
+			{ echo "IMAGE_SHA must be a full operator image reference pinned by digest." >&2; exit 1; }; \
+		$(resolve_index); \
+		jq -e 'keys == ["gateway","koku","ui"] and all(.[]; type == "string" and (test("[[:cntrl:]]") | not))' "$$images" >/dev/null; \
+		for key in gateway koku ui; do \
+			ref=$$(jq -r --arg key "$$key" '.[$$key]' "$$images"); \
+			pin=$$(resolve_index "$$ref"); \
+			jq --arg key "$$key" --arg pin "$$pin" '.[$$key] = $$pin' "$$images" > "$$tmp/$$key.json"; \
+			images="$$tmp/$$key.json"; \
 		done; \
-		digest=$$(skopeo manifest-digest "$$tmp/index.json"); \
-		[[ "$$digest" =~ ^sha256:[a-f0-9]{64}$$ ]] || exit 1; \
-		operator="$(IMAGE_TAG_BASE)@$$digest"; \
+		if [[ -z "$$operator" ]]; then \
+			operator=$$(resolve_index "$(VERSIONED_IMG)"); \
+			$(YQ) -o=json '.spec.relatedImages' bundle/manifests/koku-service-operator.clusterserviceversion.yaml | \
+				jq -e --slurpfile pins "$$images" 'map(select(.name != "koku-service-operator")) | map({key:.name,value:.image}) | from_entries == $$pins[0]' >/dev/null || \
+				{ echo "Operand tags differ from the reviewed CSV. Regenerate with IMAGE_SHA and review before release." >&2; exit 1; }; \
+		fi; \
 	fi; \
 	cp -R config "$$tmp/config"; \
 	(cd "$$tmp/config/manager" && $(KUSTOMIZE) edit set image "controller=$$operator"); \
@@ -451,7 +478,7 @@ bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and met
 	csv=bundle/manifests/koku-service-operator.clusterserviceversion.yaml; \
 	OPERATOR="$$operator" $(YQ) -i '.metadata.annotations.containerImage = strenv(OPERATOR)' "$$csv"; \
 	$(YQ) -i '.spec.minKubeVersion = "$(MIN_KUBE_VERSION)"' "$$csv"; \
-	IMAGES=internal/release/images.json OPERATOR="$$operator" $(YQ) -i --from-file hack/bundle/images.yq "$$csv"
+	IMAGES="$$images" OPERATOR="$$operator" $(YQ) -i --from-file hack/bundle/images.yq "$$csv"
 	$(YQ) -i '.annotations."com.redhat.openshift.versions" = "$(OCP_VERSION)"' bundle/metadata/annotations.yaml
 	$(YQ) -i '(.annotations."com.redhat.openshift.versions" | key) head_comment="OpenShift specific annotations."' bundle/metadata/annotations.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/arch.amd64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml

@@ -69,16 +69,14 @@ deployed the running pod images are verified.
 
 - **Mismatch → hard fail**, listing each offending image with the upstream
   [arm64 multi-arch issue](https://github.com/project-koku/koku-service-operator/issues/219)
-  context (the published v0.0.1 operator and UI images are amd64-only; the
-  demo's `koku-onprem` image is multi-arch)
-  and the `DEMO_*_IMAGE` override pointers.
+  context and the `DEMO_*_IMAGE` override pointers.
 - Images that cannot be verified (private registries such as
   `registry.redhat.io` need credentials) produce a **warning**, not a failure.
 - `ARCH_CHECK=0` skips the checks (not recommended).
 
-For **arm64 clusters** until #219 lands: copy the opt-in
-`scripts/demo-preprod.arm64.env` template (arm64 workload image rebuilds) into
-`scripts/demo-preprod.local.env`. No flag auto-loads it.
+For **arm64 clusters**, use the sample's multi-arch Koku and UI images.
+Use `--source=local` if the operator image only supports amd64.
+The optional `scripts/demo-preprod.arm64.env` template sets the RHBK channel.
 
 ## Install modes
 

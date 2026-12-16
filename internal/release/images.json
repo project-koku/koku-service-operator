@@ -1,5 +1,5 @@
 {
   "gateway": "docker.io/envoyproxy/envoy:v1.39.6",
-  "koku": "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku@sha256:206e5d82c9f70cd864838983cd9deb9fb65acac8944bcdfe455a521116770572",
-  "ui": "quay.io/insights-onprem/koku-ui-onprem:d64d393ede6ab625e53c63202a6bcdb6fa48e718"
+  "koku": "quay.io/project-koku/koku-onprem:v0.0.2",
+  "ui": "quay.io/project-koku/koku-ui-onprem:v0.0.2"
 }

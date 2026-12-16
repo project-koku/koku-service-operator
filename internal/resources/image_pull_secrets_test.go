@@ -23,7 +23,7 @@ func TestImagePullSecretsAppliedToWorkloads(t *testing.T) {
 			},
 		},
 	}
-	cfg.Spec.CostManagement.API.Image.Repository = "quay.io/koku/koku"
+	cfg.Spec.CostManagement.API.Image.Repository = "quay.io/project-koku/koku-onprem"
 	cfg.Spec.CostManagement.API.Image.Tag = "test"
 	cfg.Spec.Auth.Envoy.Image.Repository = "registry.redhat.io/openshift-service-mesh/proxyv2-rhel9"
 	cfg.Spec.Auth.Envoy.Image.Tag = "2.6"

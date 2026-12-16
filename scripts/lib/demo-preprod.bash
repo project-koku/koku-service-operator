@@ -65,31 +65,26 @@ text = text.replace('      # issuerURL: "https://keycloak-keycloak.apps.example.
 text = text.replace("      # tls:\n", "")
 text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer uses a private CA\n", "")
 
-# Optional per-workload image overrides. Each needle is the verbatim line from
-# config/samples/byoi/app/costmanagementserviceconfig.yaml; when the matching
-# env var is empty the line is left untouched (amd64 path renders unchanged).
-_overrides = [
-    ("DEMO_KOKU_IMAGE",       "repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem"),
-    ("DEMO_KOKU_TAG",         'tag: "2353b161432088ddd109382e944d8d8f05d3fa16"'),
-    ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
-    ("DEMO_UI_TAG",           'tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"'),
-]
-for env_key, needle in _overrides:
-    val = os.environ.get(env_key, "").strip()
-    if not val:
+# Match each repository with its tag because workloads can share a version.
+import re
+for component, repo, expected in (
+    ("KOKU", "quay.io/project-koku/koku-onprem", 2),
+    ("UI", "quay.io/project-koku/koku-ui-onprem", 1),
+):
+    image_key, tag_key = f"DEMO_{component}_IMAGE", f"DEMO_{component}_TAG"
+    image = os.environ.get(image_key, "").strip()
+    tag = os.environ.get(tag_key, "").strip()
+    if not image and not tag:
         continue
-    # Override values are spliced into YAML and registry URLs: restrict to a
-    # safe reference charset (review warning #17).
-    import re as _re
-    if not _re.fullmatch(r"[A-Za-z0-9._/:@-]+", val):
-        raise SystemExit(f"render_preprod_cr: {env_key} has invalid characters (allowed: A-Za-z0-9._/:@-): {val!r}")
-    if needle.startswith("repository: "):
-        repl = "repository: " + val
-    else:
-        repl = 'tag: "' + val + '"'
-    if needle not in text:
-        raise SystemExit(f"render_preprod_cr: {env_key} set but sample line not found: {needle}")
-    text = text.replace(needle, repl)
+    for key, value in ((image_key, image), (tag_key, tag)):
+        if value and not re.fullmatch(r"[A-Za-z0-9._/:@-]+", value):
+            raise SystemExit(f"render_preprod_cr: {key} has invalid characters: {value!r}")
+    pattern = rf'(?m)^( *)repository: {re.escape(repo)}\n( *)tag: "([^"]+)"$'
+    text, count = re.subn(pattern, lambda m: (
+        f'{m[1]}repository: {image or repo}\n{m[2]}tag: "{tag or m[3]}"'
+    ), text)
+    if count != expected:
+        raise SystemExit(f"render_preprod_cr: expected {expected} entries for {repo}, found {count}")
 
 # Demo-profile hardening: the default render drops the CI/test-only env vars
 # (IQE keeps them via DEMO_SMOKE=1 or the smoke sample). Strict — a drifted
@@ -434,12 +429,10 @@ assert_arch_compatible() {
   echo "error: cluster architecture is ${arch}, but these images cannot run on it:" >&2
   printf '  - %s\n' "${bad[@]}" >&2
   if [[ "$arch" == "arm64" ]]; then
-    echo "  The published v0.0.1 operator and UI images are amd64-only; multi-arch" >&2
-    echo "  builds are pending in project-koku/koku-service-operator#219. Pin arm64" >&2
-    echo "  rebuilds via the DEMO_*_IMAGE overrides, or set ARCH_CHECK=0 to skip this check." >&2
-  else
-    echo "  Pin images built for ${arch}, or set ARCH_CHECK=0 to skip this check." >&2
+    echo "  For an amd64-only operator use --source=local (project-koku/koku-service-operator#219)." >&2
+    echo "  Use DEMO_*_IMAGE overrides for workloads that lack arm64 support." >&2
   fi
+  echo "  Pin images built for ${arch}, or set ARCH_CHECK=0 to skip this check." >&2
   return 1
 }
 

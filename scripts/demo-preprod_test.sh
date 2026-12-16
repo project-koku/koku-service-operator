@@ -392,7 +392,7 @@ tmp_cr="$(mktemp)"
 render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
   "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
 cr_imgs="$(cr_workload_images "$tmp_cr")"
-assert_contains "$cr_imgs" "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem:2353b161432088ddd109382e944d8d8f05d3fa16" "CR images include the multi-arch koku-onprem build"
+assert_contains "$cr_imgs" "quay.io/project-koku/koku-onprem:v0.0.2" "CR images include the multi-arch koku-onprem build"
 assert_contains "$cr_imgs" "registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9:1.31.4" "CR images include the Envoy gateway (also the UI auth-proxy)"
 assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "4" "CR yields four workload image slots (koku api + masu, gateway, ui)"
 rm -f "$tmp_cr"
@@ -404,6 +404,13 @@ DEMO_KOKU_IMAGE=quay.io/me/koku DEMO_KOKU_TAG=arm64 render_preprod_cr \
 ov_imgs="$(cr_workload_images "$tmp_cr")"
 assert_eq "$(printf '%s\n' "$ov_imgs" | grep -c '^quay.io/me/koku:arm64$')" "2" "koku override applies to api and masu"
 assert_not_contains "$ov_imgs" "koku-onprem" "koku override leaves no part of the default repository"
+assert_contains "$ov_imgs" "quay.io/project-koku/koku-ui-onprem:v0.0.2" "koku override preserves UI"
+DEMO_UI_TAG=custom render_preprod_cr \
+  "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
+  "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
+ov_imgs="$(cr_workload_images "$tmp_cr")"
+assert_contains "$ov_imgs" "quay.io/project-koku/koku-ui-onprem:custom" "UI tag override applies"
+assert_contains "$ov_imgs" "quay.io/project-koku/koku-onprem:v0.0.2" "UI override preserves koku"
 rm -f "$tmp_cr"
 
 # installed operator image from the CSV (stub oc)
@@ -1047,8 +1054,8 @@ rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('docker.io/library/pos
 assert_contains "$rc_out" "'registry-1.docker.io', 'library/postgres', '16'" "docker.io refs address registry-1"
 rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('docker.io/pgsty/silo:latest@sha256:abc')")"
 assert_contains "$rc_out" "'registry-1.docker.io', 'pgsty/silo', 'sha256:abc'" "tag+digest refs split to the digest"
-rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('quay.io/project-koku/koku')")"
-assert_contains "$rc_out" "'quay.io', 'project-koku/koku', 'latest'" "bare refs default to latest"
+rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('quay.io/project-koku/koku-onprem')")"
+assert_contains "$rc_out" "'quay.io', 'project-koku/koku-onprem', 'latest'" "bare refs default to latest"
 # token URL from the docker.io challenge (no scope in the header -> constructed)
 rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.token_url_from_challenge(open('${RC_TD}/docker-io-challenge.txt').read().strip(), 'library/postgres')")"
 assert_contains "$rc_out" "https://auth.docker.io/token?service=registry.docker.io" "challenge realm and service parsed"

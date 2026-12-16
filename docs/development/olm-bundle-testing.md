@@ -43,7 +43,9 @@ operator pullspec (`OPERATOR`) to the CSV's `relatedImages` and
 `RELATED_IMAGE_*` variables.
 
 - **Upstream:** `make bundle` runs it with `internal/release/images.json`.
-  Plain `make bundle` resolves the published version tag using Skopeo.
+  Release and drift builds resolve operand tags to index digests using
+  Skopeo and jq. Plain `make bundle` also resolves the published operator tag.
+  Explicit `IMG` or `IMAGE_TAG_BASE` development builds keep tagged operands.
   Local runs and deployments default to the published `main` image.
   Set `IMG` or `IMAGE_TAG_BASE` to your own repository for local pushes.
   CI owns `main`, `latest` and `v*` on the shared operator repository.

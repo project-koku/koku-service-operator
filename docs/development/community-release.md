@@ -7,14 +7,21 @@ owns the catalog mapping, FBC template, reviewers and version-specific
 `release-config.yaml`. The operator repository publishes the images and
 supplies the SDK bundle.
 
+For a published operator, `make bundle` derives the operator tag from
+`VERSION`. Operand versions are independent and come from `images.json`.
+Before the tag exists, use `IMAGE_SHA` with the tracked operator digest as
+shown below. For offline development use `IMG` (tag or digest) or a custom
+`IMAGE_TAG_BASE`. These keep the embedded operand tags and cannot be combined
+with `IMAGE_SHA`.
+
 ## Prepare a release
 
 1. Set `VERSION` at the top of the Makefile. The generated CSV and the
    versioned Quay tags use that value. The downstream Konflux task changes
    the package, annotations and images but inherits the CSV version. Check
    the separate downstream image labels when coordinating a release.
-2. Pin the operands in `internal/release/images.json` to public Quay or Docker
-   Hub index digests. Keep every key required by `internal/release/images.go`
+2. Set public Quay or Docker Hub version tags in `internal/release/images.json`.
+   Install jq and Skopeo for anonymous multi-architecture resolution. Keep every key required by `internal/release/images.go`
    until its workload and release requirement are removed together.
 3. Regenerate the tracked bundle using the current development digest and
    review the diff. The final bundle will use the published operator digest.
@@ -25,6 +32,13 @@ csv=bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 make bundle IMAGE_SHA="$(bin/yq -r '.metadata.annotations.containerImage' "$csv")"
 go test ./internal/release
 ```
+
+The preparation command resolves the operand tags to Linux amd64/arm64
+index digests in both `relatedImages` and the manager environment. CI repeats
+this lookup and fails on CSV drift, including moved tags. Release CI pulls
+the reviewed digests. Local runs without `RELATED_IMAGE_*` still use embedded
+tags. Compute upgrade source IDs from the installed release's effective map,
+since the tagged development and pinned OLM maps have distinct IDs.
 
 ## Publish the operator when ready
 
@@ -60,7 +74,8 @@ make bundle
 go test ./internal/release
 ```
 
-Make resolves the versioned Quay tag anonymously, checks both platforms
+Make checks the operand digests against the reviewed CSV before writing the
+release bundle. It resolves the versioned operator tag anonymously, checks both platforms
 and pins the index digest in the manager image, helper argument, CSV
 annotation and operator related image. Compare that digest with the
 verified candidate in the CI logs. The SDK validates the final files.

@@ -227,9 +227,7 @@ load_env_file() {
 # load order below is the precedence:
 #   real env > .local.env > .env.example
 # (.local.env must win over the example's uncommented defaults — review
-# critical #14. arm64 workload image overrides live in
-# scripts/demo-preprod.arm64.env — an opt-in template you copy into
-# .local.env; no flag auto-loads it.)
+# critical #14. No flag auto-loads scripts/demo-preprod.arm64.env.)
 load_env_file "${ROOT}/scripts/demo-preprod.local.env"
 load_env_file "${ROOT}/scripts/demo-preprod.env.example"
 

@@ -32,13 +32,13 @@ spec:
   costManagement:
     api:
       image:
-        repository: quay.io/martin_povolny/koku
-        tag: "latest"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
       replicas: 1
     masu:
       image:
-        repository: quay.io/martin_povolny/koku
-        tag: "latest"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
       replicas: 1
     celery:
       workers:

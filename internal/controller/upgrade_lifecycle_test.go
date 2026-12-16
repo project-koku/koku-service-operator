@@ -546,16 +546,18 @@ func TestBeatReplacementWaitsForTermination(t *testing.T) {
 
 func TestUpgradeFollowsOperatorWithoutChangingGeneration(t *testing.T) {
 	r, cfg, c := upgradeFixture(t)
-	// Establish the exact shipped source, then remove the stored application pins.
 	for _, image := range release.ImageFields(cfg) {
 		*image = cost.ImageSpec{}
 	}
 	cfg.Spec.CostManagement.Masu.Image = cost.ImageSpec{}
 	bundle := mustCurrentReleaseBundle()
+	bundle["koku"] = "quay.io/example/koku:previous"
 	if err := bundle.Resolve(cfg); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Status.Upgrade.Installed = applicationRevision(cfg, bundle)
+	// Simulate the persisted release ID independently of the synthetic images.
+	cfg.Status.Upgrade.Installed.ReleaseID = "55060af490e0be3ecac5778029746883d17314c665dc86e5127d2a4144eb4602"
 	for _, job := range migrationJobs(cfg) {
 		if err := c.Create(context.Background(), job); err != nil {
 			t.Fatal(err)
@@ -567,7 +569,6 @@ func TestUpgradeFollowsOperatorWithoutChangingGeneration(t *testing.T) {
 		*image = cost.ImageSpec{}
 	}
 	next := mustCurrentReleaseBundle()
-	next["koku"] = "quay.io/project-koku/koku:v2"
 	r.ReleaseImages = next
 	generation := cfg.Generation
 	if _, err := r.reconcile(context.Background(), cfg); err != nil {
