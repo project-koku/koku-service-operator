@@ -86,7 +86,7 @@ The optional `scripts/demo-preprod.arm64.env` template sets the RHBK channel.
                                            # operator only, on your own infrastructure
 ./scripts/demo-preprod.sh --watch          # observe an existing install (read-only) until the UI is ready
 ./scripts/demo-preprod.sh --watch --bootstrap-tenant
-                                           # also list the CMMO reporting client and provision the demo tenant — completes a manual-source install
+                                           # also list the CMMO reporting client, enable the principal sync and provision the demo tenant — completes a manual-source install
 ./scripts/demo-preprod.sh --console        # print the OpenShift console URL and username
 ```
 
@@ -140,7 +140,10 @@ later reports `Unauthorized`.
 - A **CMSC verification table** at the end of every run: every condition
   (`Available`, `UIReady`, `DatabaseReady`, …) with pass/fail and reasons —
   the same conditions the Red Hat Beta article lists. A failed install reports
-  exactly which conditions are false and why.
+  exactly which conditions are false and why. The table waits up to
+  `DEMO_SETTLE_TIMEOUT_SECONDS` (default 300) for `Available=True` and
+  `Progressing=False`, so a CMSC that is still settling after the UI rollout
+  is not reported as a failure.
 - A **bootstrapped demo tenant**: the Customer row and `org<org_id>` schema
   are provisioned in the koku-api pod after the CMSC is Ready, followed by an
   **API smoke check** of the two tenant-scoped endpoints (`data-retention`,
@@ -154,6 +157,14 @@ later reports `Unauthorized`.
   `DEMO_ACCOUNT_NUMBER` (defaults `1234567` / `7890123`, matching the default
   RHBK realm); set them to the first `orgAdmin` user's values when a custom
   RHBK values file is used.
+- **Keycloak principal sync**: when `deploy-rhbk.sh` has mirrored the sync
+  client Secret (`keycloak-client-secret-rbac-sync`) into the app namespace,
+  the rendered CR enables `spec.rbac.keycloakSync`. Before the tenant
+  bootstrap, the installer runs one sync Job from the CronJob and waits for it,
+  so the realm users, including `admin`, exist as RBAC principals before the
+  smoke check. Without a principal, RBAC grants an org admin no Cost
+  Management permissions and the smoke check fails with 403. A user-supplied
+  CR (`--cr-file`) is applied unchanged.
 - A **reporting client** for the cost management metrics operator (CMMO).
   The realm's `cost-management-operator` client carries the
   `rh_service_account` mapper, so its tokens reach Koku as a `ServiceAccount`
@@ -174,6 +185,10 @@ later reports `Unauthorized`.
 - `--reset` deletes the selected CMSC, wipes the demo Keycloak realm, PostgreSQL databases, Valkey cache, and MinIO buckets,
   then recreates the application namespace for reinstall. If a wipe fails,
   reset stops before deleting the namespace and its database credentials.
+  The reinstall re-imports the realm, which gives every client a new secret.
+  A CMMO on the cluster keeps the old one in `cost-management-auth-secret` and
+  gets `unauthorized_client`; refresh it after the reinstall (see
+  [Troubleshooting](#troubleshooting)).
 - `--uninstall` removes the demo-owned application and infrastructure
   namespaces and then exits. A `kafka` namespace (`KAFKA_NAMESPACE`) left by
   an older demo is removed too, but only if it carries this demo's owner
@@ -199,8 +214,9 @@ in `openshift-marketplace` with the resolved catalog image (grpc), install
 `beta`, All namespaces, the demo namespace, Automatic), wait for the CSV to be
 `Succeeded`, then `oc apply -f` the rendered CR file, then finish and observe
 with `--watch --bootstrap-tenant` (read-only observing is plain `--watch`).
-That step also lists the CMMO client under `spec.rbac.reportingClients`, which
-the console flow leaves out.
+That step also lists the CMMO client under `spec.rbac.reportingClients` and
+enables `spec.rbac.keycloakSync`, which the console flow leaves out, then runs
+one principal sync once the operator has created its CronJob.
 
 ## Configuration
 
@@ -230,12 +246,30 @@ overrides).
   cluster's router CA does not match the served certificate (replaced ingress
   certificate, or a TLS-inspecting proxy in front of the `*.apps` domain).
   Set `RHBK_INSECURE_TLS=1` for such labs.
+- **`--reset` fails with "could not obtain a Keycloak admin token"** — the
+  machine running the installer cannot reach the Keycloak Route (no DNS for
+  the cluster's `*.apps` domain). Set `KEYCLOAK_ADMIN_VIA=port-forward`: the
+  realm deletion, like `deploy-rhbk.sh`, then reaches the Admin API through
+  `oc port-forward` to `keycloak-service` (local port
+  `KEYCLOAK_ADMIN_LOCAL_PORT`, default `18080`).
 - **`--reset` fails with "demo postgres is running … but byoi-db-credentials
   is absent"** — the app namespace was deleted before `--reset` ran, so the
   database credentials (which live there) are gone while the databases still
   exist. Recovery: re-run the installer (its App Secrets step recreates the
   secret), then rerun `--reset`. For a demo-owned infra namespace,
   `--uninstall` removes the namespace and its databases.
+- **CMMO reports `unauthorized_client` after `--reset`** — the realm re-import
+  gave the `cost-management-operator` client a new secret, and CMMO's
+  `cost-management-auth-secret` still holds the old one. Copy the new secret
+  from the Keycloak namespace:
+
+  ```bash
+  oc -n costmanagement-metrics-operator patch secret cost-management-auth-secret --type=merge \
+    -p "{\"data\":{\"client_secret\":\"$(oc -n keycloak get secret \
+      keycloak-client-secret-cost-management-operator -o jsonpath='{.data.CLIENT_SECRET}')\"}}"
+  ```
+
+  CMMO uses it on its next upload cycle.
 - **CMSC deletion times out** — verify that the operator is running and can
   complete finalizer cleanup, then retry. See the [manual recovery
   procedure](../install/uninstall.md#if-the-namespace-is-already-terminating)

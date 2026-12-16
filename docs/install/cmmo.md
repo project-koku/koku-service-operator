@@ -121,7 +121,8 @@ and the [Koku endpoint PR](https://github.com/project-koku/koku/pull/6513).
 The Koku API Deployment runs one more replica than the profile default. If
 `IngressReady` reports `WaitingForKokuUpload`, check the Koku API pods' startup
 probe and the selected image. The endpoint returns `409` until the cluster
-source is available to the authenticated org.
+source is available to the authenticated org. `KokuAPIScaledToZero` means
+`spec.costManagement.api.replicas` is 0, so no pod accepts uploads.
 
 ## Keycloak client for CMMO
 

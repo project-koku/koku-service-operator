@@ -300,7 +300,7 @@ The `e2e_helpers.py` module centralizes common E2E functionality to avoid duplic
 | `register_source()` / `delete_source()` | Source registration with proper `source_ref` |
 | `upload_with_retry()` | Upload with retry logic for transient errors |
 | `wait_for_provider()` / `wait_for_summary_tables()` | Processing wait utilities |
-| `cleanup_database_records()` / `cleanup_e2e_sources()` | Cleanup utilities |
+| `cleanup_database_records()` | Cleanup utilities |
 
 Both `test_complete_flow.py` and `cost_management/conftest.py` import from `e2e_helpers` to ensure consistent behavior.
 
