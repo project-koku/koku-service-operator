@@ -10,6 +10,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
@@ -50,6 +51,32 @@ func TestReconcileWorkers_UploadReadinessFollowsKokuAPI(t *testing.T) {
 	}
 	mustNotExist(t, c, cfg.Namespace, cfg.Name+"-ingress", &appsv1.Deployment{})
 	mustNotExist(t, c, cfg.Namespace, cfg.Name+"-ingress", &corev1.Service{})
+}
+
+// An API scaled to 0 is a deliberate setting, but nothing accepts uploads, so
+// upload readiness must say so instead of reporting ready.
+func TestReconcileWorkers_ZeroAPIReplicasIsNotUploadReady(t *testing.T) {
+	cfg := minimalCR(testCRName, testNamespace)
+	cfg.Spec.CostManagement.API.Replicas = ptr.To[int32](0)
+	scheme := ownershipScheme(t)
+	c := fakeClientPreservingStatus(scheme)
+	r := &CostManagementServiceConfigReconciler{Client: c, Scheme: scheme, Recorder: &noopRecorder{}}
+	ctx := context.Background()
+
+	if err := r.apply(ctx, cfg, resources.KokuAPIDeployment(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := r.reconcileWorkers(ctx, cfg)
+	if err != nil {
+		t.Fatalf("reconcileWorkers: %v", err)
+	}
+	if !result.IsZero() {
+		t.Errorf("a deliberate 0-replica API should not requeue, got %+v", result)
+	}
+	cond := apimeta.FindStatusCondition(cfg.Status.Conditions, costv1alpha1.ConditionIngressReady)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "KokuAPIScaledToZero" {
+		t.Fatalf("IngressReady = %+v, want False/KokuAPIScaledToZero", cond)
+	}
 }
 
 type failingAPIPolicyClient struct {

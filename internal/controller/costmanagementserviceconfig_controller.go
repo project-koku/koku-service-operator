@@ -804,6 +804,13 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 }
 
 func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
+	// isDeploymentReady treats 0 replicas as intentionally off. For uploads
+	// that is not ready: with no Koku API pod, nothing accepts reports.
+	if replicas := resources.KokuAPIDeployment(cfg).Spec.Replicas; replicas != nil && *replicas == 0 {
+		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse, "KokuAPIScaledToZero",
+			"spec.costManagement.api.replicas is 0, so no Koku API pod accepts report uploads")
+		return Result{}, nil
+	}
 	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameKokuAPI(cfg))
 	if err != nil {
 		return Result{}, err
