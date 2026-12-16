@@ -1802,7 +1802,8 @@ args="\$*"
 case "\$args" in
   *"get secret "*) [[ -f "${ksdir}/has-secret" ]]; exit \$? ;;
   *"get cronjob "*) [[ -f "${ksdir}/has-cronjob" ]]; exit \$? ;;
-  *"keycloakSync.enabled"*) cat "${ksdir}/enabled" 2>/dev/null || echo true; exit 0 ;;
+  *"keycloakSync.enabled"*) [[ -f "${ksdir}/cmsc-read-fails" ]] && { echo "connection refused" >&2; exit 1; }
+    cat "${ksdir}/enabled" 2>/dev/null || echo true; exit 0 ;;
   *"create job "*) echo "\$args" >>"${ksdir}/created"; exit 0 ;;
   *"get job "*) cat "${ksdir}/job-state" 2>/dev/null; exit 0 ;;
   *" logs "*) echo "sync log line"; exit 0 ;;
@@ -1869,6 +1870,14 @@ run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management)" && r
 assert_eq "$run_rc" "0" "sync not enabled is not an error"
 assert_contains "$run_out" "skipped: spec.rbac.keycloakSync is not enabled on cost-demo/cost-management" "skip names the CR"
 assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no Job created while the sync is not enabled"
+
+# A failed CMSC read is an error, not a disabled sync.
+touch "${ksdir}/cmsc-read-fails"
+run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 2>&1)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "1" "failed CMSC read fails the sync step"
+assert_contains "$run_out" "cannot read spec.rbac.keycloakSync.enabled" "read failure is named"
+assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no Job created after a failed CMSC read"
+rm -f "${ksdir}/cmsc-read-fails"
 
 # Disabled moments ago: the operator has not deleted the CronJob yet.
 touch "${ksdir}/has-cronjob"

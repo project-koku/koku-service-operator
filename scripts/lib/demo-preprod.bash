@@ -1444,7 +1444,12 @@ run_keycloak_sync_once() {
   local job state deadline enabled
   # Read the CR first: a sync disabled moments ago may still have a CronJob
   # until the operator reconciles, and must not get a manual run.
-  enabled="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync.enabled}' 2>/dev/null)" || enabled=""
+  # A failed read must not look like a disabled sync: the install would go on
+  # without the sync it asked for.
+  if ! enabled="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync.enabled}')"; then
+    echo "error: cannot read spec.rbac.keycloakSync.enabled on CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
   if [[ "$enabled" != "true" ]]; then
     echo "skipped: spec.rbac.keycloakSync is not enabled on ${namespace}/${cr_name}"
     return 0
