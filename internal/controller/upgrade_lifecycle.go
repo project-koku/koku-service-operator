@@ -600,6 +600,11 @@ func (r *CostManagementServiceConfigReconciler) legacyBaselineMatches(ctx contex
 			return legacyBaselineCheck{}, err
 		}
 		for _, want := range desired.Spec.Template.Spec.Containers {
+			// The UI auth sidecar holds no application data, and older
+			// operators ran oauth2-proxy there under another name and image.
+			if desired.Name == resources.NameUI(cfg) && want.Name == resources.UIAuthContainerName {
+				continue
+			}
 			found := false
 			for _, actual := range live.Spec.Template.Spec.Containers {
 				if actual.Name == want.Name && actual.Image == want.Image {

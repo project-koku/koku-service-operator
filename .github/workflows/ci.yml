@@ -41,6 +41,24 @@ jobs:
       - name: No-cluster script tests
         run: make test-scripts
 
+  envoy-config:
+    name: Envoy config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      # The downstream gateway image (registry.redhat.io) needs Red Hat
+      # credentials; validate it locally with `make verify-envoy-config`.
+      - name: Validate rendered gateway and UI auth configs (upstream Envoy)
+        run: |
+          image=$(sed -n 's/.*"gateway": *"\([^"]*\)".*/\1/p' internal/release/images.json)
+          make verify-envoy-config CONTAINER_TOOL=docker ENVOY_IMAGES="$image"
+
   build:
     name: Build
     runs-on: ubuntu-latest

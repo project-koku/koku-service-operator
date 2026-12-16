@@ -344,8 +344,8 @@ echo "[3/4] Apply CMSC ${NAMESPACE}/${CR_NAME}..."
 # Tokens from pytest use the Keycloak Route as iss; JWKS stays on spec.auth.keycloak.url
 # (in-cluster Service). Missing issuerURL → Envoy 401 "Jwt issuer is not configured".
 # CEL requires https; RHBK Route is edge TLS + Redirect (same host pytest uses).
-# oauth2-proxy talks to that Route; claimed-cluster ingress certs are not in the
-# proxy image trust store, so stack also sets tls.insecureSkipVerify (lab/CI only).
+# The UI auth-proxy sidecar talks to that Route; claimed-cluster ingress certs are
+# not in its CA bundle, so stack also sets tls.insecureSkipVerify (lab/CI only).
 KEYCLOAK_HOST=""
 for _ in $(seq 1 30); do
   KEYCLOAK_HOST="$("$KUBECTL" get route keycloak -n "$KEYCLOAK_NAMESPACE" -o jsonpath='{.spec.host}' 2>/dev/null || true)"
