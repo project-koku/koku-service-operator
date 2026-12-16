@@ -34,6 +34,19 @@ from typing import Any, Optional
 from run_utils import load_metadata, load_session, parse_junit
 
 
+
+def processing_cpu_cores(metrics: dict) -> float:
+    """CPU cores of the component that processes uploads.
+
+    Since COST-8653 that is the OCP worker (ocp_worker_cpu_cores); runs from
+    before it measured the Kafka Listener (listener_cpu_cores).
+    """
+    for key in ("ocp_worker_cpu_cores", "listener_cpu_cores"):
+        value = metrics.get(key)
+        if isinstance(value, (int, float)):
+            return round(value, 4)
+    return 0.0
+
 def _import_report_module():
     """Dynamically import generate-perf-run-report to reuse KPI_THRESHOLDS."""
     script_dir = Path(__file__).resolve().parent
@@ -212,7 +225,7 @@ def build_summary(run_dir: Path) -> dict:
                 (m.get("upload") or {}).get("upload_mb_per_second", 0) or
                 m.get("upload_throughput_mb_s", 0), 4
             ),
-            "listener_cpu_cores": round(m.get("listener_cpu_cores", 0), 4),
+            "processing_cpu_cores": processing_cpu_cores(m),
             "api_p95_ms": round(m.get("aggregate_p95", 0) * 1000, 1),
             "within_window": int(m.get("within_window", -1)),
         })
@@ -293,7 +306,7 @@ def build_summary(run_dir: Path) -> dict:
                 (m.get("processing_time_seconds") or timings.get("processing_wait", 0) or
                  timings.get("summary_table_wait", 0)) / 60, 2
             ),
-            "listener_cpu_cores":  round(m.get("listener_cpu_cores", 0), 4),
+            "processing_cpu_cores": processing_cpu_cores(m),
             "concurrent_sources":  m.get("concurrent_sources", 1),
             "within_window":       int(m.get("within_window", -1)),
             "error":               (r.get("error_message") or "")[:120],
