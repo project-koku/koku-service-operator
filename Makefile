@@ -181,7 +181,7 @@ test-e2e-cmsc: ## Run COST-7698 operator lifecycle e2e (requires E2E_CLUSTER=1 a
 		echo "Set E2E_CLUSTER=1 (see docs/development/cmsc-e2e.md)"; \
 		exit 1; \
 	fi
-	go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -v -ginkgo.v -timeout 2h
+	go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -v -ginkgo.v -timeout 2h -ginkgo.timeout 2h
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter

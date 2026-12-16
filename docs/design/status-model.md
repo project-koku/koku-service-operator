@@ -59,6 +59,14 @@ flowchart LR
 Every outcome ends the pass with one status patch. `reconcile()` (in
 `upgrade_lifecycle.go`) owns everything right of the pause check.
 
+"target == installed" compares the application revision identity: images plus the
+migration execution identities, which include the database host and port. Before an
+operation is planned, a reachability gate
+([application-upgrades.md](application-upgrades.md#migration-identity)) checks a changed
+database endpoint: an unreachable one takes the `yes` branch's `reconcileStack`, which
+reports `DatabaseReady=False` / `Available=False` (`DependencyNotReady`) without
+persisting an operation; a reachable one plans the quiesced migration.
+
 - **target == installed** means the resolved revision equals the installed one
   and no migration Job needs to run; otherwise an operation is persisted
   (`Quiescing` when migrations are needed, else `RollingOut`) with

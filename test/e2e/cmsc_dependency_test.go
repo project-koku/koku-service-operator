@@ -32,7 +32,16 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 	})
 
 	// OP-E2E-007 — external DB probe failure (BYOI validation path).
+	// The database host/port IS a migration input, but the upgrade planner checks
+	// reachability before planning (COST-8548, databaseEndpointHeld in
+	// internal/controller/upgrade_lifecycle.go). An unreachable endpoint is held:
+	// no upgrade operation is planned, koku-api keeps serving at its replica count,
+	// the ordinary validation pass reports the dependency failure, and restoring the
+	// original host returns to Ready with no recovery request (the target identity
+	// equals the installed one again). A reachable replacement database, which does
+	// plan a quiesced migration, is covered by controller tests, not a live spec.
 	It("OP-E2E-007: database failure sets DatabaseReady=False", func() {
+		apiReplicas := deploymentReplicas(kokuAPIDeploymentName())
 		restore := injectExternalDatabaseUnreachable()
 		defer func() {
 			restore()
@@ -49,10 +58,13 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 			"DatabaseUnreachable",
 		)
 		waitCMSCBlockingDependencyFailure(cmscDependencyWait)
+		assertNoUpgradeOperationPlanned(cmscPlanSettleWait, apiReplicas)
 	})
 
-	// OP-E2E-008 — external cache probe failure.
+	// OP-E2E-008 — external cache probe failure. The cache host is runtime-only
+	// for the migration execution identity, so this never plans an upgrade.
 	It("OP-E2E-008: cache failure sets CacheReady=False", func() {
+		apiReplicas := deploymentReplicas(kokuAPIDeploymentName())
 		restore := injectExternalCacheUnreachable()
 		defer func() {
 			restore()
@@ -69,6 +81,7 @@ var _ = Describe("CMSC dependency failure conditions", Label("cmsc", "dependency
 			"CacheUnreachable",
 		)
 		waitCMSCBlockingDependencyFailure(cmscDependencyWait)
+		assertNoUpgradeOperationPlanned(cmscPlanSettleWait, apiReplicas)
 	})
 
 })
