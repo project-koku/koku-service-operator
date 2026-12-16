@@ -783,7 +783,6 @@ spec:
     httpEnabled: true
   hostname:
     hostname: $KEYCLOAK_HOSTNAME
-    admin: $KEYCLOAK_HOSTNAME
     strict: false
     strictBackchannel: false
   ingress:
