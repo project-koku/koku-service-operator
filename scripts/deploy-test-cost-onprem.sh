@@ -986,8 +986,10 @@ main() {
         IFS=',' read -ra _suites <<< "${PERF_SUITE}"
         for _s in "${_suites[@]}"; do
             case "${_s}" in
-                api|ingestion|scale|soak|valkey|db|kafka|celery|stress|stress_ramp|stress_recovery) ;;
-                *) log_error "Invalid --perf-suite value: ${_s} (valid: all, api, ingestion, scale, soak, valkey, db, kafka, celery, stress, stress_ramp, stress_recovery)"
+                api|ingestion|scale|soak|valkey|db|celery|stress|stress_ramp|stress_recovery) ;;
+                kafka) log_error "--perf-suite kafka was removed with Kafka (COST-8653)"
+                   exit 1 ;;
+                *) log_error "Invalid --perf-suite value: ${_s} (valid: all, api, ingestion, scale, soak, valkey, db, celery, stress, stress_ramp, stress_recovery)"
                    exit 1 ;;
             esac
         done

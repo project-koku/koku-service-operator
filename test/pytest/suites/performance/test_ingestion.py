@@ -510,7 +510,7 @@ class TestIngestionThroughput:
                         upload_results.append(result)
         
         # Wait for all sources to process using a shared deadline.
-        # Sources process in parallel through Kafka, so the total wall-clock
+        # Sources process in parallel on the OCP workers, so the total wall-clock
         # time is dominated by pipeline depth (concurrent_sources / replicas)
         # not the sum of individual processing times. A per-source timeout
         # causes false negatives when earlier sources in the loop are slow

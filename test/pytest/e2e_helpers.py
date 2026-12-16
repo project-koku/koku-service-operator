@@ -729,8 +729,8 @@ def wait_for_provider(
 ) -> bool:
     """Wait for provider to be created in Koku database.
     
-    Note: Timeout increased to 300s for CI environments where Kafka → Koku
-    provider creation can be slower due to resource constraints.
+    Note: Timeout increased to 300s for CI environments where provider
+    creation after source registration can be slower due to resource constraints.
     
     Returns True if provider was created, False on timeout.
     """

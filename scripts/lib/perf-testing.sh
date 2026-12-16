@@ -223,7 +223,6 @@ run_performance_tests() {
                 soak)             perf_args+=("--perf-soak") ;;
                 valkey)           perf_args+=("--perf-valkey") ;;
                 db)               perf_args+=("--perf-db") ;;
-                kafka)            log_warning "perf suite 'kafka' was removed with Kafka (COST-8653); skipping" ;;
                 celery)           perf_args+=("--perf-celery") ;;
                 stress)           perf_args+=("--perf-stress") ;;
                 stress_ramp)      perf_args+=("--perf-stress-ramp") ;;
@@ -359,7 +358,6 @@ generate_metadata_json() {
   "operator_version": "${operator_version}",
   "perf_profile": "${PERF_PROFILE}",
   "perf_suite": "${PERF_SUITE}",
-  "listener_cpu_limit": "${LISTENER_CPU:-default}",
   "namespace": "${NAMESPACE}",
   "created_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "cluster_info": {
