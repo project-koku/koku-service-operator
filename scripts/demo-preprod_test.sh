@@ -1615,7 +1615,7 @@ case "\$*" in
   *keycloak-initial-admin*username*) printf 'kcadmin' | base64 ;;
   *keycloak-initial-admin*password*) printf 'kcpass77' | base64 ;;
   *route*) echo "unexpected route lookup" >&2; exit 1 ;;
-  *port-forward*) exec sleep 30 ;;
+  *port-forward*) touch "${kr}/pf-up"; exec sleep 30 ;;
   *) : ;;
 esac
 exit 0
@@ -1625,6 +1625,7 @@ chmod +x "${kr}/oc"
 cat >"${kr}/curl" <<EOF
 #!/bin/bash
 echo "CURL: \$*" >>"${kr}/curl.log"
+if [[ "\${@: -1}" == "http://127.0.0.1:18099/" ]]; then [[ -f "${kr}/pf-up" ]]; exit \$?; fi
 if [[ "\$*" == *"/token"* ]]; then echo '{"access_token":"tok-abc"}'; elif [[ "\$*" == *"-X DELETE"* ]]; then echo 204; fi
 exit 0
 EOF
@@ -1639,6 +1640,16 @@ assert_contains "$krpf_curl" "http://127.0.0.1:18099/admin/realms/kubernetes" "D
 assert_not_contains "$krpf_curl" "https://" "port-forward path does not use the Route"
 assert_contains "$(cat "${kr}/oc-pf.log")" "port-forward svc/keycloak-service 18099:8080" "port-forward targets keycloak-service"
 assert_not_contains "$(cat "${kr}/oc-pf.log")" "route" "no Route lookup with port-forward"
+# Something else already answers on the local port: no credentials go there.
+touch "${kr}/pf-up"; : >"${kr}/curl.log"; : >"${kr}/oc-pf.log"
+krbusy="$(PATH="${kr}:${PATH}" KEYCLOAK_ADMIN_VIA=port-forward KEYCLOAK_ADMIN_LOCAL_PORT=18099 bash -euo pipefail -c \
+  'source "$1"; delete_keycloak_realm "$2" keycloak kubernetes' _ \
+  "${ROOT}/scripts/lib/demo-preprod.bash" "${kr}/oc" 2>&1)" && krbusy_rc=0 || krbusy_rc=$?
+assert_eq "$krbusy_rc" "1" "busy local port fails the realm deletion"
+assert_contains "$krbusy" "127.0.0.1:18099 is already in use" "busy port is named"
+assert_not_contains "$(cat "${kr}/curl.log")" "/token" "no admin credentials sent to a foreign listener"
+assert_not_contains "$(cat "${kr}/oc-pf.log")" "port-forward" "no port-forward started on a busy port"
+rm -f "${kr}/pf-up"
 
 # A missing admin secret or route still removes the importer CR. If Keycloak is
 # Ready, reset must stop rather than claim the realm was deleted; if it is not
@@ -1791,6 +1802,7 @@ args="\$*"
 case "\$args" in
   *"get secret "*) [[ -f "${ksdir}/has-secret" ]]; exit \$? ;;
   *"get cronjob "*) [[ -f "${ksdir}/has-cronjob" ]]; exit \$? ;;
+  *"keycloakSync.enabled"*) cat "${ksdir}/enabled" 2>/dev/null || echo true; exit 0 ;;
   *"create job "*) echo "\$args" >>"${ksdir}/created"; exit 0 ;;
   *"get job "*) cat "${ksdir}/job-state" 2>/dev/null; exit 0 ;;
   *" logs "*) echo "sync log line"; exit 0 ;;
@@ -1822,6 +1834,7 @@ spec:
   rbac:
     keycloakSync:
       enabled: true
+      clientId: "rbac-keycloak-sync"
       clientSecretRef:
         name: keycloak-client-secret-rbac-sync
         key: CLIENT_SECRET
@@ -1842,12 +1855,28 @@ ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.orig" cost-demo 'bad name
 assert_eq "$ks_rc" "1" "invalid Secret name rejected"
 assert_contains "$ks_out" "invalid Secret name" "rejection names the problem"
 
-run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management)" && run_rc=0 || run_rc=$?
-assert_eq "$run_rc" "0" "no CronJob is not an error"
-assert_contains "$run_out" "skipped: no CronJob cost-demo/cost-management-rbac-keycloak-sync" "skip names the CronJob"
-assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no Job created without the CronJob"
+# The CronJob takes the client ID from the CR, so an RBAC_SYNC_CLIENT_ID
+# override (deploy-rhbk.sh provisions that client) must reach the CR too.
+cp "${ksdir}/cr.orig" "${ksdir}/cr.client"
+ks_out="$(RBAC_SYNC_CLIENT_ID=demo-sync add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.client" cost-demo)"
+assert_contains "$(cat "${ksdir}/cr.client")" 'clientId: "demo-sync"' "RBAC_SYNC_CLIENT_ID override lands in the CR"
+ks_out="$(RBAC_SYNC_CLIENT_ID='bad id;x' add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.orig" cost-demo 2>&1)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "1" "invalid sync client ID rejected"
+assert_contains "$ks_out" "invalid Keycloak sync client ID" "client ID rejection names the problem"
 
+echo false >"${ksdir}/enabled"
+run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "0" "sync not enabled is not an error"
+assert_contains "$run_out" "skipped: spec.rbac.keycloakSync is not enabled on cost-demo/cost-management" "skip names the CR"
+assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no Job created while the sync is not enabled"
+
+# Disabled moments ago: the operator has not deleted the CronJob yet.
 touch "${ksdir}/has-cronjob"
+run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "0" "disabled sync with a leftover CronJob is skipped"
+assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no manual Job for a disabled sync with a leftover CronJob"
+
+echo true >"${ksdir}/enabled"
 echo "Complete" >"${ksdir}/job-state"
 run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 5)" && run_rc=0 || run_rc=$?
 assert_eq "$run_rc" "0" "completed sync Job succeeds"
@@ -2039,7 +2068,7 @@ assert_eq "$(lsync)" "enabled (keycloak-client-secret-rbac-sync)" "applied CR: s
 ls_patch="$(grep "patch cmsc" "${lsdir}/calls")"
 assert_contains "$ls_patch" "-n cost-demo patch cmsc cost-management --type=merge -p" "applied CR: merge patch"
 assert_eq "$(sed -n 's/.* -p //p' <<<"$ls_patch" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
-  '{"spec": {"rbac": {"keycloakSync": {"clientSecretRef": {"key": "CLIENT_SECRET", "name": "keycloak-client-secret-rbac-sync"}, "enabled": true}}}}' \
+  '{"spec": {"rbac": {"keycloakSync": {"clientId": "rbac-keycloak-sync", "clientSecretRef": {"key": "CLIENT_SECRET", "name": "keycloak-client-secret-rbac-sync"}, "enabled": true}}}}' \
   "applied CR: patch enables keycloakSync with the Secret"
 
 printf '{"enabled":false}' >"${lsdir}/current"; : >"${lsdir}/calls"
@@ -2048,6 +2077,9 @@ assert_eq "$(lpatches)" "0" "applied CR: no patch when keycloakSync is configure
 rm -f "${lsdir}/current"
 ls_rc=0; lsync 'bad name;x' >/dev/null 2>&1 || ls_rc=$?
 assert_eq "$ls_rc" "1" "applied CR: invalid Secret name rejected"
+: >"${lsdir}/calls"
+RBAC_SYNC_CLIENT_ID=demo-sync lsync >/dev/null
+assert_contains "$(grep "patch cmsc" "${lsdir}/calls")" '"clientId": "demo-sync"' "applied CR: RBAC_SYNC_CLIENT_ID override reaches the patch"
 
 # run_keycloak_sync_once waits for the CronJob once the CR enables the sync
 echo true >"${lsdir}/enabled"; echo 2 >"${lsdir}/cron-after"; rm -f "${lsdir}/cron-polls"
@@ -2061,7 +2093,7 @@ assert_contains "$ls_out" "did not appear within 0s" "CronJob timeout is reporte
 rm -f "${lsdir}/enabled"
 ls_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${lsdir}/oc" cost-demo cost-management 30 2>&1)" && ls_rc=0 || ls_rc=$?
 assert_eq "$ls_rc" "0" "sync disabled: still skipped"
-assert_contains "$ls_out" "skipped: no CronJob" "sync disabled: skip message kept"
+assert_contains "$ls_out" "skipped: spec.rbac.keycloakSync is not enabled" "sync disabled: skip names the CR"
 rm -rf "$lsdir"
 
 if [[ "$fail" -ne 0 ]]; then

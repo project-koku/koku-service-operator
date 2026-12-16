@@ -949,9 +949,15 @@ delete_keycloak_realm() {
   local ca="" base="https://${host}" pf_pid=""
   if [[ "$via" == "port-forward" ]]; then
     local port="${KEYCLOAK_ADMIN_LOCAL_PORT:-18080}" waited=0
+    # The admin password goes to this port. A listener that answers before the
+    # port-forward starts is someone else's; refuse instead of sending it there.
+    if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/" 2>/dev/null; then
+      echo "error: 127.0.0.1:${port} is already in use; set KEYCLOAK_ADMIN_LOCAL_PORT to a free port (realm ${realm} NOT deleted)" >&2
+      return 1
+    fi
     "$kubectl" -n "$ns" port-forward svc/keycloak-service "${port}:8080" >/dev/null 2>&1 &
     pf_pid=$!
-    until curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/" 2>/dev/null; do
+    until curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/" 2>/dev/null && kill -0 "$pf_pid" 2>/dev/null; do
       if (( waited >= 20 )) || ! kill -0 "$pf_pid" 2>/dev/null; then
         kill "$pf_pid" 2>/dev/null || true
         echo "error: port-forward to ${ns}/svc/keycloak-service failed (realm ${realm} NOT deleted)" >&2
@@ -1305,6 +1311,16 @@ oauth_mirror_needed() {
   [[ "$keycloak_skipped" != "1" ]]
 }
 
+# valid_sync_client_id checks the Keycloak sync client ID that deploy-rhbk.sh
+# provisioned (RBAC_SYNC_CLIENT_ID). The CronJob reads the ID from the CR and
+# only the secret from the Secret, so the CR must name the same client.
+valid_sync_client_id() {
+  if [[ ! "$1" =~ ^[A-Za-z0-9._-]{1,255}$ ]]; then
+    echo "error: invalid Keycloak sync client ID: ${1}" >&2
+    return 1
+  fi
+}
+
 # Enable spec.rbac.keycloakSync in a rendered CR when deploy-rhbk.sh has
 # mirrored the sync client Secret into the app namespace. Without the sync,
 # realm users (the demo admin included) never become RBAC principals, so even
@@ -1316,19 +1332,24 @@ add_keycloak_sync() {
   local cr_file="${2:?CR file}"
   local namespace="${3:?namespace}"
   local secret="${4:-keycloak-client-secret-rbac-sync}"
+  local client_id="${5:-${RBAC_SYNC_CLIENT_ID:-rbac-keycloak-sync}}"
   if [[ ! "$secret" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]]; then
     echo "error: invalid Secret name for the Keycloak sync client: ${secret}" >&2
+    return 1
+  fi
+  if ! valid_sync_client_id "$client_id"; then
     return 1
   fi
   if ! "$kubectl" -n "$namespace" get secret "$secret" >/dev/null 2>&1; then
     echo "skipped: no Secret ${namespace}/${secret} (deploy-rhbk.sh creates it)"
     return 0
   fi
-  python3 - "$cr_file" "$secret" <<'PY'
+  python3 - "$cr_file" "$secret" "$client_id" <<'PY'
+import json
 import sys
 from pathlib import Path
 
-path, secret = sys.argv[1:3]
+path, secret, client_id = sys.argv[1:4]
 text = Path(path).read_text()
 if "keycloakSync:" in text:
     print("skipped: the CR already configures spec.rbac.keycloakSync")
@@ -1340,6 +1361,7 @@ if text.count(anchor) != 1:
 block = (
     "    keycloakSync:\n"
     "      enabled: true\n"
+    f"      clientId: {json.dumps(client_id)}\n"
     "      clientSecretRef:\n"
     f"        name: {secret}\n"
     "        key: CLIENT_SECRET\n"
@@ -1359,9 +1381,13 @@ ensure_live_keycloak_sync() {
   local namespace="${2:?namespace}"
   local cr_name="${3:?CR name}"
   local secret="${4:-keycloak-client-secret-rbac-sync}"
+  local client_id="${5:-${RBAC_SYNC_CLIENT_ID:-rbac-keycloak-sync}}"
   local current patch
   if [[ ! "$secret" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]]; then
     echo "error: invalid Secret name for the Keycloak sync client: ${secret}" >&2
+    return 1
+  fi
+  if ! valid_sync_client_id "$client_id"; then
     return 1
   fi
   if ! "$kubectl" -n "$namespace" get secret "$secret" >/dev/null 2>&1; then
@@ -1377,7 +1403,7 @@ ensure_live_keycloak_sync() {
     return 0
   fi
   patch="$(python3 -c 'import json, sys
-print(json.dumps({"spec": {"rbac": {"keycloakSync": {"enabled": True, "clientSecretRef": {"name": sys.argv[1], "key": "CLIENT_SECRET"}}}}}))' "$secret")"
+print(json.dumps({"spec": {"rbac": {"keycloakSync": {"enabled": True, "clientId": sys.argv[2], "clientSecretRef": {"name": sys.argv[1], "key": "CLIENT_SECRET"}}}}}))' "$secret" "$client_id")"
   if ! "$kubectl" -n "$namespace" patch cmsc "$cr_name" --type=merge -p "$patch" >/dev/null; then
     echo "error: cannot enable spec.rbac.keycloakSync on CMSC ${namespace}/${cr_name}" >&2
     return 1
@@ -1396,14 +1422,15 @@ run_keycloak_sync_once() {
   local cr_name="${3:?CR name}"
   local timeout="${4:-300}"
   local cronjob="${cr_name}-rbac-keycloak-sync"
-  local job state deadline
+  local job state deadline enabled
+  # Read the CR first: a sync disabled moments ago may still have a CronJob
+  # until the operator reconciles, and must not get a manual run.
+  enabled="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync.enabled}' 2>/dev/null)" || enabled=""
+  if [[ "$enabled" != "true" ]]; then
+    echo "skipped: spec.rbac.keycloakSync is not enabled on ${namespace}/${cr_name}"
+    return 0
+  fi
   if ! "$kubectl" -n "$namespace" get cronjob "$cronjob" >/dev/null 2>&1; then
-    local enabled
-    enabled="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync.enabled}' 2>/dev/null)" || enabled=""
-    if [[ "$enabled" != "true" ]]; then
-      echo "skipped: no CronJob ${namespace}/${cronjob} (spec.rbac.keycloakSync is disabled)"
-      return 0
-    fi
     # Just enabled (as after a manual install): wait for the operator to
     # create the CronJob.
     deadline=$((SECONDS + timeout))
