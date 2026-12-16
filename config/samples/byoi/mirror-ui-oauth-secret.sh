@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Mirror the Keycloak UI confidential-client credentials into the CR namespace
-# as the Secret oauth2-proxy expects (keys: client-id, client-secret).
+# as the Secret the UI auth-proxy sidecar expects (keys: client-id, client-secret).
 #
 # The operator does NOT create Keycloak or this Secret. Keycloak/RHBK is always
 # BYOI (like PostgreSQL and Valkey). The operator only validates the Secret via

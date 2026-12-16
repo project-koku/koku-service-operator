@@ -68,8 +68,8 @@ cp scripts/demo-preprod.arm64.env scripts/demo-preprod.local.env
 ```
 
 It points the three workload images at arm64 rebuilds under `quay.io/martin_povolny/*`
-(Envoy `proxyv2-rhel9` and `oauth2-proxy-rhel9` are Red Hat multi-arch and are
-left as-is). No flag auto-loads it. The image-architecture preflight hard-fails
+(the Envoy gateway `istio-proxyv2-rhel9`, which also runs the UI auth-proxy, is
+Red Hat multi-arch and is left as-is). No flag auto-loads it. The image-architecture preflight hard-fails
 an install whose images cannot run on the node — with the template in place it
 passes.
 

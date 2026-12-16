@@ -3,8 +3,8 @@
 
 Prow e2e-pytest applies this CR in the stack step.
 - issuerURL: pytest tokens use the Keycloak Route as iss.
-- insecureSkipVerify: oauth2-proxy talks to that Route; claimed-cluster
-  ingress certs are not in the proxy image trust store (x509 in logs).
+- insecureSkipVerify: the UI auth-proxy sidecar talks to that Route;
+  claimed-cluster ingress certs are not in its CA bundle (TLS errors in logs).
 JWKS stays on the in-cluster url (HTTP).
 """
 from __future__ import annotations

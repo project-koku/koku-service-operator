@@ -249,6 +249,10 @@ docker-build: prepare-rbac-mini-src ## Build docker image with the manager.
 verify-fips: ## Verify native FIPS activation and strict startup in an already-built IMG.
 	CONTAINER_TOOL=$(CONTAINER_TOOL) bash ./scripts/verify-fips.sh $(IMG)
 
+.PHONY: verify-envoy-config
+verify-envoy-config: ## Validate rendered gateway and UI auth Envoy configs in the gateway images (ENVOY_IMAGES overrides).
+	CONTAINER_TOOL=$(CONTAINER_TOOL) bash ./scripts/verify-envoy-config.sh $(ENVOY_IMAGES)
+
 # Reserve the shared development and version tags for verified CI builds.
 ifneq ($(filter docker-push docker-buildx,$(MAKECMDGOALS)),)
 ifneq ($(filter $(OPERATOR_REPO):main $(OPERATOR_REPO):latest $(OPERATOR_REPO):v%,$(IMG)),)

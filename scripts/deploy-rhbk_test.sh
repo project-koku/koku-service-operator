@@ -372,6 +372,82 @@ rm -f "${kc_state}/ignore-post"
 assert_eq "$(mapper_rc 1 missing-client)" "1" "a missing CMMO client fails the step"
 assert_eq "$(mapper_rc 2)" "1" "an invalid CMMO_TYPED_IDENTITY fails the step"
 
+# ensure_ui_client_logout_uri: a realm imported before the Envoy auth-proxy
+# keeps post.logout.redirect.uris "+" (only /oauth2/callback), so Keycloak
+# rejects the UI logout. The step adds "<UI>/*", keeps other entries, never
+# sends the client secret back, and changes nothing on a second run.
+ui_state="${stub_dir}/ui"
+mkdir -p "$ui_state"
+cat >"${stub_dir}/curl" <<EOF
+#!/usr/bin/env bash
+method=GET url="" data=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -X) method="\$2"; shift 2 ;;
+    --data|-d) data="\$2"; shift 2 ;;
+    --header|-H|--max-time|--cacert|-o|-w) shift 2 ;;
+    -*) shift ;;
+    *) url="\$1"; shift ;;
+  esac
+done
+[[ "\$data" == @* ]] && data="\$(cat "\${data#@}")"
+echo "\$method \$url" >> "${ui_state}/calls"
+store="${ui_state}/client.json"
+case "\$url" in
+  */protocol/openid-connect/token) printf '{"access_token":"tok"}' ;;
+  *"/clients?clientId=cost-management-ui") printf '[%s]' "\$(cat "\$store")" ;;
+  *"/clients?clientId="*) printf '[]' ;;
+  */clients/ui-uuid)
+    printf '%s' "\$data" > "${ui_state}/last-put"
+    [ -f "${ui_state}/ignore-put" ] || printf '%s' "\$data" > "\$store" ;;
+  *) printf '{}' ;;
+esac
+EOF
+chmod +x "${stub_dir}/curl"
+set_ui_client() {
+  jq -nc --arg v "$1" '{id: "ui-uuid", clientId: "cost-management-ui", secret: "s3cr3t",
+    attributes: ({"pkce.code.challenge.method": "S256"} + (if $v == "<none>" then {} else {"post.logout.redirect.uris": $v} end))}' \
+    >"${ui_state}/client.json"
+  : >"${ui_state}/calls"; rm -f "${ui_state}/last-put"
+}
+logout_uris() { jq -r '.attributes["post.logout.redirect.uris"]' "${ui_state}/client.json"; }
+puts() { grep -c '^PUT ' "${ui_state}/calls" 2>/dev/null || true; }
+ui_rc() {
+  local rc=0
+  ( KEYCLOAK_ADMIN_BASE=https://kc.example UI_BASE_URL="${2-https://ui.example}" COST_MGMT_UI_CLIENT_ID="${1:-cost-management-ui}" \
+      ensure_ui_client_logout_uri ) >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+
+set_ui_client "+"
+assert_eq "$(ui_rc)" "0" "pre-auth-proxy realm: logout URI added"
+assert_eq "$(logout_uris)" "https://ui.example/*" "pre-auth-proxy realm: '+' replaced by the UI URL"
+assert_eq "$(jq -r 'has("secret")' "${ui_state}/last-put")" "false" "the client secret is not sent back"
+assert_eq "$(jq -r '.attributes["pkce.code.challenge.method"]' "${ui_state}/client.json")" "S256" "other client attributes are kept"
+: >"${ui_state}/calls"
+assert_eq "$(ui_rc)" "0" "second run succeeds"
+assert_eq "$(puts)" "0" "second run changes nothing"
+
+set_ui_client "<none>"
+assert_eq "$(ui_rc)" "0" "no logout attribute: added"
+assert_eq "$(logout_uris)" "https://ui.example/*" "no logout attribute: set to the UI URL"
+
+set_ui_client "https://other.example/*"
+assert_eq "$(ui_rc)" "0" "other logout URI: step succeeds"
+assert_eq "$(logout_uris)" "https://other.example/*##https://ui.example/*" "other logout URI kept, UI URL appended"
+
+set_ui_client "https://other.example/*##https://ui.example/*"
+assert_eq "$(ui_rc)" "0" "UI URL already listed: step succeeds"
+assert_eq "$(puts)" "0" "UI URL already listed: no update"
+
+set_ui_client "+"; touch "${ui_state}/ignore-put"
+assert_eq "$(ui_rc)" "1" "an update that does not read back fails the step"
+rm -f "${ui_state}/ignore-put"
+assert_eq "$(ui_rc missing-client)" "1" "a missing UI client fails the step"
+set_ui_client "+"
+assert_eq "$(ui_rc cost-management-ui "")" "0" "no UI URL: step is skipped"
+assert_eq "$(puts)$(logout_uris)" "0+" "no UI URL: client unchanged"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2
   exit 1

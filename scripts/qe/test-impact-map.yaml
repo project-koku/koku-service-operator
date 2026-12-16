@@ -51,15 +51,15 @@ components:
     impact: low
     description: "Init containers only"
 
-  proxyv2-rhel9:
+  istio-proxyv2-rhel9:
     profile: smoke
     impact: low
-    description: "Gateway/routing (Envoy) — smoke catches breakage"
+    description: "Gateway/routing and UI auth-proxy (Envoy) — smoke catches breakage"
 
-  oauth2-proxy-rhel9:
+  envoy:
     profile: smoke
     impact: low
-    description: "Auth proxy — smoke catches breakage"
+    description: "Upstream Envoy gateway and UI auth-proxy — smoke catches breakage"
 
 # ---------------------------------------------------------------------------
 # Path-based rules

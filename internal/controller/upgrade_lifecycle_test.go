@@ -852,6 +852,36 @@ func TestLegacyUpgradeBaseline(t *testing.T) {
 	}
 }
 
+// A UI Deployment from an operator that still ran the oauth2-proxy sidecar
+// must not block legacy adoption: the auth sidecar holds no application data.
+func TestLegacyBaselineIgnoresUIAuthSidecar(t *testing.T) {
+	r, cfg, c := upgradeFixture(t)
+	for _, d := range resources.ApplicationDeployments(cfg) {
+		if d.Name == resources.NameUI(cfg) {
+			for i := range d.Spec.Template.Spec.Containers {
+				if d.Spec.Template.Spec.Containers[i].Name == "auth-proxy" {
+					d.Spec.Template.Spec.Containers[i].Name = "oauth-proxy"
+					d.Spec.Template.Spec.Containers[i].Image = "registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0"
+				}
+			}
+		}
+		setOwnerRef(cfg, d)
+		if err := c.Create(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, j := range migrationJobs(cfg) {
+		if err := c.Create(context.Background(), j); err != nil {
+			t.Fatal(err)
+		}
+		markJobComplete(t, c, cfg.Namespace, j.Name)
+	}
+	baseline, err := r.legacyBaselineMatches(context.Background(), cfg)
+	if err != nil || !baseline.Matches {
+		t.Fatalf("oauth2-proxy UI sidecar blocked the legacy baseline: check=%+v err=%v", baseline, err)
+	}
+}
+
 func TestLegacyBaselineMissingMigrationJobPlansQuiescedRecovery(t *testing.T) {
 	r, cfg, c := upgradeFixture(t)
 	cfg.Status.Upgrade.Installed = nil
