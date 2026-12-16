@@ -20,7 +20,7 @@ Local CRC cluster (`apps-crc.testing`), CR namespace `cost-byoi`, CR name
 | Thing | Value |
 |-------|-------|
 | Operator | `deployment/koku-service-operator` in `cost-byoi` |
-| UI Deployment | `deployment/cost-management-ui` — `auth-proxy` (Envoy, the `spec.auth.envoy.image`) + `app` (Nginx static bundle, arm64 image e.g. `quay.io/martin_povolny/koku-ui-onprem:crc-arm64`) |
+| UI Deployment | `deployment/cost-management-ui` — `auth-proxy` (Envoy, the `spec.auth.envoy.image`) + `app` (Nginx static bundle, `quay.io/project-koku/koku-ui-onprem:v0.0.2`) |
 | UI Route | https://cost-management-ui-cost-byoi.apps-crc.testing |
 | API gateway (Envoy) | https://cost-management-gateway-cost-byoi.apps-crc.testing/api/cost-management/v1/ |
 | Keycloak | https://keycloak-keycloak.apps-crc.testing/ (namespace `keycloak`, realm `kubernetes`) |

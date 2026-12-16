@@ -29,8 +29,11 @@ Management does not use Kafka: the Koku API receives report uploads directly.
 
 - Cluster-admin (or equivalent) to install the operator and create the CR
   namespace
-- Ability to pull application images (`registry.redhat.io`, Quay) via the
-  cluster pull secret
+- Registry access for your distribution and any explicit image overrides.
+  Development and downstream images may require a cluster pull secret for
+  `registry.redhat.io`. Community releases require anonymously accessible
+  defaults. Use the OperatorHub example with `FollowOperator` and omit explicit
+  image overrides to use those defaults.
 
 This operator is installed via OLM (CatalogSource on OLMv0 / ClusterExtension
 on OLMv1). Runtime is AllNamespaces even though a published OperatorHub catalog

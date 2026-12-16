@@ -42,8 +42,8 @@ spec:
     api:
       image:
         # Multi-arch (amd64 + arm64) on-prem koku build.
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
       replicas: 1
       # Live exchange rates for IQE smoke (applied to all koku containers).
       # Leave unset for airgapped on-prem.
@@ -51,8 +51,8 @@ spec:
         CURRENCY_URL: "https://open.er-api.com/v6/latest/USD"
     masu:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
       replicas: 1
       # Registers masu test-only routes (/enabled_tags/) for IQE. Lab/CI only.
       env:
@@ -101,8 +101,8 @@ spec:
     # Default Secret name: {metadata.name}-ui-oauth-client — see mirror-ui-oauth-secret.sh
     app:
       image:
-        repository: quay.io/insights-onprem/koku-ui-onprem
-        tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
+        repository: quay.io/project-koku/koku-ui-onprem
+        tag: "v0.0.2"
 
   monitoring:
     enabled: false

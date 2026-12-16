@@ -24,8 +24,8 @@ func uiTestCfg() *costv1alpha1.CostManagementServiceConfig {
 		ReplicaCount: ptr.To[int32](1),
 		App: costv1alpha1.UIAppSpec{
 			Image: costv1alpha1.ImageSpec{
-				Repository: "quay.io/insights-onprem/koku-ui-onprem",
-				Tag:        "2f23c646581028bd385856b6713e6bf367baf953",
+				Repository: "quay.io/project-koku/koku-ui-onprem",
+				Tag:        "v0.0.2",
 			},
 		},
 	}

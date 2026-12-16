@@ -64,15 +64,11 @@ This is a compile check only. Unit tests, lint, and Kind e2e stay on GitHub Acti
 
 `ci-bundle-koku-service-operator-bundle` is the explicit bundle target. It **skips** when the PR only touches docs / markdown / `OWNERS` / `LICENSE` / `PROJECT` / `.gitignore` (`skip_if_only_changed`).
 
-CSV image substitution in the config:
-
-```yaml
-substitutions:
-- pullspec: quay.io/project-koku/koku-service-operator:v0.0.1
-  with: pipeline:koku-service-operator
-```
-
-The claimed cluster therefore runs **this PR’s operator image**, not the Quay `v0.0.1` tag. If you bump the CSV version, you must update that `pullspec` and the catalog Dockerfile’s `koku-service-operator.v0.0.1` channel entry in the same `openshift/release` file.
+The bundle source step uses sed patterns to replace both versioned and
+digest-pinned operator references with the PR-built image. Check the manager,
+`--operator-image`, `containerImage` and `relatedImages` together. The beta
+channel takes its entry from the rendered bundle, so a CSV version bump
+does not require changing the Prow configuration.
 
 ---
 
@@ -86,7 +82,7 @@ Timeout: 1h **lease**. Image: `operator-sdk` (OpenShift origin **4.19** tag from
 
 | Step | Action |
 |------|--------|
-| `install` | Create `koku-service-operator-system`. Run `operator-sdk run bundle ${OO_BUNDLE} --install-mode AllNamespaces --security-context-config restricted --timeout 10m`. Wait for CSV `koku-service-operator.v0.0.1` `Succeeded` and Deployment `koku-service-operator-controller-manager` Available. Write `junit_olm-install.xml`. |
+| `install` | Create `koku-service-operator-system`. Run `operator-sdk run bundle ${OO_BUNDLE} --install-mode AllNamespaces --security-context-config restricted --timeout 10m`. Discover the installed Koku CSV and wait for `Succeeded` and Deployment `koku-service-operator-controller-manager` Available. Write `junit_olm-install.xml`. |
 
 This is the automated counterpart of [olm-bundle-testing.md](../development/olm-bundle-testing.md) (`make bundle-run`), using the **pipeline** bundle instead of a Quay tag. AllNamespaces is install-smoke only; it does **not** prove the production OwnNamespace model used by `e2e-pytest` / `e2e-iqe`.
 
