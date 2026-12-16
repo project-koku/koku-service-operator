@@ -10,6 +10,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Stub curl is expected to fail; keep retry warnings off the test-scripts log.
 export LOG_LEVEL=ERROR
+original_path="$PATH"
 # shellcheck disable=SC1091
 source "${ROOT}/scripts/deploy-rhbk.sh"
 
@@ -448,8 +449,32 @@ set_ui_client "+"
 assert_eq "$(ui_rc cost-management-ui "")" "0" "no UI URL: step is skipped"
 assert_eq "$(puts)$(logout_uris)" "0+" "no UI URL: client unchanged"
 
+# --- mirror_secret copies only name, type and data ---
+mdir="$(mktemp -d "${TMPDIR:-/tmp}/mirror-secret-test.XXXXXX")"
+cat >"${mdir}/oc" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "get secret sync-secret -n keycloak -o json")
+    echo '{"apiVersion":"v1","kind":"Secret","type":"Opaque","data":{"CLIENT_SECRET":"czM="},"metadata":{"name":"sync-secret","namespace":"keycloak","resourceVersion":"42","uid":"u-1","labels":{"a":"b"}}}' ;;
+  "apply -n cost-demo -f -") cat >"${mdir}/applied" ;;
+  *) echo "unexpected oc \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "${mdir}/oc"
+PATH="${mdir}:${original_path}"
+mirror_rc=0; mirror_secret sync-secret keycloak cost-demo || mirror_rc=$?
+assert_eq "$mirror_rc" "0" "mirror_secret applies the copy"
+assert_eq "$(jq -cS . "${mdir}/applied")" \
+  '{"apiVersion":"v1","data":{"CLIENT_SECRET":"czM="},"kind":"Secret","metadata":{"name":"sync-secret","namespace":"cost-demo"},"type":"Opaque"}' \
+  "mirror_secret drops resourceVersion, uid and the source namespace"
+mirror_rc=0; mirror_secret missing keycloak cost-demo 2>/dev/null || mirror_rc=$?
+assert_eq "$mirror_rc" "1" "mirror_secret fails when the source Secret cannot be read"
+PATH="$original_path"
+rm -rf "$mdir"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2
   exit 1
 fi
+PATH="$original_path" python3 "${ROOT}/scripts/deploy-rhbk-sync_test.py"
 echo "deploy-rhbk_test: ok"
