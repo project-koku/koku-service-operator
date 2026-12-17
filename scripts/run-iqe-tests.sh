@@ -813,10 +813,12 @@ fi
 # from deploy-rhbk.sh adds the rh_service_account mapper to that client, so
 # the gateway forwards a ServiceAccount identity named
 # service-account-${KEYCLOAK_CLIENT_ID}, never an org admin. Without explicit
-# RBAC it cannot create sources. rbac-mini bootstrap binds Sources
-# administrator to that service-account principal; Keycloak sync does not
-# prune service accounts. Idempotent. The older Django RBAC bootstrap also granted
-# Cost Administrator; verify whether any IQE cases still require that role.
+# RBAC it cannot create sources or read ingest settings. rbac-mini bootstrap
+# binds Sources administrator to that service-account principal; Keycloak sync
+# does not prune service accounts. Idempotent. Ingest also needs Cost
+# Administrator (cost-management:*:*) for data-retention — the same dual
+# binding the older Django on-prem grant used. rbac-mini bootstrap does not
+# attach that role, so the harness adds it on the reporting group after.
 echo ""
 IQE_RBAC_USERS="service-account-${KEYCLOAK_CLIENT_ID},admin"
 if kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_NAME}-rbac-api" -c rbac-api -- \
@@ -824,6 +826,65 @@ if kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_
     echo "✓ rbac-mini bootstrapped Sources administrator for IQE principals"
 else
     echo "⚠ ERROR: rbac-mini bootstrap failed. Source-create tests will fail; aborting."
+    exit 1
+fi
+
+RBAC_COST_ADMIN_SCRIPT="$(cat <<PYEOF
+import json
+import urllib.request
+import base64
+import sys
+
+org_id = "${ORG_ID}"
+account = "${ACCOUNT_NUMBER}"
+rbac = "http://${HELM_RELEASE_NAME}-rbac-api.${NAMESPACE}.svc.cluster.local:8080"
+ident = {
+    "identity": {
+        "account_number": account,
+        "org_id": org_id,
+        "type": "User",
+        "user": {"username": "admin", "email": "admin@test.com", "is_org_admin": True},
+    }
+}
+hdr = {
+    "x-rh-identity": base64.b64encode(json.dumps(ident, separators=(",", ":")).encode()).decode(),
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+}
+
+def call(path, data=None):
+    req = urllib.request.Request(
+        rbac + path,
+        data=None if data is None else json.dumps(data).encode(),
+        headers=hdr,
+        method="GET" if data is None else "POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.load(resp)
+
+roles = call("/api/rbac/v1/roles/?limit=100").get("data") or []
+cost = next((r for r in roles if r.get("name") == "Cost Administrator"), None)
+if not cost:
+    print("RBAC: Cost Administrator role not found")
+    sys.exit(1)
+groups = call("/api/rbac/v1/groups/?limit=100").get("data") or []
+grp = next((g for g in groups if g.get("name") == "Cost Management reporting service accounts"), None)
+if not grp:
+    print("RBAC: reporting service accounts group not found")
+    sys.exit(1)
+bound = call("/api/rbac/v1/groups/%s/roles/" % grp["uuid"], {"roles": [cost["uuid"]]})
+names = [r.get("name") for r in (bound.get("data") or [])]
+if "Cost Administrator" not in names:
+    print("RBAC: Cost Administrator not bound:", names)
+    sys.exit(1)
+print("RBAC: granted", names, "on", grp["name"])
+PYEOF
+)"
+if kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_NAME}-koku-api" -c koku-api -- \
+        python -c "${RBAC_COST_ADMIN_SCRIPT}"; then
+    echo "✓ Cost Administrator bound for IQE principals (ingest/data-retention)"
+else
+    echo "⚠ ERROR: Cost Administrator grant failed. Ingest tests will 403 on data-retention; aborting."
     exit 1
 fi
 
