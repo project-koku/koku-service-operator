@@ -383,17 +383,17 @@ Keycloak-to-RBAC principal sync (`spec.rbac.keycloakSync`) is a separate
 CronJob. It copies top-level `org-{orgId}` group members into RBAC
 Principals. It is not required for JWT gateway auth and does not replace
 assigning the `org-admin` realm role to administrators. The CronJob trusts the
-same Keycloak CA as the UI (`spec.auth.keycloak.tls.caCertSecretName`, else the
-OpenShift service CA) in addition to the system trust store when
-`spec.auth.keycloak.url` is `https://`, so a private-CA Keycloak does not need
-`insecureSkipVerify`.
+system trust store. For a private HTTPS endpoint, put the CA certificate in a
+Secret with the key `ca.crt` and set `spec.auth.keycloak.tls.caCertSecretName`.
+The CronJob adds that CA to its trust store. Keep TLS verification enabled and
+check that a scheduled sync Job completes before verifying user permissions.
 
 ## Native Mini principal provisioning
 
-With `spec.rbac.backend: go`, enable principal provisioning before testing
+Enable principal provisioning before testing
 first-admin access or assigning a newly created user to an RBAC group. A valid
 JWT authenticates the user; Mini's application grants also require the stored
-principal. The operator runs `/usr/local/bin/rbac-mini sync` for this backend.
+principal. The operator runs `/usr/local/bin/rbac-mini sync` in the CronJob.
 
 The Keycloak sync client must have `fullScopeAllowed: false`, the read-only
 `realm-management` roles `view-users`, `query-users`, and `view-realm` assigned

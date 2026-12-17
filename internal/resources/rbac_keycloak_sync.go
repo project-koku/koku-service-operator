@@ -1,6 +1,8 @@
 package resources
 
 import (
+	"strings"
+
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,6 +42,24 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 		EnvVal("SYNC_PRUNE_ORPHANS", boolEnvStr(costv1alpha1.BoolVal(spec.PruneOrphans, true))),
 	)
 
+	var volumes []corev1.Volume
+	var mounts []corev1.VolumeMount
+	if secret := cfg.Spec.Auth.Keycloak.TLS.CACertSecretName; secret != "" &&
+		strings.HasPrefix(KeycloakURL(cfg), "https://") && !cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify {
+		const volumeName = "keycloak-ca"
+		const mountPath = "/etc/keycloak-ca"
+		// Keep Go's standard Linux trust directories alongside the private CA.
+		env = append(env, EnvVal("SSL_CERT_DIR", "/etc/ssl/certs:/etc/pki/tls/certs:"+mountPath))
+		volumes = append(volumes, corev1.Volume{
+			Name: volumeName,
+			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+				SecretName: secret,
+				Items:      []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
+			}},
+		})
+		mounts = append(mounts, corev1.VolumeMount{Name: volumeName, MountPath: mountPath, ReadOnly: true})
+	}
+
 	return &batchv1.CronJob{
 		TypeMeta: metav1.TypeMeta{APIVersion: "batch/v1", Kind: "CronJob"},
 		ObjectMeta: metav1.ObjectMeta{
@@ -67,6 +87,7 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 							AutomountServiceAccountToken: &falseVal,
 							SecurityContext:              nonRootPodSC(),
 							ImagePullSecrets:             imagePullSecrets(cfg),
+							Volumes:                      volumes,
 							InitContainers: []corev1.Container{
 								waitForRBACDB(cfg),
 							},
@@ -76,6 +97,7 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 								ImagePullPolicy: pullPolicy(cfg),
 								Command:         []string{"/usr/local/bin/rbac-mini", "sync"},
 								Env:             env,
+								VolumeMounts:    mounts,
 								Resources:       ProfileResources(cfg, WorkloadKeycloakSync, spec.Resources),
 								SecurityContext: rbacAppContainerSC(),
 							}},

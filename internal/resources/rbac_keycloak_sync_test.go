@@ -268,8 +268,8 @@ func TestKeycloakSyncCronJobNoCAWhenUnused(t *testing.T) {
 				}
 			}
 			for _, e := range pod.Containers[0].Env {
-				if e.Name == "KEYCLOAK_CA_FILE" {
-					t.Fatalf("unexpected KEYCLOAK_CA_FILE=%q", e.Value)
+				if e.Name == "SSL_CERT_DIR" {
+					t.Fatalf("unexpected SSL_CERT_DIR=%q", e.Value)
 				}
 			}
 		})
@@ -305,6 +305,42 @@ func TestKeycloakSyncCronJobUsesMini(t *testing.T) {
 	for _, k := range []string{"KEYCLOAK_URL", "KEYCLOAK_REALM", "KEYCLOAK_CLIENT_ID", "SYNC_ORG_GROUP_PREFIX", "SYNC_PRUNE_ORPHANS"} {
 		if _, ok := env[k]; !ok {
 			t.Errorf("go sync missing env %s (rbac-mini sync reads the same env)", k)
+		}
+	}
+}
+
+func TestKeycloakSyncCronJobTrustsPrivateCA(t *testing.T) {
+	cfg := keycloakSyncCfg()
+	cfg.Spec.Auth.Keycloak.URL = "https://sso.example.com"
+	cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ingress-ca"
+	pod := KeycloakSyncCronJob(cfg).Spec.JobTemplate.Spec.Template.Spec
+	if len(pod.Volumes) != 1 || pod.Volumes[0].Name != "keycloak-ca" {
+		t.Fatalf("expected Keycloak CA volume, got %+v", pod.Volumes)
+	}
+	secret := pod.Volumes[0].Secret
+	if secret == nil || secret.SecretName != "keycloak-ingress-ca" || len(secret.Items) != 1 || secret.Items[0].Key != "ca.crt" || secret.Items[0].Path != "ca.crt" {
+		t.Fatalf("unexpected Keycloak CA projection: %+v", secret)
+	}
+	container := pod.Containers[0]
+	if len(container.VolumeMounts) != 1 || container.VolumeMounts[0].Name != pod.Volumes[0].Name || container.VolumeMounts[0].MountPath != "/etc/keycloak-ca" || !container.VolumeMounts[0].ReadOnly {
+		t.Fatalf("unexpected Keycloak CA mount: %+v", container.VolumeMounts)
+	}
+	env := map[string]string{}
+	for _, entry := range container.Env {
+		env[entry.Name] = entry.Value
+	}
+	if env["KEYCLOAK_TLS_VERIFY"] != "true" || env["SSL_CERT_DIR"] != "/etc/ssl/certs:/etc/pki/tls/certs:/etc/keycloak-ca" {
+		t.Fatalf("unexpected sync trust configuration: TLS=%q SSL_CERT_DIR=%q", env["KEYCLOAK_TLS_VERIFY"], env["SSL_CERT_DIR"])
+	}
+
+	cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = ""
+	pod = KeycloakSyncCronJob(cfg).Spec.JobTemplate.Spec.Template.Spec
+	if len(pod.Volumes) != 0 || len(pod.Containers[0].VolumeMounts) != 0 {
+		t.Fatal("expected no CA mount with default trust")
+	}
+	for _, entry := range pod.Containers[0].Env {
+		if entry.Name == "SSL_CERT_DIR" {
+			t.Fatal("expected default root search without a configured CA")
 		}
 	}
 }
