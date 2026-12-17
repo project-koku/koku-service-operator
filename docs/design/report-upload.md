@@ -80,8 +80,11 @@ The API then queues a register task on the OCP queue. Celery beat backs that up:
 | `expire_ingress_staging` | hourly | Deletes processed staging rows older than 7 days, with their tarballs and receipts |
 
 A worker holds a staging row for 2 hours (`INGRESS_STAGING_LEASE`). If the worker dies,
-the row is picked up again after that, so an OOM-killed worker delays the report but
-doesn't lose it. After the line items are queued, a 24-hour hand-off lease stops a
+the row is picked up again after that. A hard kill (OOM, eviction, Celery time limit)
+counts as an attempt; after `MAX_UPDATE_RETRIES` (5) the row is marked `FAILED` and isn't
+re-queued, and the hourly expiry keeps it and its objects. Koku has no replay command:
+find failed rows in `reporting_common_ingress_staging_payload` (`state` = `FAILED`,
+`last_error`). After the line items are queued, a 24-hour hand-off lease stops a
 backed-up queue from looking like a dead worker. Code:
 `koku/masu/external/downloader/ocp/payload_landing/` (Koku).
 
@@ -104,7 +107,7 @@ no separate upload Deployment.
 | `spec.ingress.maxUploadSize` | Compressed upload cap (`ONPREM_UPLOAD_MAX_BYTES`) | Sizing profile value |
 | `spec.auth.envoy.ingressTimeout` | Envoy upload route timeout and `max_stream_duration`; also raises the API pod's termination grace | Sizing profile value |
 | `spec.auth.envoy.ingressPerTryTimeout` | Envoy per-try timeout on the upload route | Sizing profile value |
-| `spec.costManagement.api.replicas` | API pods that accept uploads. `0` means nothing accepts reports | Sizing profile value + 1, because the API also serves uploads ([`koku.go`](../../internal/resources/koku.go)) |
+| `spec.costManagement.api.replicas` | API pods that accept uploads. An explicit value, including `0`, is used as is; `0` means nothing accepts reports | Unset: sizing profile value + 1, because the API also serves uploads ([`koku.go`](../../internal/resources/koku.go)) |
 
 The profile values (upload size, Envoy timeouts, HAProxy route timeout) are in
 [profile-sizing-maps.md](profile-sizing-maps.md). If `ingressTimeout` exceeds the route
@@ -112,8 +115,10 @@ timeout, raise the route timeout too ([production.md](../install/production.md))
 
 ### Status
 
-`IngressReady` reports whether uploads can be accepted. It's set by the workers phase
-([status-model.md](status-model.md)):
+`IngressReady` reports whether the Koku API Deployment that serves uploads is ready. It's
+set by the workers phase, before the gateway and Route are reconciled
+([status-model.md](status-model.md)), so it doesn't show that CMMO can reach the endpoint:
+check `GatewayReady` (for example `RouteNotAdmitted`) and `Available` as well.
 
 | Value | Reason | Meaning |
 |---|---|---|
@@ -139,5 +144,5 @@ Point CMMO at the gateway Route ([cmmo.md](../install/cmmo.md)):
 | CMMO gets 401 | Token issuer and audience match `spec.auth.keycloak`; the reporting client has the `rh_service_account` mapper ([identity-and-rbac.md](identity-and-rbac.md)) |
 | CMMO gets 413 | `spec.ingress.maxUploadSize` against the report size |
 | CMMO gets 504 or a reset | `spec.auth.envoy.ingressTimeout` and the HAProxy route timeout |
-| 202 but no data in reports | OCP worker logs and restarts (`OOMKilled` holds a report for the 2-hour lease); masu and Celery beat running |
+| 202 but no data in reports | OCP worker logs and restarts (`OOMKilled` holds a report for the 2-hour lease); a `FAILED` row in `reporting_common_ingress_staging_payload` after 5 attempts; masu and Celery beat running |
 | `IngressReady=False/WaitingForKokuUpload` for a long time | Koku API pod events: a failing startup probe means the Koku image predates the direct upload endpoint |

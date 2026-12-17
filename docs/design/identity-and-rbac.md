@@ -79,10 +79,10 @@ sequenceDiagram
   E->>E: Lua: org_id and account_number required<br/>no rh_service_account claim → User
   Note over E: type User, username = preferred_username (else sub)<br/>email (else username@example.com)<br/>is_org_admin = realm role org-admin
   E->>K: X-Rh-Identity
-  K->>M: GET /access/?application=cost-management (same header)
+  K->>M: GET /access/?application=cost-management&limit=100,<br/>then ?application=sources&limit=100 (same header)
   M->>M: principal = username in org, type user, enabled<br/>its groups + platform_default<br/>+ admin_default when is_org_admin
   M-->>K: permissions + resourceDefinitions
-  K->>K: cache the grants (RBAC_CACHE_TIMEOUT 300 s)
+  K->>K: cache the grants (RBAC_CACHE_TTL, default 30 s)
   K-->>U: response
 ```
 
@@ -117,7 +117,7 @@ sequenceDiagram
   alt POST /api/ingress/v1/upload
     K->>K: needs a ready source for the cluster (409 otherwise), no RBAC call
   else other API paths
-    K->>M: GET /access/?application=cost-management,sources
+    K->>M: GET /access/ for cost-management, then for sources (as for users)
     M->>M: principal = service-account-<azp> in org, type service-account
     M-->>K: Sources administrator from the bootstrap group,<br/>plus roles of any regular group it was added to
   end
@@ -221,8 +221,10 @@ so the API won't change its members.
 - IQE's `onprem_setup` scripts (iqe-cost-management-plugin) grant the IQE identity the Cost,
   Sources and RBAC administrator roles through a regular group, over the RBAC API.
 - Test users must join `org-<orgId>`. Running the sync CronJob once
-  (`oc create job --from=cronjob/<cr>-rbac-keycloak-sync`) creates their principals without
-  waiting for the schedule.
+  (`oc -n <namespace> create job <cr>-rbac-sync-manual --from=cronjob/<cr>-rbac-keycloak-sync`)
+  creates their principals without waiting for the schedule. The Job name must be a DNS label of at
+  most 63 characters; `run_keycloak_sync_once` in `scripts/lib/demo-preprod.bash` builds one from a
+  truncated CronJob name.
 
 ## Known gaps
 
@@ -230,5 +232,6 @@ so the API won't change its members.
 |---|---|---|
 | rbac-mini ignores `KEYCLOAK_TLS_VERIFY`, and the sync CronJob doesn't mount the `spec.auth.keycloak.tls.caCertSecretName` bundle the gateway uses | With Keycloak behind a private CA, users can sign in but the sync can't reach Keycloak, so no principals are created | `rbac_keycloak_sync.go`, rbac-mini `internal/keycloak` |
 | The sync skips `org-` groups without an `org_id` attribute without logging it | Users in such a group never get a principal | rbac-mini `internal/keycloak` |
-| Removing a membership or role takes effect only after Koku's RBAC cache expires (300 s). Disabling a Keycloak client stops new tokens; issued tokens stay valid until they expire | Revocation is delayed | Koku `RBAC_CACHE_TIMEOUT` |
+| Removing a user from an `org-` group reaches rbac-mini only at the next sync (`*/15 * * * *` by default). With `pruneOrphans: true` that sync deletes the principal, unless the user was the group's last usable member: rbac-mini prunes only when the pass saw at least one. With `pruneOrphans: false`, the principal keeps its `is_org_admin` flag and group bindings | A removed user can keep access for up to 15 minutes, or indefinitely after a last-member removal or with pruning off | rbac-mini `internal/keycloak` (`applyOrg`), `spec.rbac.keycloakSync` |
+| A role or group change in rbac-mini reaches Koku after its grant cache expires (`RBAC_CACHE_TTL`, default 30 s; the operator doesn't set it). `RBAC_CACHE_TIMEOUT=300`, which the operator sets, is only the cache alias default and doesn't apply to grants. Disabling a Keycloak client stops new tokens; issued tokens stay valid until they expire | Revocation is delayed | Koku `koku/rbac.py`, `koku/middleware.py` |
 | Probes use `/status/`, which doesn't check the database; `/ready/` does | A pod that has lost its database stays Ready; `/access/` answers 503 | `internal/resources/rbac.go` |
