@@ -741,6 +741,19 @@ def check_deployment_exists(namespace: str, deployment_name: str) -> bool:
 # =============================================================================
 
 
+def _strip_tar_owner(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo:
+    """Drop the local file owner from an upload archive member.
+
+    OpenShift runs pods with assigned UIDs such as 1000680000. Owner IDs that do
+    not fit the USTAR field make tarfile write PAX uid and gid records, which the
+    on-prem Koku upload endpoint rejects with 400 "Invalid report archive or
+    manifest". The receiver has no use for the owner, so leave it out.
+    """
+    tarinfo.uid = tarinfo.gid = 0
+    tarinfo.uname = tarinfo.gname = ""
+    return tarinfo
+
+
 def create_upload_package(
     csv_data: str,
     cluster_id: str,
@@ -805,8 +818,8 @@ def create_upload_package(
 
     # Create tar.gz
     with tarfile.open(tar_file, "w:gz") as tar:
-        tar.add(csv_file, arcname="openshift_usage_report.csv")
-        tar.add(manifest_file, arcname="manifest.json")
+        tar.add(csv_file, arcname="openshift_usage_report.csv", filter=_strip_tar_owner)
+        tar.add(manifest_file, arcname="manifest.json", filter=_strip_tar_owner)
 
     return str(tar_file)
 
@@ -883,17 +896,17 @@ def create_upload_package_from_files(
     with tarfile.open(tar_file, "w:gz") as tar:
         # Add pod usage files
         for filepath in pod_usage_files:
-            tar.add(filepath, arcname=os.path.basename(filepath))
+            tar.add(filepath, arcname=os.path.basename(filepath), filter=_strip_tar_owner)
         # Add node label files if provided
         if node_label_files:
             for filepath in node_label_files:
-                tar.add(filepath, arcname=os.path.basename(filepath))
+                tar.add(filepath, arcname=os.path.basename(filepath), filter=_strip_tar_owner)
         # Add namespace label files if provided
         if namespace_label_files:
             for filepath in namespace_label_files:
-                tar.add(filepath, arcname=os.path.basename(filepath))
+                tar.add(filepath, arcname=os.path.basename(filepath), filter=_strip_tar_owner)
         # Add manifest
-        tar.add(manifest_file, arcname="manifest.json")
+        tar.add(manifest_file, arcname="manifest.json", filter=_strip_tar_owner)
 
     return str(tar_file)
 
