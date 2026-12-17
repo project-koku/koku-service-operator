@@ -782,8 +782,11 @@ spec:
   http:
     httpEnabled: true
   hostname:
-    hostname: $KEYCLOAK_HOSTNAME
-    admin: $KEYCLOAK_HOSTNAME
+    # RHBK 26 (stable-v26) uses Hostname v2: admin must be a full URL, and a
+    # bare hostname makes keycloak-0 crash-loop ("Provided hostname-admin is
+    # not a valid URL").
+    hostname: https://$KEYCLOAK_HOSTNAME
+    admin: https://$KEYCLOAK_HOSTNAME
     strict: false
     strictBackchannel: false
   ingress:

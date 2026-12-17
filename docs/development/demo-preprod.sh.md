@@ -30,7 +30,8 @@ point the CR at your own managed services instead; see
 The default install source is `registry`: the latest **stable** operator
 version, discovered from the published quay tags, installed via OLM
 (CatalogSource → OperatorGroup → Subscription, Automatic approval). Nothing is
-built locally.
+built locally. The latest stable release can lag behind the scripts in your
+checkout; see [Before you run](#before-you-run-match-the-scripts-and-the-operator-build).
 
 ## Choose the operator install source
 
@@ -112,15 +113,41 @@ point at your file). See the `_production` sample and
 [docs/install/production.md](../install/production.md) for the fields a
 production CR needs.
 
-## Small clusters: the single-node profile
+## Before you run: match the scripts and the operator build
 
-`--single-node` (alias `--crc`) has no effect since Kafka was retired: it only
-shrank the demo Kafka. It is still accepted so existing commands work. It never sets
-`KUBE_CONTEXT`, never forces a build mode, never selects an architecture, and
-never loads image overrides. All CRC specifics — host prerequisites, starting
-and logging into the cluster, the minimal koku-only developer loop, arm64
-image rebuilds, and troubleshooting — are in
-[crc-testing.md](crc-testing.md).
+The installer, the BYOI samples, and `deploy-rhbk.sh` run from your working
+tree; only the operator comes from the catalog image. Run both from the same
+point in history:
+
+1. **Update the checkout to the upstream `main`.** An outdated checkout
+   deploys an outdated stack. For example, a checkout older than
+   [#279](https://github.com/project-koku/koku-service-operator/pull/279)
+   still installs AMQ Streams and a Kafka cluster.
+
+   ```bash
+   git fetch upstream
+   git log --oneline -1 upstream/main   # compare with: git log --oneline -1
+   ```
+
+2. **Install the operator build of that commit** (see
+   [Version selection](#version-selection-registry--manual)) on the kube
+   context of your cluster:
+
+   ```bash
+   ./scripts/demo-preprod.sh --context my-context \
+       --version "$(git rev-parse --short=7 upstream/main)"
+   ```
+
+Expect 10–25 minutes; Keycloak and the first tenant bootstrap take the
+longest.
+
+## Small clusters (CRC, single-node OpenShift)
+
+Small clusters need no special flag: the demo runs single replicas
+everywhere. (`--single-node` and `--crc` only shrank the demo Kafka and were
+removed with it.) All CRC specifics — host prerequisites, starting and
+logging into the cluster, the minimal koku-only developer loop, arm64 image
+rebuilds, and troubleshooting — are in [crc-testing.md](crc-testing.md).
 
 ### Local CRC (OpenShift Local): one-time setup
 
@@ -138,45 +165,11 @@ oc config set-context crc --cluster=api-crc-testing:6443 \
 Then run the demo against it:
 
 ```bash
-./scripts/demo-preprod.sh --context crc --single-node
+./scripts/demo-preprod.sh --context crc
 ```
 
 `oc login` refreshes the token; re-run it (not `set-context`) if the context
 later reports `Unauthorized`.
-
-## Cluster Bot (MCE) lab clusters
-
-Cluster Bot clusters (3 control-plane + 3 worker nodes, amd64) need no
-profile or image overrides. Before each run:
-
-1. **Update the checkout to the upstream `main`.** The script, the BYOI
-   samples, and `deploy-rhbk.sh` come from your working tree, not from the
-   operator image. An outdated checkout deploys an outdated stack (for
-   example, a checkout older than
-   [#279](https://github.com/project-koku/koku-service-operator/pull/279)
-   still installs AMQ Streams and a Kafka cluster).
-
-   ```bash
-   git fetch upstream
-   git log --oneline -1 upstream/main   # compare with: git log --oneline -1
-   ```
-
-2. Add the cluster's kubeconfig as a named context (here `clusterbot`).
-   Cluster Bot clusters are short-lived: remove the context when the cluster
-   expires, because a stale context fails with `no such host`.
-3. Install the operator build that matches the checkout (see
-   [Version selection](#version-selection-registry--manual)):
-
-   ```bash
-   ./scripts/demo-preprod.sh --context clusterbot \
-       --version "$(git rev-parse --short=7 upstream/main)" --no-tmux --no-open
-   ```
-
-An install takes 10–25 minutes: a reinstall after `--uninstall`, with the
-operator already installed, took 11. Keycloak and the first tenant bootstrap
-take the longest. Until the Keycloak 26 hostname fix lands, expect the
-Keycloak crash loop described in [Troubleshooting](#troubleshooting) and
-apply the workaround while the script waits.
 
 ## What you get
 
@@ -235,10 +228,10 @@ apply the workaround while the script waits.
   gets `unauthorized_client`; refresh it after the reinstall (see
   [Troubleshooting](#troubleshooting)).
 - `--uninstall` removes the demo-owned application and infrastructure
-  namespaces and then exits. A `kafka` namespace (`KAFKA_NAMESPACE`) left by
-  an older demo is removed too, but only if it carries this demo's owner
-  annotation. Shared CRDs, CatalogSources, cluster RBAC, and
+  namespaces and then exits. Shared CRDs, CatalogSources, cluster RBAC, and
   operators outside those namespaces remain available to other installations.
+  A `kafka` namespace left by a demo from before the Kafka retirement is not
+  touched; see [Troubleshooting](#troubleshooting) to remove it.
 
 Both modes require an explicit cluster context. The script uses that context
 throughout the operation and leaves the caller's active context in place.
@@ -288,41 +281,40 @@ overrides).
   early errors instead of a mid-run failure. Use `--source=manual` with your
   administrator.
 - **Keycloak pod crash-loops with `Provided hostname-admin is not a valid
-  URL`; the script waits at "Still waiting for Keycloak CR..."** —
-  `deploy-rhbk.sh` subscribes to the RHBK `stable-v26` channel, but its
-  Keycloak CR still sets `spec.hostname.admin` to a bare hostname. Keycloak 26
-  (hostname v2) accepts only a full URL there. The admin host equals the
-  public host, so remove the field while the script waits; the operator
-  restarts the pod and the script continues:
+  URL`; the script waits at "Still waiting for Keycloak CR..."** — the
+  checkout predates the RHBK 26 Hostname v2 fix in `deploy-rhbk.sh`, which
+  sets `spec.hostname.hostname` and `.admin` to full `https://` URLs. Update
+  the checkout (see [Before you run](#before-you-run-match-the-scripts-and-the-operator-build)).
+  To unblock a running install, set the URLs and restart the pod; the script
+  continues:
 
   ```bash
-  oc -n keycloak patch keycloak keycloak --type=json \
-    -p '[{"op":"remove","path":"/spec/hostname/admin"}]'
+  h="$(oc -n keycloak get keycloak keycloak -o jsonpath='{.spec.hostname.hostname}')"
+  oc -n keycloak patch keycloak keycloak --type=merge \
+    -p "{\"spec\":{\"hostname\":{\"hostname\":\"https://${h}\",\"admin\":\"https://${h}\"}}}"
   oc -n keycloak delete pod keycloak-0
   ```
-
-  The same template also uses the deprecated `k8s.keycloak.org/v2alpha1` API
-  (`Warning: Please migrate to v2beta1`) and the Keycloak 25 `KC_PROXY`
-  variable.
-- **`--uninstall` times out on the legacy `kafka` namespace**
-  (`timed out waiting for the condition on namespaces/kafka`) — the
-  KafkaTopics carry the `strimzi.io/topic-operator` finalizer, and the topic
-  operator that removes it is deleted with the namespace. Remove the
-  finalizers. The AMQ Streams operator and the Strimzi CRDs that older demos
-  installed are cluster-scoped and stay; remove them when nothing else on the
+- **A `kafka` namespace (AMQ Streams, KafkaTopics) remains from an older
+  demo** — demos from before the Kafka retirement created it; this demo
+  neither uses nor removes it. Delete the KafkaTopics while their topic
+  operator still runs, then the namespace. The AMQ Streams operator and the
+  Strimzi CRDs are cluster-scoped; remove them only when nothing else on the
   cluster uses Kafka:
 
   ```bash
-  for t in $(oc -n kafka get kafkatopic -o name); do
-    oc -n kafka patch "$t" --type=merge -p '{"metadata":{"finalizers":null}}'
-  done
-  oc wait --for=delete ns/kafka --timeout=120s
+  oc -n kafka delete kafkatopic --all --wait=true --timeout=120s
+  oc delete namespace kafka --timeout=300s
   # Only if no other workload uses AMQ Streams:
   oc -n openshift-operators delete subscription amq-streams
   oc -n openshift-operators get csv -o name | grep amqstreams \
     | xargs oc -n openshift-operators delete
   oc get crd -o name | grep -E 'strimzi\.io$' | xargs oc delete
   ```
+
+  If the namespace already hangs in `Terminating` on the
+  `strimzi.io/topic-operator` finalizer (the topic operator is gone), clear
+  the finalizers:
+  `for t in $(oc -n kafka get kafkatopic -o name); do oc -n kafka patch "$t" --type=merge -p '{"metadata":{"finalizers":null}}'; done`.
 - **Expected warnings on a healthy run** — `could not verify architecture`
   for `registry.redhat.io` images (credentials required; see
   [Architecture handling](#architecture-handling)),
@@ -330,7 +322,7 @@ overrides).
   kubectl.kubernetes.io/last-applied-configuration annotation` on a fresh
   cluster (the script creates and labels the demo namespaces before the
   sub-scripts apply them), and `Please migrate to v2beta1` from the Keycloak
-  CR. The `--dry-run` plan lists the reset stage and `open UI: 1` even when
+  CR (`deploy-rhbk.sh` still uses `k8s.keycloak.org/v2alpha1`). The `--dry-run` plan lists the reset stage and `open UI: 1` even when
   `--reset` is not set or `--no-open` is; the run itself skips both.
 - **`deploy-rhbk.sh` aborts with "curl TLS verification failed"** — the
   cluster's router CA does not match the served certificate (replaced ingress
