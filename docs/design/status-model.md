@@ -101,7 +101,7 @@ The table says which stages wait or block, and on what.
 | 6 | `reconcileWorkers` | `IngressReady` with reason `WaitingForKokuUpload` while starting, or `KokuAPIScaledToZero` when `spec.costManagement.api.replicas` is 0 | the Koku API rollout, which serves uploads, is unready | — |
 | 7 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy Deployment not ready (`Available=False/WaitingForGateway`, 5-minute `Degraded` escalation — COST-8570); cluster domain missing or API Route not admitted (`GatewayReady` and `Available` False with the same reason: `ClusterDomainPending`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation); UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
 | 8 | `reconcileMonitoring` | — | API errors only | — |
-| 9 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (UI, Celery, Beat, Envoy, Ingress) not rolled out, or old Pods still terminating | — |
+| 9 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (Koku API, masu, RBAC API, Celery workers, Beat, Envoy, UI) not rolled out, or old Pods still terminating | — |
 | — | end of pass | `Available=True/AllComponentsReady`, `Degraded=False/ReconcileComplete`, `Progressing=False/ReconcileComplete` | — | `Ready` and `PhaseChanged` (on the transition) |
 
 **Readiness timeout.** Every Deployment wait goes through `notReadyWait`. While

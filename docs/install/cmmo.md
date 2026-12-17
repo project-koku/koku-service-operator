@@ -115,7 +115,8 @@ oc -n "$NAMESPACE" get route -l app.kubernetes.io/component=gateway \
 ## Upload backend
 
 The Koku API serves uploads directly; there is no separate Ingress service or
-Kafka topic. See the [direct upload design](../design/onprem-direct-upload-spec.md)
+Kafka topic. See [report-upload.md](../design/report-upload.md) for the path, the
+CR fields and troubleshooting, and the [direct upload design](../design/onprem-direct-upload-spec.md)
 and the [Koku endpoint PR](https://github.com/project-koku/koku/pull/6513).
 
 The Koku API Deployment runs one more replica than the profile default. If
