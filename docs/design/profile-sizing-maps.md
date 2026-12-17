@@ -36,7 +36,7 @@ CPU values are requests/limits; memory values are requests/limits.
 | Celery worker `refresh` | 0 | 100m / 200m | 1Gi / 2Gi |
 | Celery worker `summary` | 2 | 250m / 500m | 1Gi / 2Gi |
 | Celery worker `download` | 0 | 200m / 400m | 1Gi / 2Gi |
-| Celery worker `ocp` | 2 | 250m / 500m | 512Mi / 1Gi |
+| Celery worker `ocp` | 2 | 250m / 500m | 512Mi / 2Gi |
 | Celery worker `cost_model` | 1 | 100m / 200m | 1Gi / 2Gi |
 | Keycloak sync CronJob | — | 100m / 250m | 256Mi / 512Mi |
 | Envoy gateway | 2 | 100m / 500m | 128Mi / 256Mi |
