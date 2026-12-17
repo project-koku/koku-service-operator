@@ -31,7 +31,10 @@ The default install source is `registry`: the latest **stable** operator
 version, discovered from the published quay tags, installed via OLM
 (CatalogSource → OperatorGroup → Subscription, Automatic approval). Nothing is
 built locally. The latest stable release can lag behind the scripts in your
-checkout; see [Before you run](#before-you-run-match-the-scripts-and-the-operator-build).
+checkout (today that is `v0.0.1`, whose CRD still has `spec.kafka`). For the
+current operator, pin a main build as described in
+[Before you run](#before-you-run-match-the-scripts-and-the-operator-build)
+instead of copying the unpinned Quick start command.
 
 ## Choose the operator install source
 
@@ -125,18 +128,33 @@ point in history:
    still installs AMQ Streams and a Kafka cluster.
 
    ```bash
+   git remote get-url upstream >/dev/null 2>&1 || \
+     git remote add upstream https://github.com/project-koku/koku-service-operator.git
    git fetch upstream
-   git log --oneline -1 upstream/main   # compare with: git log --oneline -1
+   if [ "$(git rev-parse HEAD)" != "$(git rev-parse upstream/main)" ]; then
+     echo "HEAD is not upstream/main; update the checkout before installing" >&2
+     git log --oneline -1 HEAD
+     git log --oneline -1 upstream/main
+   fi
    ```
+
+   If it prints the warning, move the checkout (for example
+   `git switch --detach upstream/main`) before step 2.
 
 2. **Install the operator build of that commit** (see
    [Version selection](#version-selection-registry--manual)) on the kube
    context of your cluster:
 
    ```bash
-   ./scripts/demo-preprod.sh --context my-context \
-       --version "$(git rev-parse --short=7 upstream/main)"
+   if SHA="$(git rev-parse --verify --short=7 upstream/main)"; then
+     ./scripts/demo-preprod.sh --context my-context --version "$SHA"
+   else
+     echo "upstream/main not found; add and fetch the upstream remote first" >&2
+   fi
    ```
+
+   An empty `--version` is accepted and installs the highest stable tag, so
+   don't skip the check.
 
 Expect 10–25 minutes; Keycloak and the first tenant bootstrap take the
 longest.
@@ -284,37 +302,46 @@ overrides).
   URL`; the script waits at "Still waiting for Keycloak CR..."** — the
   checkout predates the RHBK 26 Hostname v2 fix in `deploy-rhbk.sh`, which
   sets `spec.hostname.hostname` and `.admin` to full `https://` URLs. Update
-  the checkout (see [Before you run](#before-you-run-match-the-scripts-and-the-operator-build)).
-  To unblock a running install, set the URLs and restart the pod; the script
-  continues:
+  the checkout (see [Before you run](#before-you-run-match-the-scripts-and-the-operator-build))
+  and re-run: an existing CR with bare hostnames is rewritten and `keycloak-0`
+  restarted. `--uninstall` then reinstall is the clean recovery. To unblock a
+  running install by hand, use the same `--context` as the demo (the demo
+  doesn't switch your current context) and skip it if the value is already a
+  URL:
 
   ```bash
-  h="$(oc -n keycloak get keycloak keycloak -o jsonpath='{.spec.hostname.hostname}')"
-  oc -n keycloak patch keycloak keycloak --type=merge \
-    -p "{\"spec\":{\"hostname\":{\"hostname\":\"https://${h}\",\"admin\":\"https://${h}\"}}}"
-  oc -n keycloak delete pod keycloak-0
+  h="$(oc --context my-context -n keycloak get keycloak keycloak -o jsonpath='{.spec.hostname.hostname}')"
+  case "$h" in
+    http://*|https://*) echo "already a URL: $h" ;;
+    *) oc --context my-context -n keycloak patch keycloak keycloak --type=merge \
+         -p "{\"spec\":{\"hostname\":{\"hostname\":\"https://${h}\",\"admin\":\"https://${h}\"}}}"
+       oc --context my-context -n keycloak delete pod keycloak-0 ;;
+  esac
   ```
 - **A `kafka` namespace (AMQ Streams, KafkaTopics) remains from an older
   demo** — demos from before the Kafka retirement created it; this demo
   neither uses nor removes it. Delete the KafkaTopics while their topic
-  operator still runs, then the namespace. The AMQ Streams operator and the
-  Strimzi CRDs are cluster-scoped; remove them only when nothing else on the
-  cluster uses Kafka:
+  operator still runs, then the namespace. Check first that nothing else
+  uses the namespace: the commands delete every topic in it. The AMQ Streams
+  operator and the Strimzi CRDs are cluster-scoped; remove them only when
+  nothing else on the cluster uses Kafka. Use the demo's `--context`:
 
   ```bash
-  oc -n kafka delete kafkatopic --all --wait=true --timeout=120s
-  oc delete namespace kafka --timeout=300s
+  oc --context my-context -n kafka get kafkatopic,kafka,all
+  oc --context my-context -n kafka delete kafkatopic --all --wait=true --timeout=120s
+  oc --context my-context delete namespace kafka --timeout=300s
   # Only if no other workload uses AMQ Streams:
-  oc -n openshift-operators delete subscription amq-streams
-  oc -n openshift-operators get csv -o name | grep amqstreams \
-    | xargs oc -n openshift-operators delete
-  oc get crd -o name | grep -E 'strimzi\.io$' | xargs oc delete
+  oc --context my-context -n openshift-operators delete subscription amq-streams
+  csvs="$(oc --context my-context -n openshift-operators get csv -o name | grep amqstreams || true)"
+  [ -n "$csvs" ] && oc --context my-context -n openshift-operators delete $csvs
+  crds="$(oc --context my-context get crd -o name | grep -E 'strimzi\.io$' || true)"
+  [ -n "$crds" ] && oc --context my-context delete $crds
   ```
 
   If the namespace already hangs in `Terminating` on the
   `strimzi.io/topic-operator` finalizer (the topic operator is gone), clear
   the finalizers:
-  `for t in $(oc -n kafka get kafkatopic -o name); do oc -n kafka patch "$t" --type=merge -p '{"metadata":{"finalizers":null}}'; done`.
+  `for t in $(oc --context my-context -n kafka get kafkatopic -o name); do oc --context my-context -n kafka patch "$t" --type=merge -p '{"metadata":{"finalizers":null}}'; done`.
 - **Expected warnings on a healthy run** — `could not verify architecture`
   for `registry.redhat.io` images (credentials required; see
   [Architecture handling](#architecture-handling)),
