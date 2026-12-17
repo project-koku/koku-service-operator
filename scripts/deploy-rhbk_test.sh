@@ -472,6 +472,34 @@ assert_eq "$mirror_rc" "1" "mirror_secret fails when the source Secret cannot be
 PATH="$original_path"
 rm -rf "$mdir"
 
+# --- normalize_keycloak_hostnames rewrites bare hostnames of an existing CR ---
+ndir="$(mktemp -d "${TMPDIR:-/tmp}/kc-hostname-test.XXXXXX")"
+cat >"${ndir}/oc" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"jsonpath={.spec.hostname.hostname}"*) cat "${ndir}/hostname" ;;
+  *"jsonpath={.spec.hostname.admin}"*) cat "${ndir}/admin" ;;
+  patch*|delete*) echo "\$*" >>"${ndir}/calls" ;;
+  *) echo "unexpected oc \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "${ndir}/oc"
+set_kc_hostnames() { printf '%s' "$1" >"${ndir}/hostname"; printf '%s' "$2" >"${ndir}/admin"; : >"${ndir}/calls"; }
+normalize_calls() {
+  ( PATH="${ndir}:${original_path}" NAMESPACE=keycloak normalize_keycloak_hostnames ) >/dev/null 2>&1
+  cat "${ndir}/calls"
+}
+set_kc_hostnames kc.example kc.example
+assert_eq "$(normalize_calls)" 'patch keycloak keycloak -n keycloak --type merge -p {"spec":{"hostname":{"hostname":"https://kc.example","admin":"https://kc.example"}}}
+delete pod keycloak-0 -n keycloak --ignore-not-found --wait=false' "bare hostnames: both rewritten, keycloak-0 restarted"
+set_kc_hostnames https://kc.example https://kc.example
+assert_eq "$(normalize_calls)" "" "URLs already: CR left alone"
+set_kc_hostnames https://kc.example kc.example
+assert_eq "$(normalize_calls | head -1)" 'patch keycloak keycloak -n keycloak --type merge -p {"spec":{"hostname":{"admin":"https://kc.example"}}}' "only the bare field is rewritten"
+set_kc_hostnames https://kc.example ""
+assert_eq "$(normalize_calls)" "" "unset admin: not added"
+rm -rf "$ndir"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2
   exit 1

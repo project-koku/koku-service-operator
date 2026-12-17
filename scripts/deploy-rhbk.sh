@@ -741,6 +741,27 @@ EOF
 }
 
 # Function to deploy Keycloak instance
+# RHBK 26 (Hostname v2) needs full URLs in spec.hostname.hostname and .admin.
+# A CR created by an older version of this script has bare hostnames and
+# keycloak-0 crash-loops, so rewrite them and restart the pod. Values that are
+# already URLs are left alone.
+normalize_keycloak_hostnames() {
+    local h admin patch=()
+    h=$(oc get keycloak keycloak -n "$NAMESPACE" -o jsonpath='{.spec.hostname.hostname}' 2>/dev/null || true)
+    admin=$(oc get keycloak keycloak -n "$NAMESPACE" -o jsonpath='{.spec.hostname.admin}' 2>/dev/null || true)
+    case "$h" in ""|http://*|https://*) ;; *) patch+=("\"hostname\":\"https://$h\"") ;; esac
+    case "$admin" in ""|http://*|https://*) ;; *) patch+=("\"admin\":\"https://$admin\"") ;; esac
+    if [ ${#patch[@]} -eq 0 ]; then
+        return 0
+    fi
+    local IFS=,
+    echo_warning "Keycloak CR has bare hostnames; rewriting them to https:// URLs (RHBK Hostname v2)"
+    oc patch keycloak keycloak -n "$NAMESPACE" --type merge \
+        -p "{\"spec\":{\"hostname\":{${patch[*]}}}}"
+    oc delete pod keycloak-0 -n "$NAMESPACE" --ignore-not-found --wait=false
+    echo_success "✓ Keycloak hostnames updated; keycloak-0 restarted"
+}
+
 deploy_keycloak() {
     echo_header "DEPLOYING KEYCLOAK INSTANCE (RHBK stable-v26)"
 
@@ -757,6 +778,7 @@ deploy_keycloak() {
     # Check if Keycloak instance already exists
     if oc get keycloak keycloak -n "$NAMESPACE" >/dev/null 2>&1; then
         echo_warning "Keycloak instance 'keycloak' already exists"
+        normalize_keycloak_hostnames
     else
         echo_info "Creating Keycloak instance with v2alpha1 API..."
 
