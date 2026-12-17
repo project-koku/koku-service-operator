@@ -1,7 +1,7 @@
 # Cluster Bot: operator deploy + pytest
 
 Runbook for reproducing the **operator** path on a Cluster Bot / MCE lab cluster
-and running the ported `cost-onprem-chart` pytest suite against it.
+and running the pytest suite (`test/pytest/`) against it.
 
 This path continues [COST-7697](https://redhat.atlassian.net/browse/COST-7697)
 (operator pytest parity, **Closed** — original port in PR #56). Active triage and

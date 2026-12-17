@@ -1,5 +1,5 @@
 """
-Utility functions for cost-onprem-chart tests.
+Utility functions for the koku-service-operator pytest suite.
 
 These are helper functions that can be imported by test modules across all suites.
 """
