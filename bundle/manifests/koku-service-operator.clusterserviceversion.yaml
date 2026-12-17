@@ -434,9 +434,9 @@ spec:
                       - name: RELATED_IMAGE_GATEWAY
                         value: "docker.io/envoyproxy/envoy@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed"
                       - name: RELATED_IMAGE_KOKU
-                        value: "quay.io/project-koku/koku-onprem@sha256:ca3c5a16fa7ef0f5624773185e249144c5a0bff5983d2479e633f7daaacb8e66"
+                        value: "quay.io/project-koku/koku-onprem@sha256:b195059ae4e2efc6011d1b132c37076f335c90bdc69b20c7e025eb808d5fa30e"
                       - name: RELATED_IMAGE_UI
-                        value: "quay.io/project-koku/koku-ui-onprem@sha256:b748e2dde42b65c0e149d0c444c99118b19f0e8831706edd064bbe91569445a6"
+                        value: "quay.io/project-koku/koku-ui-onprem@sha256:3a89dc90c5bd791dd6fbf12f627664ff51a254ca3c1bdcf14bfd6f1af1e16a1e"
                 securityContext:
                   runAsNonRoot: true
                   seccompProfile:
@@ -562,6 +562,6 @@ spec:
     - name: "gateway"
       image: "docker.io/envoyproxy/envoy@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed"
     - name: "koku"
-      image: "quay.io/project-koku/koku-onprem@sha256:ca3c5a16fa7ef0f5624773185e249144c5a0bff5983d2479e633f7daaacb8e66"
+      image: "quay.io/project-koku/koku-onprem@sha256:b195059ae4e2efc6011d1b132c37076f335c90bdc69b20c7e025eb808d5fa30e"
     - name: "ui"
-      image: "quay.io/project-koku/koku-ui-onprem@sha256:b748e2dde42b65c0e149d0c444c99118b19f0e8831706edd064bbe91569445a6"
+      image: "quay.io/project-koku/koku-ui-onprem@sha256:3a89dc90c5bd791dd6fbf12f627664ff51a254ca3c1bdcf14bfd6f1af1e16a1e"
