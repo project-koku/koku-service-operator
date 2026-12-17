@@ -48,8 +48,7 @@ instead of copying the unpinned Quick start command.
 
 - Default: the highest `vX.Y.Z` tag on the catalog repository. As of
   2026-12-17 that resolves to `v0.0.1` — the version the Red Hat Beta article
-  pins. The operator image `v0.0.2` is published, but its catalog image is
-  not, so the discovery does not select it.
+  pins. Version discovery follows catalog tags because the demo installs through OLM. Publishing an operator image alone does not add a catalog tag.
 - **`v0.0.1` predates the Kafka retirement**
   ([#279](https://github.com/project-koku/koku-service-operator/pull/279)):
   its CRD still has `spec.kafka` and it runs the Listener, while this checkout
