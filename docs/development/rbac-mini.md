@@ -5,6 +5,10 @@ CronJob with `/usr/local/bin/rbac-mini` from the operator image. There is no
 separate RBAC image or Django worker. The service uses PostgreSQL and does not
 connect to Valkey.
 
+For how requests are authenticated and authorized end to end (Keycloak, Envoy,
+Koku, rbac-mini) and which CR fields reach which workload, see
+[identity-and-rbac.md](../design/identity-and-rbac.md).
+
 Configure API replicas and resources under `spec.rbac.api`. Enable periodic
 Keycloak membership sync with `spec.rbac.keycloakSync`; its `clientSecretRef`
 must point to a Secret containing the client secret. List reporting clients

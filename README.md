@@ -26,6 +26,7 @@ existing external infrastructure (PostgreSQL, cache, S3, OIDC).
 | [docs/tasks.md](docs/tasks.md) | Implementation status per JIRA ticket |
 | [docs/code-review-fixmes.md](docs/code-review-fixmes.md) | Open code review issues |
 | [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md) | Design decisions and Kubernetes best-practice analysis |
+| [docs/design/identity-and-rbac.md](docs/design/identity-and-rbac.md) | Identity and RBAC: Keycloak, Envoy, Koku and rbac-mini flows, CR fields and default access |
 | [docs/jira/](docs/jira/) | JIRA ticket source (COST-7678–7700) |
 
 ## Quick start
