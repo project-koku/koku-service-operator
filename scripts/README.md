@@ -118,7 +118,7 @@ Deploys the test infrastructure and runs the test suites against an operator dep
 
 **What it does:**
 1. Deploys Red Hat Build of Keycloak (RHBK)
-2. Optionally deploys S4 (`--deploy-s4`)
+2. Optionally deploys S4 (`--deploy-s4`) via `deploy-s4-test.sh`, which pins the S4 chart release and container image together (default `S4_RELEASE_TAG=v0.4.2` → image `0.4.2`, multi-arch; override the image with `S4_IMAGE_TAG`, the PVC class with `STORAGE_CLASS`)
 3. Configures TLS certificates
 4. **Runs pytest via `scripts/run-pytest.sh`** (CI mode - excludes extended tests)
 5. Optionally runs IQE integration tests
@@ -174,11 +174,6 @@ invocations and have no effect.
 | `--skip-deploy` | `--tests-only` | Skip all deployment steps |
 | `--skip-chart-tests` | `--skip-test` | Skip the pytest suite |
 | `--iqe-only` | `--tests-only --skip-test --run-iqe` | Run only IQE tests |
-
-**Version tracking:** The `--save-versions` flag generates a `version_info.json` file containing:
-- Git SHA and branch
-- Deployment timestamp
-- Component image details
 
 **Best for:** CI/CD pipelines, complete E2E deployment and validation
 
@@ -245,7 +240,7 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 - OpenShift CLI (`oc`) logged in
 - Cost On-Prem deployed with JWT authentication
 
-**See also:** [Test Suite Documentation](../tests/README.md)
+**See also:** [Test Suite Documentation](../test/pytest/README.md)
 
 ---
 
@@ -307,7 +302,7 @@ The pytest test suite validates:
 
 **Test output:** JUnit XML report at `tests/reports/junit.xml`
 
-**See also:** [Test Suite Documentation](../tests/README.md)
+**See also:** [Test Suite Documentation](../test/pytest/README.md)
 
 ---
 

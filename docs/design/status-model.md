@@ -59,6 +59,14 @@ flowchart LR
 Every outcome ends the pass with one status patch. `reconcile()` (in
 `upgrade_lifecycle.go`) owns everything right of the pause check.
 
+"target == installed" compares the application revision identity: images plus the
+migration execution identities, which include the database host and port. Before an
+operation is planned, a reachability gate
+([application-upgrades.md](application-upgrades.md#migration-identity)) checks a changed
+database endpoint: an unreachable one takes the `yes` branch's `reconcileStack`, which
+reports `DatabaseReady=False` / `Available=False` (`DependencyNotReady`) without
+persisting an operation; a reachable one plans the quiesced migration.
+
 - **target == installed** means the resolved revision equals the installed one
   and no migration Job needs to run; otherwise an operation is persisted
   (`Quiescing` when migrations are needed, else `RollingOut`) with
@@ -90,10 +98,10 @@ The table says which stages wait or block, and on what.
 | 3 | `dependencyValidationPhases` | `DatabaseReady`, `CacheReady`, `StorageReady`, `AuthenticationReady` (the latter two non-blocking); external DB/cache failures set `Available=False/DependencyNotReady`, `Degraded=True/DependencyUnreachable`, `Phase=Degraded` | external DB/cache unreachable or its Secret invalid; requeue 30 s | `DependencyFailed` (Warning, on the transition to False); `InfrastructureReady` (once DB and cache become ready) |
 | 4 | `reconcileMigration` (skipped by upgrade rollout/rollback) | `SchemaUpToDate`, `UpgradeFailed=False/MigrationComplete`, `RecoveryRequired=False/MigrationComplete`, `Degraded=False/MigrationSucceeded` (preserves `DeploymentNotReady`); first-install failure sets `RecoveryRequired=True/SchemaStateUnknown` | Job running (wait); Job failed or migration image missing (`Stop`, `Phase=Degraded`) | `MigrationStarted`, `MigrationsComplete`, `MigrationFailed` + `UpgradeFailed` (Warning) |
 | 5 | `reconcileCoreServices` | `RBACReady`, `CoreServicesReady`; `Available=False` with `WaitingForRBAC` / `WaitingForAPI` / `WaitingForMasu`, then `WaitingForComponents`. Once the RBAC API is ready, the reporting-client bootstrap Job runs beside the rollout; a failed Job sets `RBACReady=False/ReportingClientBootstrapFailed` without blocking, and a Job that cannot be created or replaced sets `RBACReady=False/ReportingClientBootstrapError` and is retried after 30s, also without blocking | RBAC API or a core Deployment not ready | `ReportingClientBootstrapStarted`; `ReportingClientBootstrapFailed` (Warning, once per failed Job); `ReportingClientBootstrapError` (Warning) |
-| 6 | `reconcileWorkers` | `IngressReady` with reason `WaitingForKokuUpload` while starting | the Koku API rollout, which serves uploads, is unready | — |
+| 6 | `reconcileWorkers` | `IngressReady` with reason `WaitingForKokuUpload` while starting, or `KokuAPIScaledToZero` when `spec.costManagement.api.replicas` is 0 | the Koku API rollout, which serves uploads, is unready | — |
 | 7 | `reconcileEdge` | `GatewayReady`, `UIReady` | Envoy Deployment not ready (`Available=False/WaitingForGateway`, 5-minute `Degraded` escalation — COST-8570); cluster domain missing or API Route not admitted (`GatewayReady` and `Available` False with the same reason: `ClusterDomainPending`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation); UI Deployment not ready (`Available=False/WaitingForUI`); UI OAuth client Secret missing or invalid, or UI Route not admitted (`UIReady` and `Available` False with the same reason: `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`; no 5-minute `Degraded` escalation) | — |
 | 8 | `reconcileMonitoring` | — | API errors only | — |
-| 9 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (UI, Celery, Beat, Envoy, Ingress) not rolled out, or old Pods still terminating | — |
+| 9 | `waitForApplicationRollout` | `Available=False/WaitingForApplicationRollout` or `WaitingForOldPodsToTerminate` | any application Deployment (Koku API, masu, RBAC API, Celery workers, Beat, Envoy, UI) not rolled out, or old Pods still terminating | — |
 | — | end of pass | `Available=True/AllComponentsReady`, `Degraded=False/ReconcileComplete`, `Progressing=False/ReconcileComplete` | — | `Ready` and `PhaseChanged` (on the transition) |
 
 **Readiness timeout.** Every Deployment wait goes through `notReadyWait`. While
@@ -225,7 +233,7 @@ the rejection condition or emitting success Events on each pass.
 | `RecoveryRequired` | migration, upgrade | `SchemaStateUnknown` (first install), `RecoveryRequired` (upgrade) | `MigrationComplete`, `SourceRestored`, `UpgradeComplete` |
 | `RBACReady` | core | `RBACAvailable` | `WaitingForRBAC`, `ReportingClientBootstrapFailed` |
 | `CoreServicesReady` | core | `CoreServicesAvailable` | mirrors the blocking core wait reason, `WaitingForRBAC` |
-| `IngressReady` | workers | `IngressReady` | `WaitingForIngress` |
+| `IngressReady` | workers | `IngressReady` | `WaitingForKokuUpload`, `KokuAPIScaledToZero` |
 | `GatewayReady` | edge | `GatewayReady` | `WaitingForGateway`, `ClusterDomainPending`, `RouteNotAdmitted` |
 | `UIReady` | edge | `UIAvailable` (UI Deployment ready) | `OAuthClientSecretMissing`, `OAuthClientSecretInvalid`, `RouteNotAdmitted`, `WaitingForUI` |
 | `Paused` | `Reconcile` | `AnnotationSet` | `Resumed` |

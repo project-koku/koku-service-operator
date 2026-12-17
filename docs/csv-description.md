@@ -1,31 +1,35 @@
 # Cost Management Service Operator
 
-## What is Red Hat Lightspeed cost management?
-Red Hat Lightspeed cost management simplifies managing resources and costs across cloud and OpenShift Container Platform environments, helping system administrators optimize spend and align IT costs with business priorities.
+Self-managed cost management helps you understand OpenShift spending without
+sending usage reports to a hosted service. Use [Koku](https://github.com/project-koku/koku)
+to compare costs across clusters and projects, apply cost models to resource
+usage, and track spending over time.
 
-You can use cost management to perform the following tasks to help your organization optimize costs, increase efficiency, and save money:
+## What the operator manages
 
-Visualize, understand, and analyze how your resources are used.
-Track cost trends.
-Break down charges to your projects and organizations.
-Use cost models to apply cost to OpenShift usage metrics or add markups, or both.
-Forecast your future consumption.
-Identify patterns of usage that you might want to investigate.
-Export data to integrate with third-party tools.
+The operator deploys the cost management API, web console, and background
+workers. It checks connections to your infrastructure, runs database migrations,
+and reconciles the application when you change its configuration.
 
+## Set up cost management
 
-## How can I use Red Hat Lightspeed cost management?
-Red Hat has been offering a managed version of cost management for years. For more information on the managed version of cost management, see the Red Hat Lightspeed cost management documentation.
+1. Install the operator in **AllNamespaces** mode. Complete the prerequisites
+   below before creating an instance.
+2. Start with the [configuration example](https://github.com/project-koku/koku-service-operator/blob/main/config/samples/service.costmanagement_v1alpha1_costmanagementserviceconfig.yaml).
+   Fill in the endpoints, bucket names, and Secret references for your environment.
+   Create one `CostManagementServiceConfig` in the application namespace.
+3. Check the resource's status conditions. Once `Available=True`, follow the
+   [first-use guide](https://github.com/project-koku/koku-service-operator/blob/main/docs/install/first-use.md)
+   to access the service.
+4. Configure the separate [Cost Management Metrics Operator](https://github.com/project-koku/koku-service-operator/blob/main/docs/install/cmmo.md)
+   on each reporting cluster to upload usage reports to this instance.
 
-Red Hat is now introducing a self-managed version of cost management. This version is a fully local, self-managed deployment of the Red Hat Lightspeed cost management service running directly inside your own cluster. With this deployment of the cost management service, you are fully in control of your own data and your configuration.
+## Prerequisites
 
+Provide PostgreSQL with separate application databases for Koku and RBAC,
+a Redis-compatible cache, S3-compatible storage with the required
+buckets, and an OpenID Connect provider. Create the referenced Secrets in
+the same namespace as the `CostManagementServiceConfig`.
 
-## What are the advantages of the self-managed version of the cost management service?
-
-Enables highly regulated, disconnected networks (defense, government, finance) to track infrastructure spending without violating strict internet bans.
-
-Ensures sensitive data, cluster metrics, and internal workload labels never cross the corporate firewall.
-
-Enables cost management for organizations that require self-managed infrastructure but need the same visibility available in SaaS deployments.
-
-NOTE: The process of setting up self-managed cost management requires you to bring in several aspects of your own external infrastructure. These infrastructure elements include `PostgreSQL 16`, `cache`, `S3-compatible object storage`, and `OIDC`.
+See the [infrastructure and Secret requirements](https://github.com/project-koku/koku-service-operator/blob/main/docs/install/prerequisites.md)
+for database names, credentials, and connection settings.

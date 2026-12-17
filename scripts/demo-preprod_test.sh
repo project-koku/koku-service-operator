@@ -298,7 +298,7 @@ assert_contains "$mans" "source: koku-service-operator-catalog" "Subscription po
 
 warn_out="$(warn_existing_install cost-demo 2>&1)"
 assert_contains "$warn_out" "--reset" "existing-install warning names --reset"
-assert_contains "$warn_out" "0.0.1" "existing-install warning explains the equal-version trap"
+assert_contains "$warn_out" "same CSV version" "existing-install warning explains the equal-version trap"
 
 stub_dir="$(mktemp -d)"
 cat >"${stub_dir}/oc-csv" <<'EOF'
@@ -392,7 +392,7 @@ tmp_cr="$(mktemp)"
 render_preprod_cr "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
   "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
 cr_imgs="$(cr_workload_images "$tmp_cr")"
-assert_contains "$cr_imgs" "quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem:2353b161432088ddd109382e944d8d8f05d3fa16" "CR images include the multi-arch koku-onprem build"
+assert_contains "$cr_imgs" "quay.io/project-koku/koku-onprem:v0.0.2" "CR images include the multi-arch koku-onprem build"
 assert_contains "$cr_imgs" "registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9:1.31.4" "CR images include the Envoy gateway (also the UI auth-proxy)"
 assert_eq "$(printf '%s\n' "$cr_imgs" | grep -c .)" "4" "CR yields four workload image slots (koku api + masu, gateway, ui)"
 rm -f "$tmp_cr"
@@ -404,6 +404,13 @@ DEMO_KOKU_IMAGE=quay.io/me/koku DEMO_KOKU_TAG=arm64 render_preprod_cr \
 ov_imgs="$(cr_workload_images "$tmp_cr")"
 assert_eq "$(printf '%s\n' "$ov_imgs" | grep -c '^quay.io/me/koku:arm64$')" "2" "koku override applies to api and masu"
 assert_not_contains "$ov_imgs" "koku-onprem" "koku override leaves no part of the default repository"
+assert_contains "$ov_imgs" "quay.io/project-koku/koku-ui-onprem:v0.0.2" "koku override preserves UI"
+DEMO_UI_TAG=custom render_preprod_cr \
+  "${ROOT}/config/samples/byoi/app/costmanagementserviceconfig.yaml" "$tmp_cr" \
+  "apps.example.test" "https://keycloak-keycloak.apps.example.test" "catalog-demo" "catalog-cost"
+ov_imgs="$(cr_workload_images "$tmp_cr")"
+assert_contains "$ov_imgs" "quay.io/project-koku/koku-ui-onprem:custom" "UI tag override applies"
+assert_contains "$ov_imgs" "quay.io/project-koku/koku-onprem:v0.0.2" "UI override preserves koku"
 rm -f "$tmp_cr"
 
 # installed operator image from the CSV (stub oc)
@@ -659,6 +666,11 @@ grep -Fq 'realm-admin' "${ROOT}/scripts/demo-preprod.sh" || {
   echo "FAIL: the demo must store the realm password in a Secret" >&2
   fail=1
 }
+# The password read back from the Secret must reach deploy-rhbk.sh: --reset
+# keeps the Secret and re-provisions the realm user in a child process.
+readback="$(awk '/^if \[\[ -z "\$\{REALM_ADMIN_PASSWORD:-\}" \]\]; then$/,/^fi$/' "${ROOT}/scripts/demo-preprod.sh")"
+assert_contains "$readback" 'get secret "${CR_NAME}-realm-admin"' "read-back block found"
+assert_contains "$readback" "export REALM_ADMIN_PASSWORD" "read-back password is exported to child scripts"
 grep -Fq 'demo_profile_banner' "${ROOT}/scripts/demo-preprod.sh" || {
   echo "FAIL: the demo must print the profile banner" >&2
   fail=1
@@ -717,16 +729,18 @@ assert_eq "$byoi_rc" "0" "deploy-byoi.sh exits 0 when every stage is skipped ($b
 assert_contains "$byoi_out" "=== BYOI dependencies ready ===" "deploy-byoi.sh reaches its summary"
 rm -rf "$byoi_dir"
 
-# --- Task 9 (#8): single-node profile and crc.env split ---
-plan_sn="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --single-node 2>&1)"
-assert_contains "$plan_sn" "profile:     single-node" "single-node shows in the plan"
-assert_contains "$plan_sn" "no sizing changes since Kafka was retired" "plan says the single-node flag has no effect"
+# --- Task 9 (#8): no Kafka-era sizing profile; crc.env split ---
+plan_sn="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run 2>&1)"
+assert_not_contains "$plan_sn" "profile:" "plan has no sizing profile line"
 assert_not_contains "$plan_sn" "kafka NS" "plan lists no Kafka namespace"
-assert_contains "$plan_sn" "context:     <current>" "profile does not pin KUBE_CONTEXT"
+assert_contains "$plan_sn" "context:     <current>" "plan does not pin KUBE_CONTEXT"
 assert_not_contains "$plan_sn" "martin_povolny" "plan has no arm64 image overrides"
 
-plan_crc_alias="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --crc 2>&1)"
-assert_eq "$plan_crc_alias" "$plan_sn" "--crc is an alias for --single-node"
+for retired_flag in --single-node --crc; do
+  retired_out="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run "$retired_flag" 2>&1)" && retired_rc=0 || retired_rc=$?
+  assert_eq "$retired_rc" "2" "${retired_flag} (Kafka sizing only) is rejected"
+  assert_contains "$retired_out" "unknown flag ${retired_flag}" "${retired_flag} rejection names the flag"
+done
 
 if [[ -e "${ROOT}/scripts/demo-preprod.crc.env" ]]; then
   echo "FAIL: demo-preprod.crc.env must be replaced by the opt-in arm64 template" >&2
@@ -1047,8 +1061,8 @@ rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('docker.io/library/pos
 assert_contains "$rc_out" "'registry-1.docker.io', 'library/postgres', '16'" "docker.io refs address registry-1"
 rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('docker.io/pgsty/silo:latest@sha256:abc')")"
 assert_contains "$rc_out" "'registry-1.docker.io', 'pgsty/silo', 'sha256:abc'" "tag+digest refs split to the digest"
-rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('quay.io/project-koku/koku')")"
-assert_contains "$rc_out" "'quay.io', 'project-koku/koku', 'latest'" "bare refs default to latest"
+rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.split_image_ref('quay.io/project-koku/koku-onprem')")"
+assert_contains "$rc_out" "'quay.io', 'project-koku/koku-onprem', 'latest'" "bare refs default to latest"
 # token URL from the docker.io challenge (no scope in the header -> constructed)
 rc_out="$(rc_py "${ROOT}/scripts/lib" "rc.token_url_from_challenge(open('${RC_TD}/docker-io-challenge.txt').read().strip(), 'library/postgres')")"
 assert_contains "$rc_out" "https://auth.docker.io/token?service=registry.docker.io" "challenge realm and service parsed"
@@ -1091,7 +1105,7 @@ assert_contains "$help_out2" "--context <name>" "help documents --context"
 assert_contains "$help_out2" "oc config get-contexts lists them" "help says how to discover context names"
 assert_contains "$help_out2" "Common examples:" "help has an examples section"
 assert_contains "$help_out2" "--context my-context   # kubeconfig context name — oc config get-contexts lists yours" "example 1: full-cluster evaluation with an unambiguous context placeholder"
-assert_contains "$help_out2" "./scripts/demo-preprod.sh --context crc --single-node --source local" "example 2: CRC developer command"
+assert_contains "$help_out2" "./scripts/demo-preprod.sh --context crc --source local" "example 2: CRC developer command"
 assert_contains "$help_out2" "leave clean: --uninstall" "example 2 mentions the teardown follow-ups"
 
 # --- --flag=value form works for every value-taking flag ---
@@ -1235,7 +1249,7 @@ case "$*" in
   'api-resources '*)
     case "$DEMO_TEST_CASE" in
       absent-api) ;;
-      uninstall|uninstall-foreign-kafka)
+      uninstall)
         echo costmanagementserviceconfigs.service.costmanagement.openshift.io
         echo keycloakrealmimports.k8s.keycloak.org
         echo keycloaks.k8s.keycloak.org ;;
@@ -1254,7 +1268,7 @@ case "$*" in
       cmsc-still-present|cmsc-get-forbidden) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       forbidden) exit 1 ;;
       malformed) echo '{"items":null}' ;;
-      uninstall|uninstall-foreign-kafka|reset-unowned-*) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
+      uninstall|reset-unowned-*) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       *) echo '{"items":[]}' ;;
     esac ;;
   *' get costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management --ignore-not-found -o name')
@@ -1263,16 +1277,15 @@ case "$*" in
       cmsc-get-forbidden) exit 1 ;;
     esac ;;
   'get namespace kafka '*)
-    # Legacy Kafka namespace from an older demo: owned unless the case says not.
+    # A Kafka namespace an older demo created and annotated: uninstall must
+    # leave it alone even though it carries this demo's owner annotation.
     if [[ "$*" == *jsonpath* ]]; then
-      [[ "$DEMO_TEST_CASE" == uninstall-foreign-kafka ]] || echo 'cost-byoi/cost-management'
-    elif [[ "$DEMO_TEST_CASE" == uninstall-foreign-kafka ]]; then
-      echo '{"metadata":{"name":"kafka"}}'
+      echo 'cost-byoi/cost-management'
     else
       echo '{"metadata":{"name":"kafka","annotations":{"service.costmanagement.openshift.io/demo-owner":"cost-byoi/cost-management"}}}'
     fi ;;
   'get namespace '*)
-    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == uninstall-foreign-kafka || "$DEMO_TEST_CASE" == foreign-namespace || "$DEMO_TEST_CASE" == minio-wipe-failure || "$DEMO_TEST_CASE" == reset-unowned-* ]]; then
+    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == foreign-namespace || "$DEMO_TEST_CASE" == minio-wipe-failure || "$DEMO_TEST_CASE" == reset-unowned-* ]]; then
       ns="$3"
       if [[ "$DEMO_TEST_CASE" == "reset-unowned-${ns}" || ( "$DEMO_TEST_CASE" == foreign-namespace && "$ns" == cost-byoi-infra ) ]]; then
         printf '{"metadata":{"name":"%s"}}\n' "$ns"
@@ -1283,7 +1296,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$teardown_fixture/client"
-for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api cmsc-still-present cmsc-get-forbidden uninstall uninstall-foreign-kafka; do
+for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api cmsc-still-present cmsc-get-forbidden uninstall; do
   : >"$teardown_fixture/calls"
   uut_output="$(KUBECONFIG="$teardown_fixture/original" KUBECTL="$teardown_fixture/client" \
     DEMO_TEST_CALLS="$teardown_fixture/calls" DEMO_TEST_CASE="$fixture_case" \
@@ -1295,8 +1308,8 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
   if [[ "$fixture_case" == uninstall ]]; then
     assert_eq "$uut_rc" "0" "uninstall succeeds without install permissions or provisioner ($uut_output)"
     assert_contains "$uut_calls" 'demo-cluster: delete namespace cost-byoi' "uninstall deletes the owned app namespace on the selected cluster"
-    assert_contains "$uut_calls" 'demo-cluster: delete namespace kafka' "uninstall deletes the Kafka namespace an older demo left behind"
-    assert_contains "$uut_output" "created by an older demo for Kafka" "uninstall says why it removes the legacy namespace"
+    assert_not_contains "$uut_calls" 'delete namespace kafka' "uninstall leaves a Kafka namespace from an older demo alone"
+    assert_not_contains "$uut_calls" 'get namespace kafka' "uninstall does not look for a Kafka namespace"
     assert_not_contains "$uut_calls" 'delete crd' "uninstall keeps cluster-scoped CRDs"
     assert_not_contains "$uut_calls" 'delete subscription amq-streams' "uninstall keeps the shared AMQ Streams operator"
     assert_not_contains "$uut_calls" 'delete catalogsource' "uninstall keeps shared catalogs"
@@ -1306,10 +1319,6 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
     assert_eq "$keycloak_delete_order" "ordered" "Keycloak CRs are gone before deleting the operator namespace"
     first_delete="$(printf '%s\n' "$uut_calls" | awk '/ delete / { print; exit }')"
     assert_contains "$first_delete" 'delete costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management' "CMSC finalizer runs before namespace removal"
-  elif [[ "$fixture_case" == uninstall-foreign-kafka ]]; then
-    assert_eq "$uut_rc" "0" "a kafka namespace the demo does not own does not block uninstall ($uut_output)"
-    assert_not_contains "$uut_calls" 'delete namespace kafka' "uninstall leaves a kafka namespace it does not own"
-    assert_contains "$uut_calls" 'demo-cluster: delete namespace cost-byoi' "uninstall still removes the owned namespaces"
   elif [[ "$fixture_case" == absent-api ]]; then
     assert_eq "$uut_rc" "0" "already removed CMSC API allows uninstall"
     assert_not_contains "$uut_calls" 'get costmanagementserviceconfigs.' "no CMSC list when the API is absent"
@@ -1436,26 +1445,6 @@ chmod +x "${td}/oc-foreign"
 db_foreign="$(recreate_demo_databases "${td}/oc-foreign" cost-byoi custom-infra)" && db_foreign_rc=0 || db_foreign_rc=$?
 assert_eq "$db_foreign_rc" "0" "foreign postgres without credentials still skips (scope guard)"
 assert_contains "$db_foreign" "skipping database wipe" "foreign infra gets the skip message"
-
-# legacy_demo_namespace_owned: only a namespace carrying our owner annotation
-cat >"${td}/oc-legacy" <<'EOF'
-#!/bin/bash
-case "$3" in
-  owned) echo 'cost-byoi/cost-management' ;;
-  other) echo 'someone/else' ;;
-  error) exit 1 ;;
-esac
-exit 0
-EOF
-chmod +x "${td}/oc-legacy"
-legacy_demo_namespace_owned "${td}/oc-legacy" owned cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "0" "legacy namespace with our owner annotation is ours"
-legacy_demo_namespace_owned "${td}/oc-legacy" other cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "1" "legacy namespace owned by someone else is not ours"
-legacy_demo_namespace_owned "${td}/oc-legacy" missing cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "1" "missing or unannotated legacy namespace is not ours"
-legacy_demo_namespace_owned "${td}/oc-legacy" error cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "1" "API error counts as not ours"
 
 # flush_valkey: FLUSHALL via exec, password via stdin
 : >"${td}/oc-args.log"; : >"${td}/oc-stdin.log"
@@ -1589,6 +1578,62 @@ chmod +x "${kr}/curl"
 krfail="$(PATH="${kr}:${PATH}" RHBK_INSECURE_TLS=1 delete_keycloak_realm "${kr}/oc" keycloak kubernetes 2>&1)" && krf_rc=0 || krf_rc=$?
 assert_eq "$krf_rc" "1" "token failure fails the reset"
 assert_contains "$krfail" "could not obtain a Keycloak admin token" "token failure message is explicit"
+# An unreachable Route (curl exit 6) must reach that error under the demo's
+# errexit + pipefail, not end the reset without a message.
+cat >"${kr}/curl" <<'EOF'
+#!/bin/bash
+exit 6
+EOF
+chmod +x "${kr}/curl"
+krdns="$(PATH="${kr}:${PATH}" RHBK_INSECURE_TLS=1 bash -euo pipefail -c \
+  'source "$1"; delete_keycloak_realm "$2" keycloak kubernetes' _ \
+  "${ROOT}/scripts/lib/demo-preprod.bash" "${kr}/oc" 2>&1)" && krdns_rc=0 || krdns_rc=$?
+assert_eq "$krdns_rc" "1" "unreachable Admin API fails the reset"
+assert_contains "$krdns" "could not obtain a Keycloak admin token" "unreachable Admin API reports the token failure"
+# KEYCLOAK_ADMIN_VIA=port-forward: Admin API through keycloak-service over the
+# kube API; no Route lookup and no router CA.
+cat >"${kr}/oc" <<EOF
+#!/bin/bash
+echo "\$*" >>"${kr}/oc-pf.log"
+case "\$*" in
+  *keycloak-initial-admin*username*) printf 'kcadmin' | base64 ;;
+  *keycloak-initial-admin*password*) printf 'kcpass77' | base64 ;;
+  *route*) echo "unexpected route lookup" >&2; exit 1 ;;
+  *port-forward*) touch "${kr}/pf-up"; exec sleep 30 ;;
+  *) : ;;
+esac
+exit 0
+EOF
+chmod +x "${kr}/oc"
+: >"${kr}/curl.log"
+cat >"${kr}/curl" <<EOF
+#!/bin/bash
+echo "CURL: \$*" >>"${kr}/curl.log"
+if [[ "\${@: -1}" == "http://127.0.0.1:18099/" ]]; then [[ -f "${kr}/pf-up" ]]; exit \$?; fi
+if [[ "\$*" == *"/token"* ]]; then echo '{"access_token":"tok-abc"}'; elif [[ "\$*" == *"-X DELETE"* ]]; then echo 204; fi
+exit 0
+EOF
+chmod +x "${kr}/curl"
+krpf="$(PATH="${kr}:${PATH}" KEYCLOAK_ADMIN_VIA=port-forward KEYCLOAK_ADMIN_LOCAL_PORT=18099 bash -euo pipefail -c \
+  'source "$1"; delete_keycloak_realm "$2" keycloak kubernetes' _ \
+  "${ROOT}/scripts/lib/demo-preprod.bash" "${kr}/oc" 2>&1)" && krpf_rc=0 || krpf_rc=$?
+assert_eq "$krpf_rc" "0" "port-forward realm deletion succeeds"
+assert_contains "$krpf" "realm 'kubernetes' deleted" "port-forward deletion reports success"
+krpf_curl="$(cat "${kr}/curl.log")"
+assert_contains "$krpf_curl" "http://127.0.0.1:18099/admin/realms/kubernetes" "DELETE goes through the port-forward"
+assert_not_contains "$krpf_curl" "https://" "port-forward path does not use the Route"
+assert_contains "$(cat "${kr}/oc-pf.log")" "port-forward svc/keycloak-service 18099:8080" "port-forward targets keycloak-service"
+assert_not_contains "$(cat "${kr}/oc-pf.log")" "route" "no Route lookup with port-forward"
+# Something else already answers on the local port: no credentials go there.
+touch "${kr}/pf-up"; : >"${kr}/curl.log"; : >"${kr}/oc-pf.log"
+krbusy="$(PATH="${kr}:${PATH}" KEYCLOAK_ADMIN_VIA=port-forward KEYCLOAK_ADMIN_LOCAL_PORT=18099 bash -euo pipefail -c \
+  'source "$1"; delete_keycloak_realm "$2" keycloak kubernetes' _ \
+  "${ROOT}/scripts/lib/demo-preprod.bash" "${kr}/oc" 2>&1)" && krbusy_rc=0 || krbusy_rc=$?
+assert_eq "$krbusy_rc" "1" "busy local port fails the realm deletion"
+assert_contains "$krbusy" "127.0.0.1:18099 is already in use" "busy port is named"
+assert_not_contains "$(cat "${kr}/curl.log")" "/token" "no admin credentials sent to a foreign listener"
+assert_not_contains "$(cat "${kr}/oc-pf.log")" "port-forward" "no port-forward started on a busy port"
+rm -f "${kr}/pf-up"
 
 # A missing admin secret or route still removes the importer CR. If Keycloak is
 # Ready, reset must stop rather than claim the realm was deleted; if it is not
@@ -1650,6 +1695,13 @@ assert_contains "$demo_src" 'scripts/deploy-dev.sh" "$NAMESPACE"' "local source 
 assert_not_contains "$demo_src" "kafka_ready" "the demo no longer waits for a Kafka cluster"
 assert_not_contains "$demo_src" "need_ns \"\$KAFKA_NAMESPACE\"" "the demo no longer creates the Kafka namespace"
 assert_not_contains "$demo_src" "delete_demo_kafka_topics" "reset no longer deletes Kafka topics"
+assert_not_contains "$demo_src" "KAFKA_NAMESPACE" "the demo has no Kafka namespace setting"
+assert_not_contains "$demo_src" "SINGLE_NODE" "the demo has no Kafka-era sizing profile"
+assert_not_contains "$(cat "${ROOT}/scripts/lib/demo-preprod.bash")" "legacy_demo_namespace_owned" "the library has no legacy Kafka namespace check"
+assert_not_contains "$demo_src" "fix_keycloak_hostname_v2" "deploy-rhbk.sh emits Hostname v2 URLs, so the demo needs no patcher"
+rhbk_src="$(cat "${ROOT}/scripts/deploy-rhbk.sh")"
+assert_contains "$rhbk_src" 'hostname: https://$KEYCLOAK_HOSTNAME' "Keycloak hostname is a full URL (RHBK 26 Hostname v2)"
+assert_contains "$rhbk_src" 'admin: https://$KEYCLOAK_HOSTNAME' "Keycloak admin hostname is a full URL (RHBK 26 Hostname v2)"
 assert_contains "$demo_src" "keycloakrealmimport kubernetes-realm" "keycloak_ready requires the realm import after a reset"
 assert_contains "$demo_src" 'name: "${ns}"' "new namespace manifest emits name as a YAML string"
 # Uninstall dispatches before discovery and the architecture gate (review #5)
@@ -1730,6 +1782,157 @@ db3="$(recreate_demo_databases "${td2}/oc-foreign3" cost-byoi cost-byoi-infra 2>
 assert_eq "$db3_rc" "1" "credentials present + foreign postgres refuses the wipe"
 assert_contains "$db3" "not demo-owned" "refusal names the ownership mismatch"
 rm -rf "$td2"
+
+# --- Keycloak principal sync: CR wiring and the one-off run --------------------
+ksdir="$(mktemp -d)"
+# Stub oc: a Secret and a CronJob exist when their marker files do; a created
+# Job reports the condition in ${ksdir}/job-state (empty = still running).
+cat >"${ksdir}/oc" <<EOF
+#!/bin/bash
+args="\$*"
+case "\$args" in
+  *"get secret "*) [[ -f "${ksdir}/has-secret" ]]; exit \$? ;;
+  *"get cronjob "*) [[ -f "${ksdir}/has-cronjob" ]]; exit \$? ;;
+  *"keycloakSync.enabled"*) [[ -f "${ksdir}/cmsc-read-fails" ]] && { echo "connection refused" >&2; exit 1; }
+    cat "${ksdir}/enabled" 2>/dev/null || echo true; exit 0 ;;
+  *"create job "*) echo "\$args" >>"${ksdir}/created"; exit 0 ;;
+  *"get job "*) cat "${ksdir}/job-state" 2>/dev/null; exit 0 ;;
+  *" logs "*) echo "sync log line"; exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "${ksdir}/oc"
+cat >"${ksdir}/cr.yaml" <<'EOF'
+spec:
+  rbac:
+    api:
+      replicas: 1
+  ui:
+    enabled: true
+EOF
+cp "${ksdir}/cr.yaml" "${ksdir}/cr.orig"
+
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.yaml" cost-demo)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "0" "missing sync Secret is not an error"
+assert_contains "$ks_out" "skipped: no Secret cost-demo/keycloak-client-secret-rbac-sync" "skip names the Secret"
+assert_eq "$(cat "${ksdir}/cr.yaml")" "$(cat "${ksdir}/cr.orig")" "CR unchanged without the Secret"
+
+touch "${ksdir}/has-secret"
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.yaml" cost-demo)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "0" "sync enabled when the Secret exists"
+assert_eq "$ks_out" "enabled (keycloak-client-secret-rbac-sync)" "reports the enabled Secret"
+expected_cr="$(cat <<'EOF'
+spec:
+  rbac:
+    keycloakSync:
+      enabled: true
+      clientId: "rbac-keycloak-sync"
+      clientSecretRef:
+        name: keycloak-client-secret-rbac-sync
+        key: CLIENT_SECRET
+    api:
+      replicas: 1
+  ui:
+    enabled: true
+EOF
+)"
+assert_eq "$(cat "${ksdir}/cr.yaml")" "$expected_cr" "keycloakSync block lands under spec.rbac; siblings kept"
+
+cp "${ksdir}/cr.yaml" "${ksdir}/cr.enabled"
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.yaml" cost-demo)"
+assert_contains "$ks_out" "skipped: the CR already configures" "second run is a no-op"
+assert_eq "$(cat "${ksdir}/cr.yaml")" "$(cat "${ksdir}/cr.enabled")" "no duplicate keycloakSync block"
+
+ks_out="$(add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.orig" cost-demo 'bad name;x' 2>&1)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "1" "invalid Secret name rejected"
+assert_contains "$ks_out" "invalid Secret name" "rejection names the problem"
+
+# The CronJob takes the client ID from the CR, so an RBAC_SYNC_CLIENT_ID
+# override (deploy-rhbk.sh provisions that client) must reach the CR too.
+cp "${ksdir}/cr.orig" "${ksdir}/cr.client"
+ks_out="$(RBAC_SYNC_CLIENT_ID=demo-sync add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.client" cost-demo)"
+assert_contains "$(cat "${ksdir}/cr.client")" 'clientId: "demo-sync"' "RBAC_SYNC_CLIENT_ID override lands in the CR"
+ks_out="$(RBAC_SYNC_CLIENT_ID='bad id;x' add_keycloak_sync "${ksdir}/oc" "${ksdir}/cr.orig" cost-demo 2>&1)" && ks_rc=0 || ks_rc=$?
+assert_eq "$ks_rc" "1" "invalid sync client ID rejected"
+assert_contains "$ks_out" "invalid Keycloak sync client ID" "client ID rejection names the problem"
+
+echo false >"${ksdir}/enabled"
+run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "0" "sync not enabled is not an error"
+assert_contains "$run_out" "skipped: spec.rbac.keycloakSync is not enabled on cost-demo/cost-management" "skip names the CR"
+assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no Job created while the sync is not enabled"
+
+# A failed CMSC read is an error, not a disabled sync.
+touch "${ksdir}/cmsc-read-fails"
+run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 2>&1)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "1" "failed CMSC read fails the sync step"
+assert_contains "$run_out" "cannot read spec.rbac.keycloakSync.enabled" "read failure is named"
+assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no Job created after a failed CMSC read"
+rm -f "${ksdir}/cmsc-read-fails"
+
+# Disabled moments ago: the operator has not deleted the CronJob yet.
+touch "${ksdir}/has-cronjob"
+run_out="$(run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "0" "disabled sync with a leftover CronJob is skipped"
+assert_eq "$(cat "${ksdir}/created" 2>/dev/null)" "" "no manual Job for a disabled sync with a leftover CronJob"
+
+echo true >"${ksdir}/enabled"
+echo "Complete" >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 5)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "0" "completed sync Job succeeds"
+assert_contains "$run_out" "completed (cost-management-rbac-keycloak-sync-demo-" "reports the Job"
+assert_contains "$(cat "${ksdir}/created")" "--from=cronjob/cost-management-rbac-keycloak-sync" "Job created from the CronJob"
+
+echo "SuccessCriteriaMet Failed" >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 5 2>&1)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "1" "failed sync Job fails the run"
+assert_contains "$run_out" "failed" "failure is reported"
+assert_contains "$run_out" "sync log line" "failure shows the Job log"
+
+: >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo cost-management 1 2>&1)" && run_rc=0 || run_rc=$?
+assert_eq "$run_rc" "1" "unfinished sync Job times out"
+assert_contains "$run_out" "did not finish within 1s" "timeout is reported"
+
+# wait_for_cmsc_settled: polls until Available=True and Progressing=False
+settle_dir="$(mktemp -d)"
+cat >"${settle_dir}/oc" <<'EOF'
+#!/bin/bash
+# Each line of states is "Available Progressing"; one line per poll, the last repeats.
+dir="$(dirname "$0")"
+n="$(cat "${dir}/n" 2>/dev/null || echo 0)"
+line="$(sed -n "$((n + 1))p" "${dir}/states")"
+[[ -n "$line" ]] || line="$(tail -1 "${dir}/states")"
+case "$*" in
+  *'type=="Available"'*) echo -n "${line%% *}" ;;
+  *'type=="Progressing"'*) echo -n "${line##* }"; echo $((n + 1)) >"${dir}/n" ;;
+esac
+EOF
+chmod +x "${settle_dir}/oc"
+printf 'False True\nTrue True\nTrue False\n' >"${settle_dir}/states"
+settle_out="$(DEMO_SETTLE_POLL_SECONDS=0 wait_for_cmsc_settled "${settle_dir}/oc" cost-demo cost-management 30 2>&1)" && settle_rc=0 || settle_rc=$?
+assert_eq "$settle_rc" "0" "settle wait succeeds once Available=True and Progressing=False"
+assert_eq "$(cat "${settle_dir}/n")" "3" "settle wait polls until the third state"
+assert_contains "$settle_out" "Available=True, Progressing=True" "settle wait reports the unsettled state"
+assert_not_contains "$settle_out" "warning" "no warning when the CMSC settles"
+rm -f "${settle_dir}/n"; printf 'True True\n' >"${settle_dir}/states"
+settle_out="$(DEMO_SETTLE_POLL_SECONDS=0 wait_for_cmsc_settled "${settle_dir}/oc" cost-demo cost-management 0 2>&1)" && settle_rc=0 || settle_rc=$?
+assert_eq "$settle_rc" "0" "settle timeout leaves the verdict to verify_conditions"
+assert_contains "$settle_out" "not settled after 0s (Available=True, Progressing=True); verifying anyway" "settle timeout is reported"
+rm -rf "$settle_dir"
+demo_src_settle="$(cat "${ROOT}/scripts/demo-preprod.sh")"
+assert_eq "$(grep -c 'wait_for_cmsc_settled "$KUBECTL" "$NAMESPACE" "$CR_NAME"' <<<"$demo_src_settle")" "2" "both verification paths wait for the CMSC to settle"
+assert_eq "$(grep -B1 'verify_conditions "$KUBECTL" "$NAMESPACE" "$CR_NAME" ||' <<<"$demo_src_settle" | grep -c wait_for_cmsc_settled)" "2" "the settle wait runs right before each verification"
+
+long_name="cr-name-that-is-long-enough-to-overflow-a-dns-label"
+: >"${ksdir}/created"; echo "Complete" >"${ksdir}/job-state"
+run_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${ksdir}/oc" cost-demo "$long_name" 5)"
+job_name="${run_out#completed (}"; job_name="${job_name%)}"
+if (( ${#job_name} > 63 )); then
+  echo "FAIL: sync Job name exceeds 63 characters: ${job_name}" >&2
+  fail=1
+fi
+rm -rf "${ksdir}"
 
 
 # --- reporting client: listed in the rendered CR when the CRD supports it ---
@@ -1832,6 +2035,76 @@ live 'evil"; x' 1234567 7890123 1 >/dev/null 2>&1 || live_bad_rc=$?
 assert_eq "$live_bad_rc" "1" "applied CR: client ID outside the CRD pattern is rejected"
 assert_eq "$(patches)" "0" "skipped and rejected cases send no patch"
 rm -rf "$tdlive"
+
+# --- Keycloak principal sync on an applied CR (completing a --source=manual install) ---
+lsdir="$(mktemp -d)"
+cat >"${lsdir}/oc" <<EOF
+#!/bin/bash
+args="\$*"
+echo "\$args" >>"${lsdir}/calls"
+case "\$args" in
+  *"get secret "*) [[ -f "${lsdir}/has-secret" ]]; exit \$? ;;
+  *"keycloakSync.enabled"*) cat "${lsdir}/enabled" 2>/dev/null; exit 0 ;;
+  *"get cmsc "*) cat "${lsdir}/current" 2>/dev/null; exit 0 ;;
+  *"patch cmsc "*) exit 0 ;;
+  *"get cronjob "*)
+    n=\$(( \$(cat "${lsdir}/cron-polls" 2>/dev/null || echo 0) + 1 )); echo \$n >"${lsdir}/cron-polls"
+    [[ -f "${lsdir}/cron-after" ]] && (( n > \$(cat "${lsdir}/cron-after") )); exit \$? ;;
+  *"create job "*) exit 0 ;;
+  *"get job "*) echo Complete; exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "${lsdir}/oc"
+lsync() { ensure_live_keycloak_sync "${lsdir}/oc" cost-demo cost-management "$@"; }
+lpatches() { grep -c "patch cmsc" "${lsdir}/calls" 2>/dev/null || true; }
+
+: >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: no Secret cost-demo/keycloak-client-secret-rbac-sync" "applied CR: no sync Secret, no change"
+assert_eq "$(lpatches)" "0" "applied CR: no patch without the Secret"
+
+touch "${lsdir}/has-secret"; : >"${lsdir}/calls"
+assert_eq "$(lsync)" "enabled (keycloak-client-secret-rbac-sync)" "applied CR: sync enabled"
+ls_patch="$(grep "patch cmsc" "${lsdir}/calls")"
+assert_contains "$ls_patch" "-n cost-demo patch cmsc cost-management --type=merge -p" "applied CR: merge patch"
+assert_eq "$(sed -n 's/.* -p //p' <<<"$ls_patch" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" \
+  '{"spec": {"rbac": {"keycloakSync": {"clientId": "rbac-keycloak-sync", "clientSecretRef": {"key": "CLIENT_SECRET", "name": "keycloak-client-secret-rbac-sync"}, "enabled": true}}}}' \
+  "applied CR: patch enables keycloakSync with the Secret"
+
+printf '{"enabled":false}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: the CR already configures spec.rbac.keycloakSync" "applied CR: existing keycloakSync left alone"
+assert_eq "$(lpatches)" "0" "applied CR: no patch when keycloakSync is configured"
+# The operator's finalizer update leaves a placeholder (empty clientSecretRef
+# plus CRD defaults); that is not configuration, so the sync is still enabled.
+printf '{"clientId":"rbac-keycloak-sync","clientSecretRef":{"key":"","name":""},"pruneOrphans":true,"schedule":"*/15 * * * *"}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_eq "$(lsync)" "enabled (keycloak-client-secret-rbac-sync)" "applied CR: reconciled placeholder still gets the sync"
+assert_eq "$(lpatches)" "1" "applied CR: placeholder is patched"
+printf '{"enabled":true,"clientSecretRef":{"key":"CLIENT_SECRET","name":"my-sync"}}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: the CR already configures" "applied CR: enabled sync left alone"
+printf '{"clientSecretRef":{"key":"CLIENT_SECRET","name":"my-sync"}}' >"${lsdir}/current"; : >"${lsdir}/calls"
+assert_contains "$(lsync)" "skipped: the CR already configures" "applied CR: a named Secret counts as configuration"
+assert_eq "$(lpatches)" "0" "applied CR: no patch for a named Secret"
+rm -f "${lsdir}/current"
+ls_rc=0; lsync 'bad name;x' >/dev/null 2>&1 || ls_rc=$?
+assert_eq "$ls_rc" "1" "applied CR: invalid Secret name rejected"
+: >"${lsdir}/calls"
+RBAC_SYNC_CLIENT_ID=demo-sync lsync >/dev/null
+assert_contains "$(grep "patch cmsc" "${lsdir}/calls")" '"clientId": "demo-sync"' "applied CR: RBAC_SYNC_CLIENT_ID override reaches the patch"
+
+# run_keycloak_sync_once waits for the CronJob once the CR enables the sync
+echo true >"${lsdir}/enabled"; echo 2 >"${lsdir}/cron-after"; rm -f "${lsdir}/cron-polls"
+ls_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${lsdir}/oc" cost-demo cost-management 30 2>&1)" && ls_rc=0 || ls_rc=$?
+assert_eq "$ls_rc" "0" "sync enabled on the CR: waits for the CronJob, then runs"
+assert_contains "$ls_out" "completed (cost-management-rbac-keycloak-sync-demo-" "sync Job runs once the CronJob appears"
+rm -f "${lsdir}/cron-after" "${lsdir}/cron-polls"
+ls_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${lsdir}/oc" cost-demo cost-management 0 2>&1)" && ls_rc=0 || ls_rc=$?
+assert_eq "$ls_rc" "1" "sync enabled but no CronJob: times out"
+assert_contains "$ls_out" "did not appear within 0s" "CronJob timeout is reported"
+rm -f "${lsdir}/enabled"
+ls_out="$(DEMO_SYNC_POLL_SECONDS=0 run_keycloak_sync_once "${lsdir}/oc" cost-demo cost-management 30 2>&1)" && ls_rc=0 || ls_rc=$?
+assert_eq "$ls_rc" "0" "sync disabled: still skipped"
+assert_contains "$ls_out" "skipped: spec.rbac.keycloakSync is not enabled" "sync disabled: skip names the CR"
+rm -rf "$lsdir"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "demo-preprod tests FAILED" >&2

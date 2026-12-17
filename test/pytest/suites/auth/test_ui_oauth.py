@@ -176,7 +176,7 @@ class TestOrgAdminRealmRole:
     """Verify that Keycloak assigns the org-admin realm role correctly.
 
     The org-admin role controls is_org_admin in the X-Rh-Identity header.
-    Admin users (orgAdmin: true in values.yaml) must have it; non-admin
+    Admin users (orgAdmin: true in the realm users file) must have it; non-admin
     users (orgAdmin: false) must not.
     """
 

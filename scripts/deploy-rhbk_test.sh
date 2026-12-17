@@ -10,6 +10,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Stub curl is expected to fail; keep retry warnings off the test-scripts log.
 export LOG_LEVEL=ERROR
+original_path="$PATH"
 # shellcheck disable=SC1091
 source "${ROOT}/scripts/deploy-rhbk.sh"
 
@@ -448,8 +449,60 @@ set_ui_client "+"
 assert_eq "$(ui_rc cost-management-ui "")" "0" "no UI URL: step is skipped"
 assert_eq "$(puts)$(logout_uris)" "0+" "no UI URL: client unchanged"
 
+# --- mirror_secret copies only name, type and data ---
+mdir="$(mktemp -d "${TMPDIR:-/tmp}/mirror-secret-test.XXXXXX")"
+cat >"${mdir}/oc" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "get secret sync-secret -n keycloak -o json")
+    echo '{"apiVersion":"v1","kind":"Secret","type":"Opaque","data":{"CLIENT_SECRET":"czM="},"metadata":{"name":"sync-secret","namespace":"keycloak","resourceVersion":"42","uid":"u-1","labels":{"a":"b"}}}' ;;
+  "apply -n cost-demo -f -") cat >"${mdir}/applied" ;;
+  *) echo "unexpected oc \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "${mdir}/oc"
+PATH="${mdir}:${original_path}"
+mirror_rc=0; mirror_secret sync-secret keycloak cost-demo || mirror_rc=$?
+assert_eq "$mirror_rc" "0" "mirror_secret applies the copy"
+assert_eq "$(jq -cS . "${mdir}/applied")" \
+  '{"apiVersion":"v1","data":{"CLIENT_SECRET":"czM="},"kind":"Secret","metadata":{"name":"sync-secret","namespace":"cost-demo"},"type":"Opaque"}' \
+  "mirror_secret drops resourceVersion, uid and the source namespace"
+mirror_rc=0; mirror_secret missing keycloak cost-demo 2>/dev/null || mirror_rc=$?
+assert_eq "$mirror_rc" "1" "mirror_secret fails when the source Secret cannot be read"
+PATH="$original_path"
+rm -rf "$mdir"
+
+# --- normalize_keycloak_hostnames rewrites bare hostnames of an existing CR ---
+ndir="$(mktemp -d "${TMPDIR:-/tmp}/kc-hostname-test.XXXXXX")"
+cat >"${ndir}/oc" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"jsonpath={.spec.hostname.hostname}"*) cat "${ndir}/hostname" ;;
+  *"jsonpath={.spec.hostname.admin}"*) cat "${ndir}/admin" ;;
+  patch*|delete*) echo "\$*" >>"${ndir}/calls" ;;
+  *) echo "unexpected oc \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "${ndir}/oc"
+set_kc_hostnames() { printf '%s' "$1" >"${ndir}/hostname"; printf '%s' "$2" >"${ndir}/admin"; : >"${ndir}/calls"; }
+normalize_calls() {
+  ( PATH="${ndir}:${original_path}" NAMESPACE=keycloak normalize_keycloak_hostnames ) >/dev/null 2>&1
+  cat "${ndir}/calls"
+}
+set_kc_hostnames kc.example kc.example
+assert_eq "$(normalize_calls)" 'patch keycloak keycloak -n keycloak --type merge -p {"spec":{"hostname":{"hostname":"https://kc.example","admin":"https://kc.example"}}}
+delete pod keycloak-0 -n keycloak --ignore-not-found --wait=false' "bare hostnames: both rewritten, keycloak-0 restarted"
+set_kc_hostnames https://kc.example https://kc.example
+assert_eq "$(normalize_calls)" "" "URLs already: CR left alone"
+set_kc_hostnames https://kc.example kc.example
+assert_eq "$(normalize_calls | head -1)" 'patch keycloak keycloak -n keycloak --type merge -p {"spec":{"hostname":{"admin":"https://kc.example"}}}' "only the bare field is rewritten"
+set_kc_hostnames https://kc.example ""
+assert_eq "$(normalize_calls)" "" "unset admin: not added"
+rm -rf "$ndir"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2
   exit 1
 fi
+PATH="$original_path" python3 "${ROOT}/scripts/deploy-rhbk-sync_test.py"
 echo "deploy-rhbk_test: ok"

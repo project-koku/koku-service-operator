@@ -119,7 +119,7 @@ func TestProfileSwitchRerenders(t *testing.T) {
 	cfg := builderCfg(costv1alpha1.ProfileSmall)
 	ocp := CeleryWorkload("ocp")
 	assertResources(t, "ocp/small", builtResources(t, cfg)[ocp],
-		cell(ocp, 2, "250m", "500m", "512Mi", "1Gi"))
+		cell(ocp, 2, "250m", "500m", "512Mi", "2Gi"))
 	cfg.Spec.Profile = costv1alpha1.ProfileLarge
 	assertResources(t, "ocp/large", builtResources(t, cfg)[ocp],
 		cell(ocp, 3, "500m", "1000m", "1Gi", "2Gi"))

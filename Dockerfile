@@ -52,10 +52,8 @@ ENV CGO_ENABLED=0 \
 ARG TARGETOS
 ARG TARGETARCH
 ARG RBAC_MINI_REPO=https://github.com/project-koku/rbac-mini
-# rbac-mini main after PR #24 (squash-merged): service-account group
-# membership (PR #23), upstream membership parity, and principal type matching
-# the identity type.
-ARG RBAC_MINI_REF=929780777d5b54a71eb605d27e42aadfaf0cdf59
+# Pin the same rbac-mini revision for the API, bootstrap and Keycloak sync.
+ARG RBAC_MINI_REF=19650f9a5ca8b1a79b00872a78cb563b46bbfe21
 
 # Makefile always creates rbac-mini-src/ (local tree or .gitkeep placeholder).
 # Local tree has go.mod → build that. Otherwise fetch only the pinned commit

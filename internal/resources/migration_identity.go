@@ -35,6 +35,14 @@ type migrationContainerInput struct {
 // scheduling, retention, logging and cache tuning. Changing them must not stop
 // every application writer for a no-op migration. Anything not listed still
 // identifies the execution, so unknown or new inputs conservatively rerun.
+//
+// The database host and port are deliberately NOT listed: they identify which
+// database the migration runs against, so pointing the CR at another reachable
+// database replays the migrations (COST-7693, COST-8548). The operator does not
+// plan that replay for an unreachable or mistyped endpoint; that reachability
+// gate lives in the upgrade planner (databaseEndpointHeld in
+// internal/controller/upgrade_lifecycle.go, docs/design/application-upgrades.md
+// "Migration identity"), not here.
 var migrationRuntimeOnlyEnv = map[string]bool{
 	"S3_ENDPOINT": true, "S3_REGION": true, "S3_ACCESS_KEY": true, "S3_SECRET": true,
 	"REQUESTED_BUCKET":  true,
@@ -47,7 +55,8 @@ var migrationRuntimeOnlyEnv = map[string]bool{
 	"SCHEDULE_REPORT_CHECKS": true, "REPORT_DOWNLOAD_SCHEDULE": true, "RETAIN_NUM_MONTHS": true,
 	"POLLING_TIMER": true, "INITIAL_INGEST_NUM_MONTHS": true, "INITIAL_INGEST_OVERRIDE": true,
 	"NOTIFICATION_CHECK_TIME": true, "CELERY_RESULT_EXPIRES": true, "CURRENCY_URL": true,
-	"GUNICORN_LOG_LEVEL": true, "DJANGO_LOG_LEVEL": true, "DJANGO_LOG_FORMATTER": true,
+	"KOKU_DEFAULT_CURRENCY": true,
+	"GUNICORN_LOG_LEVEL":    true, "DJANGO_LOG_LEVEL": true, "DJANGO_LOG_FORMATTER": true,
 	"DJANGO_LOG_HANDLERS": true, "KOKU_LOG_LEVEL": true, "KOKU_ENABLE_SENTRY": true,
 	"CACHED_VIEWS_DISABLED": true, "CACHE_TIMEOUT": true, "TAG_ENABLED_LIMIT": true,
 	"PROMETHEUS_MULTIPROC_DIR": true,

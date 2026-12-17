@@ -79,15 +79,165 @@ Target shared configuration is applied after quiescence.
 Koku and RBAC migrate/seed Jobs run sequentially. The controller
 uses uncached safety reads, retains unfinished/failed Jobs, waits for surviving
 Pods, and foreground-deletes completed mismatched receipts with UID preconditions.
-Migration identity includes image, command, database/input references and seed
-revision. Runtime-only settings (object storage, cache, schedules, retention,
-logging) and helper-image changes do not invalidate successful migrations; they roll
-out without maintenance. Unknown environment inputs still count.
+Migration identity includes image, command, database endpoint (host and port) and
+bindings (name and credential references) / input references and seed revision.
+Runtime-only settings (object storage, cache, schedules, retention, logging) and
+helper-image changes do not invalidate successful migrations; they roll out without
+maintenance. Unknown environment inputs still count.
+
+### Migration identity
+
+The database host and port (`DATABASE_SERVICE_HOST/PORT` for Koku,
+`DATABASE_HOST/PORT` for RBAC) **are** migration inputs: they identify which database
+the migrations run against (COST-7693 design). Pointing the CR at a different database
+therefore replays the idempotent migrations there. A changed endpoint is handled by a
+**reachability gate** in the upgrade planner (`databaseEndpointHeld` in
+`internal/controller/upgrade_lifecycle.go`) that runs before any operation is planned
+and before any child write:
+
+| Requested endpoint | Result | Pinned by |
+|---|---|---|
+| Same as the installed revision's (host and effective port) | No probe, no gate; ordinary planning | `TestDatabaseProbeRunsOnlyWhenEndpointDiffersFromInstalled` |
+| Different and **unreachable** (mistyped, down) | **No operation is planned.** The ordinary stack pass reports `DatabaseReady=False`/`DatabaseUnreachable`, `Available=False`/`DependencyNotReady`, `Degraded=True`/`DependencyUnreachable`, stops before the migration gate and applies no workload, so `koku-api` keeps serving. The gate requeues. | `TestDatabaseEndpointChangeDoesNotPlanUpgrade`, `TestHeldDatabaseEndpointVerdictIsReplayedToValidation` |
+| Different and **reachable** (new empty database, restored snapshot, failover) | One quiesced migration is planned as for an image change: `Quiescing`, `SchemaUpToDate=False`/`MigrationPending`, applications drained, Jobs recreated against the **new** host, rollout, Ready. One brief drain is the accepted cost of schema correctness. | `TestReachableDatabaseEndpointChangePlansQuiescedMigration` |
+
+Restoring the original host after an unreachable edit returns straight to Ready with
+nothing dangling: the target identity equals the installed one again
+(`TestDatabaseEndpointChangeDoesNotPlanUpgrade`). A mistyped host that is later
+corrected to the real replacement plans the migration only once it is reachable
+(`TestMistypedDatabaseEndpointThenReachablePlansMigrationOnlyOnceReachable`).
+
+How the gate decides:
+
+- The installed endpoint is read from `status.upgrade.installed.spec` (the spec of the
+  last Ready revision, i.e. what the stack serves), not from the live migration Jobs, so
+  a deleted receipt is never mistaken for an endpoint change. An unreadable installed
+  spec fails open (the planner behaves as without the gate).
+- The probe is the validation stage's (`probeTCP`, `validationTimeout`, host and port
+  with the same 5432 default). Its verdict is replayed to validation for that pass, so a
+  flapping endpoint cannot pass a second probe and let the stack apply an unplanned
+  change.
+- An image change combined with an unreachable endpoint holds **everything** (images,
+  replicas) until the endpoint is reachable; both are then planned together
+  (`TestImageChangeWithUnreachableDatabaseEndpointHoldsUntilReachable`).
+- It does not touch a saved operation (`advanceFrozenUpgrade`, recovery, rollback), the
+  first-install and legacy-baseline paths (there is no installed endpoint to compare), or
+  a target rejected by `ValidateTransition` (rejected before the gate).
+
+**Not detected:** a database that is restored or recreated **at the same address** keeps
+the same identity, so nothing is replayed. Use the procedure below for that case.
+
+Consequence: a database restored from an older snapshot **at the same address** is not
+re-migrated, and the recovery actions below cannot repair that state.
+`Retry` and `ResumePrevious` act only on an existing upgrade operation in
+`RecoveryRequired` or `RolledBack` that is named by `spec.upgrade.recovery.operationID`
+(`status.upgrade.operation.id`); a Ready CR has no operation, so they do nothing for
+it. For a **held** upgrade, `Retry` is not a guaranteed migration replay either:
+
+- An image-only `Retry` (no schema mutation recorded, unchanged migration identities,
+  completed matching receipts) goes straight to `RollingOut`: no writer stop and no
+  Job (`TestImageOnlyRecoveryRetrySkipsQuiesceAndMigration`).
+- Any other `Retry` drains the applications first (`Recovering` → `Quiescing` →
+  `Migrating`) but then recreates only failed, missing or changed Jobs; completed
+  matching receipts are kept
+  (`TestRetryAfterSchemaRiskDrainsButKeepsCompletedMatchingReceipts`).
+
+`ResumePrevious` attests an externally restored source. To force a replay after a
+snapshot restore, follow
+[Replaying migrations after a snapshot restore](#replaying-migrations-after-a-snapshot-restore-operator-assisted) — the
+Ready-CR procedure when no operation is active, or its held-operation branch (an
+operation-bound `Retry`) when one is.
+
 Mounted migration input changes require a script/seed revision.
 If a replacement operator changes those execution inputs during a saved
 operation, execution stops before target ConfigMaps or Jobs are changed. The
 operation enters rollback/recovery; an explicit Retry creates a new plan using
 the replacement operator's inputs.
+
+### Replaying migrations after a snapshot restore (operator-assisted)
+
+The restore itself, and verifying that the restored database is consistent, are the
+administrator's responsibility and happen **outside** the operator; the operator only
+replays the idempotent migrations once a migration Job is missing. The applications are
+down for the whole sequence. This is operator-assisted maintenance, not a substitute
+for an application backup. The order matters: until a replay is planned and quiesced the
+applications keep serving (a `RolledBack` operation serves the source), so stop the
+writers **before** the restore.
+
+The steps below apply as written only when **no upgrade operation is active**
+(`status.upgrade.operation` is empty, a Ready CR). For a held operation
+(`RecoveryRequired` or `RolledBack`) see [the held-operation branch](#held-operation-branch).
+
+1. **Pause** reconciliation. While paused the operator writes no child resource and
+   does not revert manual edits:
+   `oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause=true`
+2. **Wait for a fresh `Paused=True`.** The annotation is only read at the start of a
+   pass, and a pass already running can still apply normal replicas after your manual
+   drain, even during the restore. `oc wait` reads the *stored* status, so it cannot tell
+   a stale `Paused=True` from an earlier pause (the controller clears it in memory at the
+   start of a resumed pass and persists that only when the pass ends) from a new one.
+   If the CR was paused before and `status.conditions` still shows `Paused=True`, first
+   remove the annotation and wait for the resumed pass to finish, then pause again:
+
+   ```sh
+   oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause-
+   oc wait --for=condition=Paused=False cmsc/<name> -n <ns> --timeout=120s
+   oc annotate cmsc <name> -n <ns> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause=true
+   ```
+
+   (Run the `Paused=False` wait only when `Paused=True` is already stored; if the
+   condition is absent it would time out.) Then wait for the new `Paused=True`:
+   `oc wait --for=condition=Paused cmsc/<name> -n <ns> --timeout=120s`. With
+   `Paused=False` or no condition beforehand, a `True` can only come from a pause pass,
+   and the controller runs one worker per operator (`MaxConcurrentReconciles` is not
+   overridden, so controller-runtime's default of 1 applies), so that pass started after
+   the annotation and after any earlier pass finished.
+3. **Stop the writers by hand.** Scale every operator-managed application Deployment to
+   zero and suspend every operator-managed CronJob, then wait until no application Pod or
+   CronJob-created Job is running:
+
+   ```sh
+   oc -n <ns> scale deploy -l app.kubernetes.io/instance=<name> --replicas=0
+   oc -n <ns> get cronjob -l app.kubernetes.io/instance=<name> -o name \
+     | xargs -r -I{} oc -n <ns> patch {} --type merge -p '{"spec":{"suspend":true}}'
+   ```
+
+4. **Restore the database** and verify it (outside the operator).
+5. **Delete the completed migration Job(s)**: `<name>-koku-migrate` and
+   `<name>-rbac-migrate`.
+6. **Resume** by removing the pause annotation.
+
+On resume the first pass only plans the replay (`SchemaUpToDate=False`,
+`MigrationPending`) and writes no child resource, so nothing scales the applications
+back up or touches the restored schema first. The Job is then recreated while the
+applications are still at zero, and the rollout restores replicas and schedules. This
+is controller behavior, pinned by `TestPausedRestoreResumePlansQuiescedReplayBeforeAnyChildWrite`
+(`internal/controller/upgrade_lifecycle_test.go`), which also asserts `Paused=True`
+while paused. Without the pause, deleting a Job on a serving stack gives the same
+quiesced replay (`TestDeletedMigrationReceiptPlansQuiescedReplay`), but the applications
+keep writing until it is planned, so it does not replace stopping the writers before a
+restore.
+
+#### Held-operation branch
+
+With an active operation, `reconcile()` routes to the upgrade state machine, so deleting
+the completed Jobs and resuming does **not** replay anything: the operation stays held.
+Do not use the receipt-deletion shortcut alone. Follow steps 1–5 above (pause, wait for
+a fresh `Paused=True`, stop writers, restore, delete `<name>-koku-migrate` and
+`<name>-rbac-migrate`), then submit an operation-bound `Retry` and resume:
+
+```sh
+oc -n <ns> patch cmsc <name> --type merge -p \
+  '{"spec":{"upgrade":{"recovery":{"operationID":"<status.upgrade.operation.id>","requestID":"<fresh-id>","action":"Retry"}}}}'
+oc -n <ns> annotate cmsc <name> costmanagementserviceconfigs.service.costmanagement.openshift.io/pause-
+```
+
+The request is processed when reconciliation resumes. Because the receipts are missing,
+the `Retry` is not image-only: it passes `Recovering` → `Quiescing` → `Migrating`, the
+Jobs are recreated, and the CR returns to Ready with no operation. Without deleting the
+receipts, the same `Retry` on an operation with no recorded schema mutation and
+unchanged migration identities is image-only and replays nothing. Both are pinned by
+`TestHeldOperationBoundRetryAfterReceiptDeletionReplaysMigration`.
 
 ## Automatic rollback and explicit recovery
 

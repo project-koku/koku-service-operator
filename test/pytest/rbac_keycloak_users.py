@@ -598,7 +598,7 @@ def ensure_password_grant_lab_users_with_org_admin(
         password=admin_password,
         org_id=org_id,
         account_number=account_number,
-        email=f"{admin_username}@cost-onprem-chart.test",
+        email=f"{admin_username}@koku-service-operator.test",
     )
     ensure_realm_user_with_password(
         keycloak_base_url=keycloak_base_url,
@@ -608,7 +608,7 @@ def ensure_password_grant_lab_users_with_org_admin(
         password=viewer_password,
         org_id=org_id,
         account_number=account_number,
-        email=f"{viewer_username}@cost-onprem-chart.test",
+        email=f"{viewer_username}@koku-service-operator.test",
     )
 
     admin_uid = _realm_user_id(base, realm, token, admin_username)

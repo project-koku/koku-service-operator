@@ -10,4 +10,5 @@ spec:
     sourceType: Catalog
     catalog:
       packageName: koku-service-operator
+      channels: [beta]
   # Do not set spec.config.inline.watchNamespace — empty means watch all.

@@ -545,7 +545,7 @@ metadata:
   name: rhbk-operator
   namespace: $NAMESPACE
 spec:
-  channel: stable-v22
+  channel: stable-v26
   installPlanApproval: Automatic
   name: rhbk-operator
   source: redhat-operators
@@ -741,8 +741,29 @@ EOF
 }
 
 # Function to deploy Keycloak instance
+# RHBK 26 (Hostname v2) needs full URLs in spec.hostname.hostname and .admin.
+# A CR created by an older version of this script has bare hostnames and
+# keycloak-0 crash-loops, so rewrite them and restart the pod. Values that are
+# already URLs are left alone.
+normalize_keycloak_hostnames() {
+    local h admin patch=()
+    h=$(oc get keycloak keycloak -n "$NAMESPACE" -o jsonpath='{.spec.hostname.hostname}' 2>/dev/null || true)
+    admin=$(oc get keycloak keycloak -n "$NAMESPACE" -o jsonpath='{.spec.hostname.admin}' 2>/dev/null || true)
+    case "$h" in ""|http://*|https://*) ;; *) patch+=("\"hostname\":\"https://$h\"") ;; esac
+    case "$admin" in ""|http://*|https://*) ;; *) patch+=("\"admin\":\"https://$admin\"") ;; esac
+    if [ ${#patch[@]} -eq 0 ]; then
+        return 0
+    fi
+    local IFS=,
+    echo_warning "Keycloak CR has bare hostnames; rewriting them to https:// URLs (RHBK Hostname v2)"
+    oc patch keycloak keycloak -n "$NAMESPACE" --type merge \
+        -p "{\"spec\":{\"hostname\":{${patch[*]}}}}"
+    oc delete pod keycloak-0 -n "$NAMESPACE" --ignore-not-found --wait=false
+    echo_success "✓ Keycloak hostnames updated; keycloak-0 restarted"
+}
+
 deploy_keycloak() {
-    echo_header "DEPLOYING KEYCLOAK INSTANCE (RHBK v22+)"
+    echo_header "DEPLOYING KEYCLOAK INSTANCE (RHBK stable-v26)"
 
     # Detect the OpenShift apps domain for the route hostname
     local CLUSTER_DOMAIN=$(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null)
@@ -757,6 +778,7 @@ deploy_keycloak() {
     # Check if Keycloak instance already exists
     if oc get keycloak keycloak -n "$NAMESPACE" >/dev/null 2>&1; then
         echo_warning "Keycloak instance 'keycloak' already exists"
+        normalize_keycloak_hostnames
     else
         echo_info "Creating Keycloak instance with v2alpha1 API..."
 
@@ -782,8 +804,11 @@ spec:
   http:
     httpEnabled: true
   hostname:
-    hostname: $KEYCLOAK_HOSTNAME
-    admin: $KEYCLOAK_HOSTNAME
+    # RHBK 26 (stable-v26) uses Hostname v2: admin must be a full URL, and a
+    # bare hostname makes keycloak-0 crash-loop ("Provided hostname-admin is
+    # not a valid URL").
+    hostname: https://$KEYCLOAK_HOSTNAME
+    admin: https://$KEYCLOAK_HOSTNAME
     strict: false
     strictBackchannel: false
   ingress:
@@ -1230,7 +1255,8 @@ fi)
         fullScopeAllowed: false
         protocol: openid-connect
         defaultClientScopes:
-          - openid
+          - roles
+          - kc-admin-api
         optionalClientScopes: []
       - clientId: $COST_MGMT_UI_CLIENT_ID
         name: "Cost Management UI"
@@ -1661,14 +1687,24 @@ extract_client_secret() {
     extract_single_client_secret "$RBAC_SYNC_CLIENT_ID" "keycloak-client-secret-rbac-sync" || echo_warning "Failed to extract RBAC sync client secret"
     if [ "$NAMESPACE" != "$COST_MGMT_NAMESPACE" ]; then
         echo_info "Mirroring RBAC sync secret to namespace '$COST_MGMT_NAMESPACE'..."
-        oc get secret keycloak-client-secret-rbac-sync -n "$NAMESPACE" -o yaml \
-            | sed "s/namespace: $NAMESPACE/namespace: $COST_MGMT_NAMESPACE/" \
-            | oc apply -n "$COST_MGMT_NAMESPACE" -f - >/dev/null 2>&1 \
+        mirror_secret keycloak-client-secret-rbac-sync "$NAMESPACE" "$COST_MGMT_NAMESPACE" \
             && echo_success "Mirrored secret to $COST_MGMT_NAMESPACE" \
             || echo_warning "Failed to mirror sync secret to $COST_MGMT_NAMESPACE"
     fi
 
     echo ""
+}
+
+# Copy Secret $1 from namespace $2 to namespace $3. Only the name, type and
+# data are copied: the source's resourceVersion and uid make oc apply fail
+# with a Conflict once the target exists, which left a rotated client secret
+# unmirrored.
+mirror_secret() {
+    local name="$1" src="$2" dst="$3" manifest
+    manifest="$(oc get secret "$name" -n "$src" -o json)" || return 1
+    jq --arg ns "$dst" \
+        '{apiVersion, kind, type, data, metadata: {name: .metadata.name, namespace: $ns}}' \
+        <<<"$manifest" | oc apply -n "$dst" -f - >/dev/null 2>&1
 }
 
 # Assign realm-management view-users role to the RBAC sync service account.
@@ -1775,11 +1811,51 @@ assign_sync_client_realm_roles() {
         -H "Content-Type: application/json" \
         -d "$ROLE_PAYLOAD")
 
-    if [ "$HTTP_CODE" = "204" ] || [ "$HTTP_CODE" = "200" ]; then
-        echo_success "✓ Assigned realm-management roles (${ROLES_NEEDED[*]}) to $SA_USERNAME"
-    else
-        echo_warning "Role assignment returned HTTP $HTTP_CODE (may already be assigned)"
+    if [ "$HTTP_CODE" != "204" ] && [ "$HTTP_CODE" != "200" ]; then
+        echo_error "Sync service-account role assignment returned HTTP $HTTP_CODE"
+        return 1
     fi
+
+    # With fullScopeAllowed=false, assigned roles must also be allowed by the
+    # client scope. Repair existing clients as well as new realm imports.
+    local SYNC_CLIENT_RESPONSE SYNC_CLIENT_UUID
+    SYNC_CLIENT_RESPONSE=$(safe_curl -X GET "$KEYCLOAK_URL/admin/realms/$REALM_NAME/clients?clientId=$RBAC_SYNC_CLIENT_ID" \
+        -H "Authorization: Bearer $ACCESS_TOKEN")
+    SYNC_CLIENT_UUID=$(safe_jq '.[0].id // empty' "$SYNC_CLIENT_RESPONSE")
+    if [ -z "$SYNC_CLIENT_UUID" ]; then
+        echo_error "Could not find RBAC sync client '$RBAC_SYNC_CLIENT_ID'"
+        return 1
+    fi
+
+    HTTP_CODE=$(safe_curl -o /dev/null -w "%{http_code}" -X POST \
+        "$KEYCLOAK_URL/admin/realms/$REALM_NAME/clients/$SYNC_CLIENT_UUID/scope-mappings/clients/$RM_CLIENT_UUID" \
+        -H "Authorization: Bearer $ACCESS_TOKEN" \
+        -H "Content-Type: application/json" -d "$ROLE_PAYLOAD")
+    if [ "$HTTP_CODE" != "204" ]; then
+        echo_error "Sync client role-scope assignment returned HTTP $HTTP_CODE"
+        return 1
+    fi
+
+    # roles emits the scoped role claims. Current Keycloak also requires the
+    # built-in kc-admin-api scope and its realm Admin API audience for reads.
+    local SCOPES_RESPONSE SCOPE_UUID scope_name
+    SCOPES_RESPONSE=$(safe_curl -X GET "$KEYCLOAK_URL/admin/realms/$REALM_NAME/client-scopes" \
+        -H "Authorization: Bearer $ACCESS_TOKEN")
+    for scope_name in roles kc-admin-api; do
+        SCOPE_UUID=$(safe_jq --arg name "$scope_name" '.[] | select(.name == $name) | .id' "$SCOPES_RESPONSE")
+        if [ -z "$SCOPE_UUID" ]; then
+            echo_error "Required Keycloak client scope '$scope_name' is missing; use the current RHBK stable-v26 channel"
+            return 1
+        fi
+        HTTP_CODE=$(safe_curl -o /dev/null -w "%{http_code}" -X PUT \
+            "$KEYCLOAK_URL/admin/realms/$REALM_NAME/clients/$SYNC_CLIENT_UUID/default-client-scopes/$SCOPE_UUID" \
+            -H "Authorization: Bearer $ACCESS_TOKEN")
+        if [ "$HTTP_CODE" != "204" ]; then
+            echo_error "Sync client scope '$scope_name' assignment returned HTTP $HTTP_CODE"
+            return 1
+        fi
+    done
+    echo_success "✓ Configured scoped read-only Keycloak Admin API access for $SA_USERNAME"
 }
 
 # Read realm users from values file (jwtAuth.realmUsers) or return default JSON
@@ -2383,7 +2459,7 @@ display_summary() {
     fi
 
     echo_info "Keycloak Deployment Information:"
-    echo_info "  Operator: Red Hat Build of Keycloak (RHBK) v22+"
+    echo_info "  Operator: Red Hat Build of Keycloak (RHBK) stable-v26"
     echo_info "  API Version: k8s.keycloak.org/v2alpha1"
     echo_info "  Namespace: $NAMESPACE"
     echo_info "  Keycloak URL: https://$hostname"
@@ -2515,7 +2591,7 @@ cleanup_deployment() {
 # Main execution function
 main() {
     echo_header "RED HAT BUILD OF KEYCLOAK (RHBK) DEPLOYMENT SCRIPT"
-    echo_info "This script will deploy RHBK v22+ with Cost Management integration"
+    echo_info "This script will deploy RHBK stable-v26 with Cost Management integration"
     echo_info "Using API version: k8s.keycloak.org/v2alpha1"
     echo_info ""
     echo_info "Configuration:"

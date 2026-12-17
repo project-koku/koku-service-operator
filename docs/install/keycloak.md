@@ -17,7 +17,7 @@ filter requires. Realm, clients, and JWT claims must match the CR.
 | `spec.auth.keycloak.issuerURL` | No | Token `iss` value. Must use `https://` when set. Set this to the public Route URL when RHBK issues tokens with that `iss` even if clients talk to the in-cluster Service. When empty, issuer is derived from `url` + realm |
 | `spec.auth.keycloak.realm` | No | Default `kubernetes` |
 | `spec.auth.keycloak.audiences` | No | Default `cost-management-operator`, `cost-management-ui` |
-| `spec.auth.keycloak.tls.caCertSecretName` | No | Secret with key `ca.crt` to verify Keycloak TLS (needed when `issuerURL` is a Route) |
+| `spec.auth.keycloak.tls.caCertSecretName` | No | Secret with key `ca.crt` for Keycloak certificates signed by a private CA |
 
 `url` is the JWKS fetch URL. `issuerURL` is the token `iss` Envoy validates.
 They are often different on OpenShift: HTTP Service for JWKS, HTTPS Route for
@@ -346,8 +346,10 @@ that includes it) and set `spec.auth.keycloak.tls.caCertSecretName`. See
 [production.md](production.md).
 
 **Lab only:** `spec.auth.keycloak.tls.insecureSkipVerify: true` skips TLS
-verification for the auth-proxy and the gateway. It has no effect when
-`caCertSecretName` is set. Do not use in production.
+verification for the auth-proxy, gateway and operator JWKS probe only when
+`caCertSecretName` is unset. A configured CA takes precedence. A missing
+or invalid CA Secret causes `AuthenticationReady` to report `OIDCCACertInvalid`.
+The sync CronJob always verifies HTTPS. Do not use skip-verify in production.
 
 Example (replace Secret name and issuer host):
 
@@ -383,10 +385,57 @@ Keycloak-to-RBAC principal sync (`spec.rbac.keycloakSync`) is a separate
 CronJob. It copies top-level `org-{orgId}` group members into RBAC
 Principals. It is not required for JWT gateway auth and does not replace
 assigning the `org-admin` realm role to administrators. The CronJob trusts the
-same Keycloak CA as the UI (`spec.auth.keycloak.tls.caCertSecretName`, else the
-OpenShift service CA) in addition to the system trust store when
-`spec.auth.keycloak.url` is `https://`, so a private-CA Keycloak does not need
-`insecureSkipVerify`.
+system trust store. For a private HTTPS endpoint, put the CA certificate in a
+Secret with the key `ca.crt` and set `spec.auth.keycloak.tls.caCertSecretName`.
+The CronJob adds that CA to its system roots. Neither the sync nor the operator
+JWKS probe automatically adds the OpenShift service CA. If the internal URL
+and public issuer use different private CAs, include both in `ca.crt`.
+
+Check that a scheduled sync Job completes before verifying user permissions.
+Users can sign in but receive `403 Forbidden` if the sync cannot create their
+principals. If the Job logs show `x509: certificate signed by unknown authority`,
+check the CA chain for `spec.auth.keycloak.url` and verify the next scheduled Job.
+
+## Native Mini principal provisioning
+
+Enable principal provisioning before testing
+first-admin access or assigning a newly created user to an RBAC group. A valid
+JWT authenticates the user; Mini's application grants also require the stored
+principal. The operator runs `/usr/local/bin/rbac-mini sync` in the CronJob.
+
+The Keycloak sync client must have `fullScopeAllowed: false`, the read-only
+`realm-management` roles `view-users`, `query-users`, and `view-realm` assigned
+to its service-account user **and** allowed in the client's role-scope mappings.
+Attach both built-in client scopes as defaults:
+
+- `roles`, to emit the scoped role claims.
+- `kc-admin-api`, to emit the Admin API URL audience and scope required by
+  current Keycloak. An audience of `realm-management` alone is insufficient.
+
+See the [Keycloak upgrade guide](https://www.keycloak.org/docs/latest/upgrading/index.html#_admin_rest_api_now_enforces_an_audience_check).
+The lab installer uses the current RHBK `stable-v26` channel and configures
+these scopes for new and existing sync clients. It does not require
+`realm-admin`, `manage-users`, or broad client scope.
+
+Copy the sync client's Secret into the application namespace, then configure:
+
+```yaml
+spec:
+  rbac:
+    backend: go
+    keycloakSync:
+      enabled: true
+      clientId: rbac-keycloak-sync
+      clientSecretRef:
+        name: keycloak-client-secret-rbac-sync
+        key: CLIENT_SECRET
+```
+
+After creating users and placing them in the appropriate `org-{orgId}` group,
+wait for a successful scheduled sync, or run an immediate Job from the
+operator-managed CronJob. Verify that the user appears in the unfiltered
+principal list before assigning roles. Keep assigning the `org-admin` realm
+role to intended administrators; provisioning does not replace that role.
 
 ## Upgrade note
 

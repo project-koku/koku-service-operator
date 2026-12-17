@@ -3,7 +3,7 @@
 # To re-generate a bundle for another specific version without changing the standard setup, you can:
 # - use the VERSION as arg of the bundle target (e.g make bundle VERSION=0.0.2)
 # - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
-VERSION ?= 0.0.1
+VERSION ?= 0.0.2
 
 # CHANNELS define the bundle channels used in the bundle.
 # Beta is the pre-GA stream; add stable at GA (e.g. CHANNELS = "beta,stable").
@@ -26,7 +26,8 @@ BUNDLE_METADATA_OPTS ?= $(BUNDLE_CHANNELS) $(BUNDLE_DEFAULT_CHANNEL)
 #
 # For example, running 'make bundle-build bundle-push catalog-build catalog-push' will build and push both
 # openshift.io/koku-service-operator-bundle:$VERSION and openshift.io/koku-service-operator-catalog:$VERSION.
-IMAGE_TAG_BASE ?= quay.io/project-koku/koku-service-operator
+OPERATOR_REPO := quay.io/project-koku/koku-service-operator
+IMAGE_TAG_BASE ?= $(OPERATOR_REPO)
 
 # BUNDLE_IMG defines the image:tag used for the bundle.
 # You can use it as an arg. (E.g make bundle-build BUNDLE_IMG=<some-registry>/<project-name-bundle>:<tag>)
@@ -46,9 +47,14 @@ endif
 # Set the Operator SDK version to use. By default, what is installed on the system is used.
 # This is useful for CI or a project to utilize a specific version of the operator-sdk toolkit.
 OPERATOR_SDK_VERSION ?= v1.42.3
-# Image URL to use all building/pushing image targets.
-# Defaults to the versioned quay.io image so `make bundle` embeds a pullable IMG in the CSV.
-IMG ?= $(IMAGE_TAG_BASE):v$(VERSION)
+# Local runs and installs can precede publication of the next version.
+# Custom registries retain the versioned development build convention.
+VERSIONED_IMG = $(IMAGE_TAG_BASE):v$(VERSION)
+ifeq ($(origin IMAGE_TAG_BASE),file)
+IMG ?= $(IMAGE_TAG_BASE):main
+else
+IMG ?= $(VERSIONED_IMG)
+endif
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -121,6 +127,7 @@ test-scripts: yq ## Run no-cluster script tests (pre-prod demos, deploy-test-ope
 	./scripts/ci/e2e_test.sh
 	./scripts/pytest_markexpr_test.sh
 	./scripts/deploy-rhbk_test.sh
+	./scripts/deploy-s4-test_test.sh
 	./scripts/perf-testing_test.sh
 
 # Statement coverage across internal/controller + internal/resources (coverpkg),
@@ -175,7 +182,7 @@ test-e2e-cmsc: ## Run COST-7698 operator lifecycle e2e (requires E2E_CLUSTER=1 a
 		echo "Set E2E_CLUSTER=1 (see docs/development/cmsc-e2e.md)"; \
 		exit 1; \
 	fi
-	go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -v -ginkgo.v -timeout 2h
+	go test -tags cluster_e2e ./test/e2e/ -run TestCMSCE2E -v -ginkgo.v -timeout 2h -ginkgo.timeout 2h
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -246,6 +253,13 @@ verify-fips: ## Verify native FIPS activation and strict startup in an already-b
 .PHONY: verify-envoy-config
 verify-envoy-config: ## Validate rendered gateway and UI auth Envoy configs in the gateway images (ENVOY_IMAGES overrides).
 	CONTAINER_TOOL=$(CONTAINER_TOOL) bash ./scripts/verify-envoy-config.sh $(ENVOY_IMAGES)
+
+# Reserve the shared development and version tags for verified CI builds.
+ifneq ($(filter docker-push docker-buildx,$(MAKECMDGOALS)),)
+ifneq ($(filter $(OPERATOR_REPO):main $(OPERATOR_REPO):latest $(OPERATOR_REPO):v%,$(IMG)),)
+$(error CI owns $(IMG). Set IMG or IMAGE_TAG_BASE to a development destination)
+endif
+endif
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
@@ -394,8 +408,10 @@ endif
 
 
 YQ_VERSION ?= v4.53.6
-IMG_BASE = $(shell echo $(IMG) | cut -d: -f1)
-IMAGE_SHA := $(or $(IMAGE_SHA),$(IMG))
+# Explicit development builds keep tagged operands and require no registry lookup.
+ifneq ($(filter-out file,$(origin IMG) $(origin IMAGE_TAG_BASE)),)
+DEVELOPMENT_BUNDLE := true
+endif
 OCP_VERSION ?= v4.22
 MIN_KUBE_VERSION = 1.25.0
 
@@ -412,22 +428,65 @@ ifeq (,$(wildcard $(YQ)))
 	}
 endif
 
+# Resolve the raw multi-arch index, never a host-specific manifest.
+define resolve_index
+resolve_index() { \
+	local ref="$$1" digest; \
+	[[ "$$ref" =~ ^(quay\.io|docker\.io)/[a-z0-9._/-]+:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$$ ]] || \
+		{ echo "Expected a public Quay or Docker Hub tag: $$ref" >&2; return 1; }; \
+	echo "Resolving $$ref" >&2; \
+	skopeo inspect --no-creds --raw "docker://$$ref" > "$$tmp/index.json" || return 1; \
+	jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null' "$$tmp/index.json" >/dev/null || \
+		{ echo "Expected linux/amd64 and linux/arm64 in $$ref" >&2; return 1; }; \
+	digest=$$(skopeo manifest-digest "$$tmp/index.json") || return 1; \
+	[[ "$$digest" =~ ^sha256:[a-f0-9]{64}$$ ]] || return 1; \
+	echo "$${ref%:*}@$$digest"; \
+}
+endef
+
 .PHONY: bundle
 bundle: manifests kustomize operator-sdk yq ## Generate bundle manifests and metadata, then validate generated files.
 	$(OPERATOR_SDK) generate kustomize manifests -q
-	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMG)
-	$(KUSTOMIZE) build config/manifests | $(OPERATOR_SDK) generate bundle $(BUNDLE_GEN_FLAGS)
-	$(OPERATOR_SDK) bundle validate ./bundle
-
+	# Kustomize propagates the image into --operator-image for /wait-for.
+	# Keep the release digest out of the development manager overlay.
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	operator="$(IMAGE_SHA)"; \
+	images=internal/release/images.json; \
+	if [[ "$(DEVELOPMENT_BUNDLE)" == true ]]; then \
+		[[ -z "$$operator" ]] || { echo "Use IMG or IMAGE_TAG_BASE for development, or IMAGE_SHA for release preparation." >&2; exit 1; }; \
+		operator="$(IMG)"; \
+	else \
+		[[ -z "$$operator" || "$$operator" =~ ^[^[:space:]@]+@sha256:[a-f0-9]{64}$$ ]] || \
+			{ echo "IMAGE_SHA must be a full operator image reference pinned by digest." >&2; exit 1; }; \
+		$(resolve_index); \
+		jq -e 'keys == ["gateway","koku","ui"] and all(.[]; type == "string" and (test("[[:cntrl:]]") | not))' "$$images" >/dev/null; \
+		for key in gateway koku ui; do \
+			ref=$$(jq -r --arg key "$$key" '.[$$key]' "$$images"); \
+			pin=$$(resolve_index "$$ref"); \
+			jq --arg key "$$key" --arg pin "$$pin" '.[$$key] = $$pin' "$$images" > "$$tmp/$$key.json"; \
+			images="$$tmp/$$key.json"; \
+		done; \
+		if [[ -z "$$operator" ]]; then \
+			operator=$$(resolve_index "$(VERSIONED_IMG)"); \
+			$(YQ) -o=json '.spec.relatedImages' bundle/manifests/koku-service-operator.clusterserviceversion.yaml | \
+				jq -e --slurpfile pins "$$images" 'map(select(.name != "koku-service-operator")) | map({key:.name,value:.image}) | from_entries == $$pins[0]' >/dev/null || \
+				{ echo "Operand tags differ from the reviewed CSV. Regenerate with IMAGE_SHA and review before release." >&2; exit 1; }; \
+		fi; \
+	fi; \
+	cp -R config "$$tmp/config"; \
+	(cd "$$tmp/config/manager" && $(KUSTOMIZE) edit set image "controller=$$operator"); \
+	$(KUSTOMIZE) build "$$tmp/config/manifests" | $(OPERATOR_SDK) generate bundle $(BUNDLE_GEN_FLAGS); \
+	csv=bundle/manifests/koku-service-operator.clusterserviceversion.yaml; \
+	OPERATOR="$$operator" $(YQ) -i '.metadata.annotations.containerImage = strenv(OPERATOR)' "$$csv"; \
+	$(YQ) -i '.spec.minKubeVersion = "$(MIN_KUBE_VERSION)"' "$$csv"; \
+	IMAGES="$$images" OPERATOR="$$operator" $(YQ) -i --from-file hack/bundle/images.yq "$$csv"
 	$(YQ) -i '.annotations."com.redhat.openshift.versions" = "$(OCP_VERSION)"' bundle/metadata/annotations.yaml
 	$(YQ) -i '(.annotations."com.redhat.openshift.versions" | key) head_comment="OpenShift specific annotations."' bundle/metadata/annotations.yaml
-	$(YQ) -i '.metadata.annotations.containerImage = "$(IMAGE_SHA)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/arch.amd64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/arch.arm64"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.metadata.labels["operatorframework.io/os.linux"] = "supported"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
-	$(YQ) -i '.spec.minKubeVersion = "$(MIN_KUBE_VERSION)"' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
 	$(YQ) -i '.spec.description |= load_str("docs/csv-description.md")' bundle/manifests/koku-service-operator.clusterserviceversion.yaml
-	IMAGES=internal/release/images.json OPERATOR="$(IMAGE_SHA)" $(YQ) -i --from-file hack/bundle/images.yq bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+	$(OPERATOR_SDK) bundle validate ./bundle
 
 .PHONY: bundle-build
 bundle-build: ## Build the bundle image.

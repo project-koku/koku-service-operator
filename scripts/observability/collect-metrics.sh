@@ -238,8 +238,7 @@ METRIC_NAMES=(
     pod_cpu_usage
     pod_memory_usage_bytes
     # Per-component resource metrics
-    # Pods that receive uploads: koku-api on the operator; the chart also runs
-    # the Listener and ingress pods. Older snapshots call these listener_*.
+    # Pods that receive uploads (koku-api). Older snapshots call these listener_*.
     upload_path_cpu_cores
     upload_path_memory_mb
     celery_worker_cpu_cores
