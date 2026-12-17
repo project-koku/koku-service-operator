@@ -51,8 +51,10 @@ built locally.
   its CRD still has `spec.kafka` and it runs the Listener, while this checkout
   of the script no longer deploys Kafka. To evaluate the current operator,
   pin a main build that matches your checkout, for example
-  `--version "$(git rev-parse --short=7 HEAD)"` (every main build is tagged
-  with its short SHA) or `--version latest`.
+  `--version "$(git rev-parse --short=7 upstream/main)"` (every main build is
+  tagged with its short SHA) or `--version latest`. Only commits merged to
+  `main` have catalog builds: a SHA from a local or PR branch fails with
+  `version '…' not found`.
 - `--version` accepts `vX.Y.Z`, a commit SHA (short or long — every main build
   is tagged), `latest`/`main`, or a tag with an `@sha256:…` digest suffix for
   absolute pinning.
@@ -167,10 +169,11 @@ profile or image overrides. Before each run:
 
    ```bash
    ./scripts/demo-preprod.sh --context clusterbot \
-       --version "$(git rev-parse --short=7 HEAD)" --no-tmux --no-open
+       --version "$(git rev-parse --short=7 upstream/main)" --no-tmux --no-open
    ```
 
-A full install takes about 25 minutes; Keycloak and the first tenant bootstrap
+An install takes 10–25 minutes: a reinstall after `--uninstall`, with the
+operator already installed, took 11. Keycloak and the first tenant bootstrap
 take the longest. Until the Keycloak 26 hostname fix lands, expect the
 Keycloak crash loop described in [Troubleshooting](#troubleshooting) and
 apply the workaround while the script waits.
