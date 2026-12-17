@@ -7,7 +7,7 @@
 The prerequisites are "BYOI" (bring your own infrastructure) in the operator's
 design: the operator never provisions them — it validates and connects to
 whatever the CR points at. For evaluation this demo deploys its own minimal
-instances of the five services — real, working deployments, but single
+instances of the four services — real, working deployments, but single
 replicas, no TLS (`--uninstall` removes them wholesale; `--reset` keeps them
 and wipes only the Cost Management instance and data). For production you
 point the CR at your own managed services instead; see
@@ -42,8 +42,17 @@ built locally.
 
 ### Version selection (registry / manual)
 
-- Default: the highest `vX.Y.Z` tag on the catalog repository. Today that
-  resolves to `v0.0.1` — the version the Red Hat Beta article pins.
+- Default: the highest `vX.Y.Z` tag on the catalog repository. As of
+  2026-12-17 that resolves to `v0.0.1` — the version the Red Hat Beta article
+  pins. The operator image `v0.0.2` is published, but its catalog image is
+  not, so the discovery does not select it.
+- **`v0.0.1` predates the Kafka retirement**
+  ([#279](https://github.com/project-koku/koku-service-operator/pull/279)):
+  its CRD still has `spec.kafka` and it runs the Listener, while this checkout
+  of the script no longer deploys Kafka. To evaluate the current operator,
+  pin a main build that matches your checkout, for example
+  `--version "$(git rev-parse --short=7 HEAD)"` (every main build is tagged
+  with its short SHA) or `--version latest`.
 - `--version` accepts `vX.Y.Z`, a commit SHA (short or long — every main build
   is tagged), `latest`/`main`, or a tag with an `@sha256:…` digest suffix for
   absolute pinning.
@@ -132,6 +141,39 @@ Then run the demo against it:
 
 `oc login` refreshes the token; re-run it (not `set-context`) if the context
 later reports `Unauthorized`.
+
+## Cluster Bot (MCE) lab clusters
+
+Cluster Bot clusters (3 control-plane + 3 worker nodes, amd64) need no
+profile or image overrides. Before each run:
+
+1. **Update the checkout to the upstream `main`.** The script, the BYOI
+   samples, and `deploy-rhbk.sh` come from your working tree, not from the
+   operator image. An outdated checkout deploys an outdated stack (for
+   example, a checkout older than
+   [#279](https://github.com/project-koku/koku-service-operator/pull/279)
+   still installs AMQ Streams and a Kafka cluster).
+
+   ```bash
+   git fetch upstream
+   git log --oneline -1 upstream/main   # compare with: git log --oneline -1
+   ```
+
+2. Add the cluster's kubeconfig as a named context (here `clusterbot`).
+   Cluster Bot clusters are short-lived: remove the context when the cluster
+   expires, because a stale context fails with `no such host`.
+3. Install the operator build that matches the checkout (see
+   [Version selection](#version-selection-registry--manual)):
+
+   ```bash
+   ./scripts/demo-preprod.sh --context clusterbot \
+       --version "$(git rev-parse --short=7 HEAD)" --no-tmux --no-open
+   ```
+
+A full install takes about 25 minutes; Keycloak and the first tenant bootstrap
+take the longest. Until the Keycloak 26 hostname fix lands, expect the
+Keycloak crash loop described in [Troubleshooting](#troubleshooting) and
+apply the workaround while the script waits.
 
 ## What you get
 
@@ -242,6 +284,51 @@ overrides).
   (CatalogSource in `openshift-marketplace`); restricted users get clear
   early errors instead of a mid-run failure. Use `--source=manual` with your
   administrator.
+- **Keycloak pod crash-loops with `Provided hostname-admin is not a valid
+  URL`; the script waits at "Still waiting for Keycloak CR..."** —
+  `deploy-rhbk.sh` subscribes to the RHBK `stable-v26` channel, but its
+  Keycloak CR still sets `spec.hostname.admin` to a bare hostname. Keycloak 26
+  (hostname v2) accepts only a full URL there. The admin host equals the
+  public host, so remove the field while the script waits; the operator
+  restarts the pod and the script continues:
+
+  ```bash
+  oc -n keycloak patch keycloak keycloak --type=json \
+    -p '[{"op":"remove","path":"/spec/hostname/admin"}]'
+  oc -n keycloak delete pod keycloak-0
+  ```
+
+  The same template also uses the deprecated `k8s.keycloak.org/v2alpha1` API
+  (`Warning: Please migrate to v2beta1`) and the Keycloak 25 `KC_PROXY`
+  variable.
+- **`--uninstall` times out on the legacy `kafka` namespace**
+  (`timed out waiting for the condition on namespaces/kafka`) — the
+  KafkaTopics carry the `strimzi.io/topic-operator` finalizer, and the topic
+  operator that removes it is deleted with the namespace. Remove the
+  finalizers. The AMQ Streams operator and the Strimzi CRDs that older demos
+  installed are cluster-scoped and stay; remove them when nothing else on the
+  cluster uses Kafka:
+
+  ```bash
+  for t in $(oc -n kafka get kafkatopic -o name); do
+    oc -n kafka patch "$t" --type=merge -p '{"metadata":{"finalizers":null}}'
+  done
+  oc wait --for=delete ns/kafka --timeout=120s
+  # Only if no other workload uses AMQ Streams:
+  oc -n openshift-operators delete subscription amq-streams
+  oc -n openshift-operators get csv -o name | grep amqstreams \
+    | xargs oc -n openshift-operators delete
+  oc get crd -o name | grep -E 'strimzi\.io$' | xargs oc delete
+  ```
+- **Expected warnings on a healthy run** — `could not verify architecture`
+  for `registry.redhat.io` images (credentials required; see
+  [Architecture handling](#architecture-handling)),
+  `Namespace 'keycloak' already exists` and `missing the
+  kubectl.kubernetes.io/last-applied-configuration annotation` on a fresh
+  cluster (the script creates and labels the demo namespaces before the
+  sub-scripts apply them), and `Please migrate to v2beta1` from the Keycloak
+  CR. The `--dry-run` plan lists the reset stage and `open UI: 1` even when
+  `--reset` is not set or `--no-open` is; the run itself skips both.
 - **`deploy-rhbk.sh` aborts with "curl TLS verification failed"** — the
   cluster's router CA does not match the served certificate (replaced ingress
   certificate, or a TLS-inspecting proxy in front of the `*.apps` domain).
