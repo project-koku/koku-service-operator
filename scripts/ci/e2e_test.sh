@@ -53,6 +53,19 @@ else
   fail=1
 fi
 
+# The Keycloak principal sync runs after the CR is Ready and before pytest, and
+# a missing run fails the stack instead of surfacing as 403s in the smoke step.
+e2e="$(cat "${ROOT}/scripts/ci/e2e.sh")"
+ready_line="$(grep -n 'for=jsonpath=.{.status.phase}.=Ready' "${ROOT}/scripts/ci/e2e.sh" | head -1 | cut -d: -f1 || true)"
+sync_line="$(grep -n 'run_keycloak_sync_once "\$KUBECTL"' "${ROOT}/scripts/ci/e2e.sh" | head -1 | cut -d: -f1 || true)"
+pytest_line="$(grep -n 'SKIP_PYTEST" == "1"' "${ROOT}/scripts/ci/e2e.sh" | tail -1 | cut -d: -f1 || true)"
+if [[ -z "$ready_line" || -z "$sync_line" || -z "$pytest_line" ]] || (( ready_line >= sync_line || sync_line >= pytest_line )); then
+  echo "FAIL: e2e.sh must run the Keycloak sync after the Ready wait and before pytest (ready=${ready_line} sync=${sync_line} pytest=${pytest_line})" >&2
+  fail=1
+fi
+assert_contains "$e2e" 'ensure_live_keycloak_sync "$KUBECTL" "$NAMESPACE" "$CR_NAME"' "sync is enabled on the live CR"
+assert_contains "$e2e" 'if [[ "$sync_result" != completed* ]]; then' "a skipped sync fails the stack"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "scripts/ci/e2e_test.sh: FAILED" >&2
   exit 1
