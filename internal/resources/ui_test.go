@@ -15,23 +15,17 @@ import (
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
 )
 
+const testUIClientID = "cost-management-ui"
+
 func uiTestCfg() *costv1alpha1.CostManagementServiceConfig {
 	cfg := testCfg()
 	cfg.Status.DiscoveredConfig = &costv1alpha1.DiscoveredConfig{ClusterDomain: "apps.example.com"}
 	cfg.Spec.UI = costv1alpha1.UIConfig{
 		ReplicaCount: ptr.To[int32](1),
-		OAuthProxy: costv1alpha1.OAuthProxySpec{
-			Image: costv1alpha1.ImageSpec{
-				Repository: "registry.redhat.io/rhceph/oauth2-proxy-rhel9",
-				Tag:        "v7.6.0",
-			},
-			CookieExpire:  "720h",
-			CookieRefresh: "4m",
-		},
 		App: costv1alpha1.UIAppSpec{
 			Image: costv1alpha1.ImageSpec{
-				Repository: "quay.io/insights-onprem/koku-ui-onprem",
-				Tag:        "2f23c646581028bd385856b6713e6bf367baf953",
+				Repository: "quay.io/project-koku/koku-ui-onprem",
+				Tag:        "v0.0.2",
 			},
 		},
 	}
@@ -39,7 +33,7 @@ func uiTestCfg() *costv1alpha1.CostManagementServiceConfig {
 }
 
 func TestUIDeploymentServiceAccount(t *testing.T) {
-	dep := UIDeployment(uiTestCfg())
+	dep := UIDeployment(uiTestCfg(), testUIClientID)
 	spec := dep.Spec.Template.Spec
 	if spec.ServiceAccountName != NameUIServiceAccount(uiTestCfg()) {
 		t.Errorf("ServiceAccountName = %q, want %q", spec.ServiceAccountName, NameUIServiceAccount(uiTestCfg()))
@@ -49,67 +43,136 @@ func TestUIDeploymentServiceAccount(t *testing.T) {
 	}
 }
 
-func TestUIDeployment_EmptyOAuthProxyImageHasNoFallback(t *testing.T) {
+func TestUIDeploymentAuthProxyUsesGatewayImage(t *testing.T) {
 	cfg := uiTestCfg()
-	cfg.Spec.UI.OAuthProxy.Image = costv1alpha1.ImageSpec{}
-	proxy := containerByName(t, UIDeployment(cfg).Spec.Template.Spec.Containers, "oauth-proxy")
-	if proxy.Image != "" {
-		t.Errorf("empty oauth2-proxy image = %q, want empty (no catalog default)", proxy.Image)
+	cfg.Spec.UI.OAuthProxy.Image = costv1alpha1.ImageSpec{Repository: "registry.redhat.io/rhceph/oauth2-proxy-rhel9", Tag: "v7.6.0"} //nolint:staticcheck // SA1019: asserts the deprecated field is ignored
+	dep := UIDeployment(cfg, testUIClientID)
+	want, _ := ImageRef(cfg.Spec.Auth.Envoy.Image)
+	auth := containerByName(t, dep.Spec.Template.Spec.Containers, "auth-proxy")
+	if auth.Image != want {
+		t.Errorf("auth-proxy image = %q, want gateway image %q (deprecated oauthProxy.image ignored)", auth.Image, want)
+	}
+	for _, c := range dep.Spec.Template.Spec.Containers {
+		if c.Name == "oauth-proxy" {
+			t.Fatal("oauth-proxy container must be gone")
+		}
+	}
+	if !slices.Equal(auth.Command, []string{"/usr/local/bin/envoy"}) {
+		t.Errorf("command = %q", auth.Command)
+	}
+	if !slices.Contains(auth.Args, "/etc/envoy/envoy.yaml") || !slices.Contains(auth.Args, "--concurrency") {
+		t.Errorf("args = %q, want -c /etc/envoy/envoy.yaml and --concurrency", auth.Args)
 	}
 }
 
-func TestUIDeploymentOAuthProxySecurityContext(t *testing.T) {
-	dep := UIDeployment(uiTestCfg())
-	proxy := containerByName(t, dep.Spec.Template.Spec.Containers, "oauth-proxy")
-	sc := proxy.SecurityContext
+func TestUIDeployment_EmptyGatewayImageHasNoFallback(t *testing.T) {
+	cfg := uiTestCfg()
+	cfg.Spec.Auth.Envoy.Image = costv1alpha1.ImageSpec{}
+	auth := containerByName(t, UIDeployment(cfg, testUIClientID).Spec.Template.Spec.Containers, "auth-proxy")
+	if auth.Image != "" {
+		t.Errorf("empty gateway image = %q, want empty (no catalog default)", auth.Image)
+	}
+}
+
+func TestUIDeploymentAuthProxySecurityContext(t *testing.T) {
+	auth := containerByName(t, UIDeployment(uiTestCfg(), testUIClientID).Spec.Template.Spec.Containers, "auth-proxy")
+	sc := auth.SecurityContext
 	if sc == nil {
-		t.Fatal("oauth-proxy SecurityContext is nil")
+		t.Fatal("auth-proxy SecurityContext is nil")
 		return
 	}
 	// RunAsUser must be absent — restricted-v2 SCC injects the namespace UID.
 	if sc.RunAsUser != nil {
-		t.Errorf("oauth-proxy RunAsUser = %d; want nil (no hardcoded UID)", *sc.RunAsUser)
+		t.Errorf("auth-proxy RunAsUser = %d; want nil (no hardcoded UID)", *sc.RunAsUser)
 	}
-	if sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot {
-		t.Error("oauth-proxy must set runAsNonRoot=true")
+	if sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
+		t.Error("auth-proxy must use a read-only root filesystem")
 	}
-}
-
-func TestUIDeploymentOAuthProxyHonorsInsecureSkipVerify(t *testing.T) {
-	const skipVerifyArg = "--ssl-insecure-skip-verify=true"
-
-	cfg := uiTestCfg()
-	cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = true
-	dep := UIDeployment(cfg)
-	proxy := containerByName(t, dep.Spec.Template.Spec.Containers, "oauth-proxy")
-	if !slices.Contains(proxy.Args, skipVerifyArg) {
-		t.Fatal("oauth-proxy missing --ssl-insecure-skip-verify=true when auth.keycloak.tls.insecureSkipVerify=true")
-	}
-
-	cfgSecure := uiTestCfg()
-	cfgSecure.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = false
-	depSecure := UIDeployment(cfgSecure)
-	proxySecure := containerByName(t, depSecure.Spec.Template.Spec.Containers, "oauth-proxy")
-	if slices.Contains(proxySecure.Args, skipVerifyArg) {
-		t.Fatal("oauth-proxy must not set --ssl-insecure-skip-verify when insecureSkipVerify=false")
+	if sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
+		t.Error("auth-proxy must not allow privilege escalation")
 	}
 }
 
-// TestUIDeploymentOAuthProxyCookieRefresh verifies oauth2-proxy is told to
-// refresh the Keycloak access token before it expires. Without --cookie-refresh
-// the expired ~5m token is forwarded to Envoy, which 401s, and the RBAC UI
-// reload-loops instead of re-authenticating (COST-8202).
-func TestUIDeploymentOAuthProxyCookieRefresh(t *testing.T) {
+// TestUIDeploymentAuthProxyMounts checks the sidecar gets its config, the
+// serving cert, the combined Keycloak CA bundle, and only the two Secret keys
+// it needs (client-secret, cookie HMAC) — never the whole Secrets.
+func TestUIDeploymentAuthProxyMounts(t *testing.T) {
 	cfg := uiTestCfg()
-	cfg.Spec.UI.OAuthProxy.CookieRefresh = "3m"
-	proxy := containerByName(t, UIDeployment(cfg).Spec.Template.Spec.Containers, "oauth-proxy")
-	if !slices.Contains(proxy.Args, "--cookie-refresh=3m") {
-		t.Fatalf("oauth-proxy args missing --cookie-refresh=3m\ngot %q", proxy.Args)
+	cfg.Spec.UI.OAuthClientSecretRef = corev1.LocalObjectReference{Name: "custom-oauth"}
+	cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ingress-ca"
+	dep := UIDeployment(cfg, testUIClientID)
+	auth := containerByName(t, dep.Spec.Template.Spec.Containers, "auth-proxy")
+	mounts := map[string]string{}
+	for _, m := range auth.VolumeMounts {
+		mounts[m.MountPath] = m.Name
+	}
+	for path, vol := range map[string]string{
+		"/etc/envoy": "ui-auth-config", "/etc/ui-auth": "ui-auth-secrets",
+		"/etc/tls/private": "proxy-tls", "/etc/ca-certificates": "combined-ca-bundle", "/tmp": "tmp",
+	} {
+		if mounts[path] != vol {
+			t.Errorf("mount %s = %q, want %q", path, mounts[path], vol)
+		}
+	}
+
+	vols := map[string]corev1.Volume{}
+	for _, v := range dep.Spec.Template.Spec.Volumes {
+		vols[v.Name] = v
+	}
+	if cm := vols["ui-auth-config"].ConfigMap; cm == nil || cm.Name != NameUIAuthConfigMap(cfg) {
+		t.Errorf("ui-auth-config volume = %+v", vols["ui-auth-config"])
+	}
+	proj := vols["ui-auth-secrets"].Projected
+	if proj == nil || len(proj.Sources) != 2 {
+		t.Fatalf("ui-auth-secrets must project two Secret keys, got %+v", vols["ui-auth-secrets"])
+	}
+	got := map[string]string{}
+	for _, src := range proj.Sources {
+		if src.Secret == nil || len(src.Secret.Items) != 1 {
+			t.Fatalf("projection must select exactly one key: %+v", src)
+		}
+		it := src.Secret.Items[0]
+		got[it.Path] = src.Secret.Name + "/" + it.Key
+	}
+	if got["client-secret"] != "custom-oauth/client-secret" || got["hmac"] != NameUICookieSecret(cfg)+"/session-secret" {
+		t.Errorf("projected secrets = %v", got)
+	}
+	if vols[caExtraVolumeName].Projected == nil {
+		t.Error("auth.keycloak.tls.caCertSecretName must be projected for the CA bundle")
+	}
+	inits := dep.Spec.Template.Spec.InitContainers
+	if len(inits) != 1 || inits[0].Name != "prepare-ca-bundle" {
+		t.Errorf("init containers = %+v, want prepare-ca-bundle", inits)
+	}
+}
+
+func TestUIDeploymentAuthProxyProbe(t *testing.T) {
+	auth := containerByName(t, UIDeployment(uiTestCfg(), testUIClientID).Spec.Template.Spec.Containers, "auth-proxy")
+	for name, p := range map[string]*corev1.Probe{"readiness": auth.ReadinessProbe, "liveness": auth.LivenessProbe} {
+		if p == nil || p.HTTPGet == nil || p.HTTPGet.Path != "/ping" || p.HTTPGet.Scheme != corev1.URISchemeHTTPS {
+			t.Errorf("%s probe = %+v, want HTTPS GET /ping", name, p)
+		}
+	}
+}
+
+// TestUIDeploymentConfigHashTracksClientID verifies a new client ID (or any
+// rendered config change) rolls the UI pods; Envoy reads its bootstrap once.
+func TestUIDeploymentConfigHashTracksClientID(t *testing.T) {
+	cfg := uiTestCfg()
+	const key = "koku.costmanagement.io/ui-auth-config-hash"
+	a := UIDeployment(cfg, "client-a").Spec.Template.Annotations[key]
+	b := UIDeployment(cfg, "client-b").Spec.Template.Annotations[key]
+	if a == "" || a == b {
+		t.Errorf("config hash a=%q b=%q, want non-empty and different", a, b)
+	}
+	cfg.Spec.Auth.Keycloak.IssuerURL = "https://keycloak.apps.example.com"
+	if c := UIDeployment(cfg, "client-a").Spec.Template.Annotations[key]; c == a {
+		t.Error("issuer change must change the config hash")
 	}
 }
 
 func TestUIDeploymentAppHasWritableNginxPaths(t *testing.T) {
-	dep := UIDeployment(uiTestCfg())
+	dep := UIDeployment(uiTestCfg(), testUIClientID)
 	app := containerByName(t, dep.Spec.Template.Spec.Containers, "app")
 
 	mounts := map[string]string{}
@@ -202,8 +265,8 @@ func TestUIDeploymentProfileResources(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := uiTestCfg()
 			cfg.Spec.Profile = tt.profile
-			dep := UIDeployment(cfg)
-			for _, name := range []string{"oauth-proxy", "app"} {
+			dep := UIDeployment(cfg, testUIClientID)
+			for _, name := range []string{"auth-proxy", "app"} {
 				c := containerByName(t, dep.Spec.Template.Spec.Containers, name)
 				assertQuantity(t, name+" cpu request", c.Resources.Requests[corev1.ResourceCPU], tt.wantCPUReq)
 				assertQuantity(t, name+" memory request", c.Resources.Requests[corev1.ResourceMemory], tt.wantMemReq)
@@ -225,10 +288,10 @@ func TestUIDeploymentHonorsResourceOverrides(t *testing.T) {
 		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("32Mi")},
 		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("20m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
 	}
-	dep := UIDeployment(cfg)
-	proxy := containerByName(t, dep.Spec.Template.Spec.Containers, "oauth-proxy")
-	assertQuantity(t, "oauth-proxy cpu request", proxy.Resources.Requests[corev1.ResourceCPU], "200m")
-	assertQuantity(t, "oauth-proxy cpu limit", proxy.Resources.Limits[corev1.ResourceCPU], "300m")
+	dep := UIDeployment(cfg, testUIClientID)
+	proxy := containerByName(t, dep.Spec.Template.Spec.Containers, "auth-proxy")
+	assertQuantity(t, "auth-proxy cpu request", proxy.Resources.Requests[corev1.ResourceCPU], "200m")
+	assertQuantity(t, "auth-proxy cpu limit", proxy.Resources.Limits[corev1.ResourceCPU], "300m")
 	app := containerByName(t, dep.Spec.Template.Spec.Containers, "app")
 	assertQuantity(t, "app cpu request", app.Resources.Requests[corev1.ResourceCPU], "10m")
 	assertQuantity(t, "app cpu limit", app.Resources.Limits[corev1.ResourceCPU], "20m")
@@ -240,12 +303,12 @@ func TestUIDeploymentHonorsRequestsOnlyOverride(t *testing.T) {
 	cfg.Spec.UI.OAuthProxy.Resources = corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("200m"), corev1.ResourceMemory: resource.MustParse("256Mi")},
 	}
-	dep := UIDeployment(cfg)
-	proxy := containerByName(t, dep.Spec.Template.Spec.Containers, "oauth-proxy")
-	assertQuantity(t, "oauth-proxy cpu request", proxy.Resources.Requests[corev1.ResourceCPU], "200m")
-	assertQuantity(t, "oauth-proxy memory request", proxy.Resources.Requests[corev1.ResourceMemory], "256Mi")
+	dep := UIDeployment(cfg, testUIClientID)
+	proxy := containerByName(t, dep.Spec.Template.Spec.Containers, "auth-proxy")
+	assertQuantity(t, "auth-proxy cpu request", proxy.Resources.Requests[corev1.ResourceCPU], "200m")
+	assertQuantity(t, "auth-proxy memory request", proxy.Resources.Requests[corev1.ResourceMemory], "256Mi")
 	if len(proxy.Resources.Limits) != 0 {
-		t.Errorf("oauth-proxy limits = %v, want empty (do not fill profile limits)", proxy.Resources.Limits)
+		t.Errorf("auth-proxy limits = %v, want empty (do not fill profile limits)", proxy.Resources.Limits)
 	}
 }
 
@@ -281,6 +344,37 @@ func TestUINginxConfigMap(t *testing.T) {
 	}
 	if !strings.Contains(nginx, "location /api/") {
 		t.Error("nginx config missing /api/ location")
+	}
+	if !strings.Contains(nginx, "$http_x_auth_request_preferred_username") || !strings.Contains(nginx, "$http_x_forwarded_email") {
+		t.Error("nginx /api/me must read the identity headers set by the auth sidecar")
+	}
+	for _, want := range []string{
+		"set $is_org_admin false;",
+		`if ($http_x_auth_request_org_admin = "true")`,
+		"set $is_org_admin true;",
+		`\"is_org_admin\":$is_org_admin}`,
+	} {
+		if !strings.Contains(nginx, want) {
+			t.Errorf("nginx /api/me missing %q", want)
+		}
+	}
+	// The app shell is revalidated on every load, with the security headers
+	// repeated (add_header in a location replaces the inherited ones).
+	shell := nginx[strings.Index(nginx, "location = /index.html {"):]
+	shell = shell[:strings.Index(shell, "}")]
+	for _, want := range []string{
+		`add_header Cache-Control "no-cache" always;`,
+		`add_header X-Frame-Options "SAMEORIGIN";`,
+		`add_header X-Content-Type-Options "nosniff";`,
+		`add_header Referrer-Policy "strict-origin-when-cross-origin";`,
+		"root /opt/app-root/src/onprem;",
+	} {
+		if !strings.Contains(shell, want) {
+			t.Errorf("index.html location missing %q:\n%s", want, shell)
+		}
+	}
+	if strings.Contains(nginx, "/logout") || strings.Contains(nginx, "/oauth2/") {
+		t.Error("nginx must not handle /logout or /oauth2/*: the auth sidecar intercepts them")
 	}
 }
 
@@ -342,10 +436,9 @@ func TestUIRoute_GlobalClusterDomainFallback(t *testing.T) {
 		t.Errorf("ConsoleLink href = %q, want %q", href, wantHref)
 	}
 
-	wantRedirect := "--redirect-url=https://" + wantHost + "/oauth2/callback"
-	proxy := containerByName(t, UIDeployment(cfg).Spec.Template.Spec.Containers, "oauth-proxy")
-	if !slices.Contains(proxy.Args, wantRedirect) {
-		t.Errorf("oauth2-proxy args missing %q\ngot %q", wantRedirect, proxy.Args)
+	wantRedirect := "https://" + wantHost + "/oauth2/callback"
+	if got := oauth2Config(t, UIAuthYAML(cfg, testUIClientID))["redirect_uri"]; got != wantRedirect {
+		t.Errorf("auth sidecar redirect_uri = %v, want %q", got, wantRedirect)
 	}
 
 	// Discovered domain wins over spec.global when both are set.
@@ -384,34 +477,6 @@ func TestUIRoute_Spec(t *testing.T) {
 	term, _, _ := unstructured.NestedString(route.Object, "spec", "tls", "termination")
 	if term != "reencrypt" {
 		t.Errorf("tls.termination = %q, want reencrypt", term)
-	}
-}
-
-func TestUIDeploymentUsesOAuthClientSecretRef(t *testing.T) {
-	cfg := uiTestCfg()
-	cfg.Spec.UI.OAuthClientSecretRef = corev1.LocalObjectReference{Name: "custom-oauth"}
-	dep := UIDeployment(cfg)
-	proxy := containerByName(t, dep.Spec.Template.Spec.Containers, "oauth-proxy")
-	foundID, foundSecret := false, false
-	for _, e := range proxy.Env {
-		if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil {
-			continue
-		}
-		if e.Name == "OAUTH2_PROXY_CLIENT_ID" {
-			foundID = true
-			if e.ValueFrom.SecretKeyRef.Name != "custom-oauth" || e.ValueFrom.SecretKeyRef.Key != "client-id" {
-				t.Errorf("CLIENT_ID secretRef = %s/%s", e.ValueFrom.SecretKeyRef.Name, e.ValueFrom.SecretKeyRef.Key)
-			}
-		}
-		if e.Name == "OAUTH2_PROXY_CLIENT_SECRET" {
-			foundSecret = true
-			if e.ValueFrom.SecretKeyRef.Name != "custom-oauth" {
-				t.Errorf("CLIENT_SECRET secret name = %s", e.ValueFrom.SecretKeyRef.Name)
-			}
-		}
-	}
-	if !foundID || !foundSecret {
-		t.Fatal("oauth-proxy missing OAUTH2_PROXY_CLIENT_ID/SECRET envFrom")
 	}
 }
 

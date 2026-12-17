@@ -29,7 +29,7 @@ func RBACServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.S
 	return familyServiceAccount(cfg, NameRBACServiceAccount(cfg), "rbac")
 }
 
-// UIServiceAccount is used by the UI oauth2-proxy + nginx Deployment.
+// UIServiceAccount is used by the UI Deployment (Envoy auth sidecar + nginx).
 func UIServiceAccount(cfg *costv1alpha1.CostManagementServiceConfig) *corev1.ServiceAccount {
 	return familyServiceAccount(cfg, NameUIServiceAccount(cfg), "ui")
 }

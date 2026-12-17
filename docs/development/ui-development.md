@@ -20,7 +20,7 @@ Local CRC cluster (`apps-crc.testing`), CR namespace `cost-byoi`, CR name
 | Thing | Value |
 |-------|-------|
 | Operator | `deployment/koku-service-operator` in `cost-byoi` |
-| UI Deployment | `deployment/cost-management-ui` — `oauth-proxy` (`registry.redhat.io/rhceph/oauth2-proxy-rhel9:v7.6.0`) + `app` (Nginx static bundle, arm64 image e.g. `quay.io/martin_povolny/koku-ui-onprem:crc-arm64`) |
+| UI Deployment | `deployment/cost-management-ui` — `auth-proxy` (Envoy, the `spec.auth.envoy.image`) + `app` (Nginx static bundle, `quay.io/project-koku/koku-ui-onprem:v0.0.2`) |
 | UI Route | https://cost-management-ui-cost-byoi.apps-crc.testing |
 | API gateway (Envoy) | https://cost-management-gateway-cost-byoi.apps-crc.testing/api/cost-management/v1/ |
 | Keycloak | https://keycloak-keycloak.apps-crc.testing/ (namespace `keycloak`, realm `kubernetes`) |
@@ -400,7 +400,7 @@ Current shims (COST-8190 / COST-8202, upstream
 
 | Shim | Replaces (upstream) | Why |
 |------|---------------------|-----|
-| `browser.tsx` | `src/shared/entry/browser.tsx` | `handle401Error` calls `window.location.reload()` — a loop on-prem behind oauth2-proxy; redirect to re-auth instead (also see COST-8202: set `spec.ui.oauthProxy.cookieRefresh`) |
+| `browser.tsx` | `src/shared/entry/browser.tsx` | `handle401Error` calls `window.location.reload()` — a loop on-prem behind the auth-proxy; redirect to re-auth instead (the auth-proxy refreshes the access token itself, COST-8202) |
 | `CostResources.tsx`, `ReviewStep.tsx`, `addRoleSchema.tsx` | `src/v1/features/roles/add-role/{CostResources,ReviewStep,schema}.tsx` | make cost-management resource definitions optional in the add-role wizard |
 | `addRolePermissionsSchema.tsx` | `src/v1/features/roles/add-role-permissions/schema.tsx` | same wizard, permissions step |
 

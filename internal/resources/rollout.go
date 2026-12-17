@@ -32,11 +32,15 @@ func ApplicationRollout(d *appsv1.Deployment) *appsv1.Deployment {
 
 // ApplicationDeployments is the complete enabled set used for completion and
 // recovery. A zero-replica worker remains in the set as an intentionally off target.
+// Callers compare container names, images and replicas, or apply a stopped
+// (zero-replica) revision; the UI auth config hash is not needed for either,
+// so the UI Deployment is built without the OAuth client ID. reconcileUI
+// applies the full UI template before the rollout gate runs.
 func ApplicationDeployments(cfg *costv1alpha1.CostManagementServiceConfig) []*appsv1.Deployment {
 	workers := CeleryWorkerDeployments(cfg)
 	deployments := make([]*appsv1.Deployment, 0, 6+len(workers))
 	deployments = append(deployments, KokuAPIDeployment(cfg), MasuDeployment(cfg),
-		RBACAPIDeployment(cfg), CeleryBeatDeployment(cfg), EnvoyDeployment(cfg), UIDeployment(cfg))
+		RBACAPIDeployment(cfg), CeleryBeatDeployment(cfg), EnvoyDeployment(cfg), UIDeployment(cfg, ""))
 	deployments = append(deployments, workers...)
 	return deployments
 }

@@ -18,7 +18,7 @@ const (
 	WorkloadCeleryBeat   Workload = "celery-beat"
 	WorkloadKeycloakSync Workload = "keycloak-sync"
 	WorkloadEnvoy        Workload = "envoy"
-	WorkloadUIOAuthProxy Workload = "ui-oauth-proxy"
+	WorkloadUIAuthProxy  Workload = "ui-auth-proxy"
 	WorkloadUIApp        Workload = "ui-app"
 )
 
@@ -86,11 +86,11 @@ func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {
 		CeleryWorkload("refresh"):    sz(0, res("100m", "200m", "1Gi", "2Gi")),
 		CeleryWorkload("summary"):    sz(2, res("250m", "500m", "1Gi", "2Gi")),
 		CeleryWorkload("download"):   sz(0, res("200m", "400m", "1Gi", "2Gi")),
-		CeleryWorkload("ocp"):        sz(2, res("250m", "500m", "512Mi", "1Gi")),
+		CeleryWorkload("ocp"):        sz(2, res("250m", "500m", "512Mi", "2Gi")),
 		CeleryWorkload("cost_model"): sz(1, res("100m", "200m", "1Gi", "2Gi")),
 		WorkloadKeycloakSync:         szNoReplicas(res("100m", "250m", "256Mi", "512Mi")),
 		WorkloadEnvoy:                sz(2, res("100m", "500m", "128Mi", "256Mi")),
-		WorkloadUIOAuthProxy:         sz(1, res("50m", "100m", "64Mi", "128Mi")),
+		WorkloadUIAuthProxy:          sz(1, res("50m", "100m", "64Mi", "128Mi")),
 		WorkloadUIApp:                szNoReplicas(res("50m", "100m", "64Mi", "128Mi")),
 	}
 

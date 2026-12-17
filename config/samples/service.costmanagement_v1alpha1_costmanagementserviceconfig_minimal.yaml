@@ -67,28 +67,24 @@ spec:
       realm: "kubernetes"
     envoy:
       image:
-        repository: registry.redhat.io/openshift-service-mesh/proxyv2-rhel9
-        tag: "2.6"
+        repository: registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9
+        tag: "1.31.4"
 
   costManagement:
     api:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
     masu:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
 
   ui:
     app:
       image:
-        repository: quay.io/insights-onprem/koku-ui-onprem
-        tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-    oauthProxy:
-      image:
-        repository: registry.redhat.io/rhceph/oauth2-proxy-rhel9
-        tag: "v7.6.0"
+        repository: quay.io/project-koku/koku-ui-onprem
+        tag: "v0.0.2"
 
   monitoring:
     enabled: false

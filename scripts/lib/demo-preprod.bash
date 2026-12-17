@@ -22,8 +22,8 @@ patch_operator_dockerfile() {
 
 # Fill the BYOI sample CR: apps domain, public Keycloak issuer, lab TLS skip-verify.
 #
-# Optional workload image overrides (used by `demo-preprod.sh --crc` for arm64;
-# unset on the amd64/clusterbot path, so the rendered CR is byte-identical there):
+# Optional workload image overrides (arm64 rebuilds; when unset, the rendered
+# CR uses the sample's images unchanged):
 #   DEMO_KOKU_IMAGE / DEMO_KOKU_TAG              koku api + masu
 #   DEMO_UI_IMAGE / DEMO_UI_TAG                  koku-ui-onprem
 
@@ -65,31 +65,26 @@ text = text.replace('      # issuerURL: "https://keycloak-keycloak.apps.example.
 text = text.replace("      # tls:\n", "")
 text = text.replace("      #   insecureSkipVerify: true   # dev only when issuer uses a private CA\n", "")
 
-# Optional per-workload image overrides. Each needle is the verbatim line from
-# config/samples/byoi/app/costmanagementserviceconfig.yaml; when the matching
-# env var is empty the line is left untouched (amd64 path renders unchanged).
-_overrides = [
-    ("DEMO_KOKU_IMAGE",       "repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku-onprem"),
-    ("DEMO_KOKU_TAG",         'tag: "2353b161432088ddd109382e944d8d8f05d3fa16"'),
-    ("DEMO_UI_IMAGE",         "repository: quay.io/insights-onprem/koku-ui-onprem"),
-    ("DEMO_UI_TAG",           'tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"'),
-]
-for env_key, needle in _overrides:
-    val = os.environ.get(env_key, "").strip()
-    if not val:
+# Match each repository with its tag because workloads can share a version.
+import re
+for component, repo, expected in (
+    ("KOKU", "quay.io/project-koku/koku-onprem", 2),
+    ("UI", "quay.io/project-koku/koku-ui-onprem", 1),
+):
+    image_key, tag_key = f"DEMO_{component}_IMAGE", f"DEMO_{component}_TAG"
+    image = os.environ.get(image_key, "").strip()
+    tag = os.environ.get(tag_key, "").strip()
+    if not image and not tag:
         continue
-    # Override values are spliced into YAML and registry URLs: restrict to a
-    # safe reference charset (review warning #17).
-    import re as _re
-    if not _re.fullmatch(r"[A-Za-z0-9._/:@-]+", val):
-        raise SystemExit(f"render_preprod_cr: {env_key} has invalid characters (allowed: A-Za-z0-9._/:@-): {val!r}")
-    if needle.startswith("repository: "):
-        repl = "repository: " + val
-    else:
-        repl = 'tag: "' + val + '"'
-    if needle not in text:
-        raise SystemExit(f"render_preprod_cr: {env_key} set but sample line not found: {needle}")
-    text = text.replace(needle, repl)
+    for key, value in ((image_key, image), (tag_key, tag)):
+        if value and not re.fullmatch(r"[A-Za-z0-9._/:@-]+", value):
+            raise SystemExit(f"render_preprod_cr: {key} has invalid characters: {value!r}")
+    pattern = rf'(?m)^( *)repository: {re.escape(repo)}\n( *)tag: "([^"]+)"$'
+    text, count = re.subn(pattern, lambda m: (
+        f'{m[1]}repository: {image or repo}\n{m[2]}tag: "{tag or m[3]}"'
+    ), text)
+    if count != expected:
+        raise SystemExit(f"render_preprod_cr: expected {expected} entries for {repo}, found {count}")
 
 # Demo-profile hardening: the default render drops the CI/test-only env vars
 # (IQE keeps them via DEMO_SMOKE=1 or the smoke sample). Strict — a drifted
@@ -322,14 +317,12 @@ olm_existing_csvs() {
   "$kubectl" get csv -n "$namespace" -o name 2>/dev/null | grep 'koku-service-operator' || true
 }
 
-# Loud warning for an existing install: every published bundle currently
-# shares CSV version 0.0.1 (upstream #220), so OLM will not treat a different
-# catalog tag as an upgrade — the installed operator stays as-is.
+# Different catalog builds can ship the same CSV.
 warn_existing_install() {
   local namespace="${1:?namespace required}"
   echo "  warning: a koku-service-operator CSV already exists in ${namespace}." >&2
-  echo "  Every published bundle currently shares CSV version 0.0.1, so OLM will not" >&2
-  echo "  treat a different catalog tag as an upgrade — the installed operator stays." >&2
+  echo "  Changing catalog tags alone does not upgrade an installed operator." >&2
+  echo "  Builds with the same CSV version have no upgrade edge." >&2
   echo "  Run --reset first when you want a different version." >&2
 }
 
@@ -436,12 +429,10 @@ assert_arch_compatible() {
   echo "error: cluster architecture is ${arch}, but these images cannot run on it:" >&2
   printf '  - %s\n' "${bad[@]}" >&2
   if [[ "$arch" == "arm64" ]]; then
-    echo "  The published v0.0.1 operator and UI images are amd64-only; multi-arch" >&2
-    echo "  builds are pending in project-koku/koku-service-operator#219. Pin arm64" >&2
-    echo "  rebuilds via the DEMO_*_IMAGE overrides, or set ARCH_CHECK=0 to skip this check." >&2
-  else
-    echo "  Pin images built for ${arch}, or set ARCH_CHECK=0 to skip this check." >&2
+    echo "  For an amd64-only operator use --source=local (project-koku/koku-service-operator#219)." >&2
+    echo "  Use DEMO_*_IMAGE overrides for workloads that lack arm64 support." >&2
   fi
+  echo "  Pin images built for ${arch}, or set ARCH_CHECK=0 to skip this check." >&2
   return 1
 }
 
@@ -882,20 +873,6 @@ DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE);
   fi
 }
 
-# An older demo created a namespace for Kafka (KAFKA_NAMESPACE, default kafka).
-# True only when that namespace exists and carries this demo's owner
-# annotation, so --uninstall removes our leftover but never a namespace the
-# demo does not own. An API error counts as "not ours".
-legacy_demo_namespace_owned() {
-  local kubectl="${1:?kubectl/oc binary}"
-  local ns="${2:?namespace required}"
-  local owner="${3:?owner required}"
-  local value
-  value="$("$kubectl" get namespace "$ns" --ignore-not-found \
-    -o jsonpath='{.metadata.annotations.service\.costmanagement\.openshift\.io/demo-owner}' 2>/dev/null)" || return 1
-  [[ -n "$value" && "$value" == "$owner" ]]
-}
-
 # Delete the Cost Management realm via the Keycloak Admin API, keeping the
 # Keycloak instance and the RHBK operator. Deleting the keycloakrealmimport
 # CR does NOT delete the realm — the API call is required. deploy-rhbk.sh
@@ -912,7 +889,14 @@ delete_keycloak_realm() {
   local user pass host
   user="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.username}' 2>/dev/null | base64 -d 2>/dev/null)" || true
   pass="$("$kubectl" get secret keycloak-initial-admin -n "$ns" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null)" || true
-  host="$("$kubectl" get route keycloak -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null)" || true
+  # KEYCLOAK_ADMIN_VIA=port-forward (as in deploy-rhbk.sh) reaches the Admin
+  # API through keycloak-service, for hosts that cannot resolve the apps Route.
+  local via="${KEYCLOAK_ADMIN_VIA:-route}"
+  if [[ "$via" == "port-forward" ]]; then
+    host="keycloak-service"
+  else
+    host="$("$kubectl" get route keycloak -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null)" || true
+  fi
   local remaining_import
   "$kubectl" -n "$ns" delete keycloakrealmimport kubernetes-realm --ignore-not-found --wait=true --timeout=180s || return 1
   if ! remaining_import="$("$kubectl" -n "$ns" get keycloakrealmimport kubernetes-realm --ignore-not-found -o name)"; then
@@ -939,8 +923,29 @@ delete_keycloak_realm() {
   fi
   echo "  deleting Keycloak realm '${realm}'…"
   local tls=(-k)
-  local ca=""
-  if [[ "${RHBK_INSECURE_TLS:-0}" != "1" ]]; then
+  local ca="" base="https://${host}" pf_pid=""
+  if [[ "$via" == "port-forward" ]]; then
+    local port="${KEYCLOAK_ADMIN_LOCAL_PORT:-18080}" waited=0
+    # The admin password goes to this port. A listener that answers before the
+    # port-forward starts is someone else's; refuse instead of sending it there.
+    if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/" 2>/dev/null; then
+      echo "error: 127.0.0.1:${port} is already in use; set KEYCLOAK_ADMIN_LOCAL_PORT to a free port (realm ${realm} NOT deleted)" >&2
+      return 1
+    fi
+    "$kubectl" -n "$ns" port-forward svc/keycloak-service "${port}:8080" >/dev/null 2>&1 &
+    pf_pid=$!
+    until curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/" 2>/dev/null && kill -0 "$pf_pid" 2>/dev/null; do
+      if (( waited >= 20 )) || ! kill -0 "$pf_pid" 2>/dev/null; then
+        kill "$pf_pid" 2>/dev/null || true
+        echo "error: port-forward to ${ns}/svc/keycloak-service failed (realm ${realm} NOT deleted)" >&2
+        return 1
+      fi
+      sleep 1
+      waited=$((waited + 1))
+    done
+    base="http://127.0.0.1:${port}"
+    tls=()
+  elif [[ "${RHBK_INSECURE_TLS:-0}" != "1" ]]; then
     ca="$(mktemp "${TMPDIR:-/tmp}/realm-ca-XXXXXX")"
     if "$kubectl" get secret router-ca -n openshift-ingress-operator \
         -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d >"$ca" 2>/dev/null && [[ -s "$ca" ]]; then
@@ -964,26 +969,28 @@ open(path, "w").write(
     + urllib.parse.urlencode({"username": user, "password": pw})
 )
 PY
-  token="$(curl -s --max-time 30 "${tls[@]}" -X POST \
-    "https://${host}/realms/master/protocol/openid-connect/token" \
+  token="$(curl -s --max-time 30 ${tls[@]+"${tls[@]}"} -X POST \
+    "${base}/realms/master/protocol/openid-connect/token" \
     --data "@${body}" 2>/dev/null | python3 -c 'import json,sys
 try:
     print(json.load(sys.stdin).get("access_token", ""))
 except Exception:
-    print("")')"
+    print("")')" || token=""
   rm -f "$body"
   if [[ -z "$token" ]]; then
-    echo "error: could not obtain a Keycloak admin token (realm ${realm} NOT deleted)" >&2
+    echo "error: could not obtain a Keycloak admin token from ${base} (realm ${realm} NOT deleted)" >&2
     [[ -n "$ca" ]] && rm -f "$ca"
+    [[ -n "$pf_pid" ]] && kill "$pf_pid" 2>/dev/null || true
     return 1
   fi
   local hdr
   hdr="$(mktemp "${TMPDIR:-/tmp}/realm-hdr-XXXXXX")"
   printf 'Authorization: Bearer %s\n' "$token" >"$hdr"
-  status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${tls[@]}" -X DELETE \
-    --header "@${hdr}" "https://${host}/admin/realms/${realm}" 2>/dev/null)" || status=000
+  status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 ${tls[@]+"${tls[@]}"} -X DELETE \
+    --header "@${hdr}" "${base}/admin/realms/${realm}" 2>/dev/null)" || status=000
   rm -f "$hdr"
   [[ -n "$ca" ]] && rm -f "$ca"
+  [[ -n "$pf_pid" ]] && kill "$pf_pid" 2>/dev/null || true
   case "$status" in
     2*)
       echo "  realm '${realm}' deleted"
@@ -1154,6 +1161,33 @@ wait_for_ui() {
   return 1
 }
 
+# The UI Deployment can be ready a reconcile or two before the operator
+# reports the CMSC as settled, so a verification right after wait_for_ui
+# sometimes saw Available=False or Progressing=True on a healthy install.
+# Wait until Available=True and Progressing=False. On timeout, warn and return
+# 0: verify_conditions prints the table and remains the pass/fail gate.
+wait_for_cmsc_settled() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace required}"
+  local cr="${3:?CR name required}"
+  local timeout="${4:-${DEMO_SETTLE_TIMEOUT_SECONDS:-300}}"
+  local poll="${DEMO_SETTLE_POLL_SECONDS:-10}"
+  local deadline=$((SECONDS + timeout)) available progressing
+  while :; do
+    available="$("$kubectl" -n "$namespace" get cmsc "$cr" -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" || available=""
+    progressing="$("$kubectl" -n "$namespace" get cmsc "$cr" -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}' 2>/dev/null)" || progressing=""
+    if [[ "$available" == "True" && "$progressing" == "False" ]]; then
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "  warning: CMSC ${namespace}/${cr} not settled after ${timeout}s (Available=${available:-unknown}, Progressing=${progressing:-unknown}); verifying anyway" >&2
+      return 0
+    fi
+    echo "  waiting for CMSC to settle (Available=${available:-unknown}, Progressing=${progressing:-unknown})…"
+    sleep "$poll"
+  done
+}
+
 # Fixture test hooks must never activate in a production install: the caller
 # must set DEMO_ALLOW_FIXTURES=1 explicitly (the offline test runner does).
 fixtures_allowed() {
@@ -1252,6 +1286,188 @@ oauth_mirror_needed() {
   fi
   # Secret exists: still needed when Keycloak is being (re)provisioned.
   [[ "$keycloak_skipped" != "1" ]]
+}
+
+# valid_sync_client_id checks the Keycloak sync client ID that deploy-rhbk.sh
+# provisioned (RBAC_SYNC_CLIENT_ID). The CronJob reads the ID from the CR and
+# only the secret from the Secret, so the CR must name the same client.
+valid_sync_client_id() {
+  if [[ ! "$1" =~ ^[A-Za-z0-9._-]{1,255}$ ]]; then
+    echo "error: invalid Keycloak sync client ID: ${1}" >&2
+    return 1
+  fi
+}
+
+# Enable spec.rbac.keycloakSync in a rendered CR when deploy-rhbk.sh has
+# mirrored the sync client Secret into the app namespace. Without the sync,
+# realm users (the demo admin included) never become RBAC principals, so even
+# an org admin gets no Cost Management permissions. Leaves a CR that already
+# configures keycloakSync unchanged. Prints one line: "enabled (<secret>)" or
+# "skipped: <reason>".
+add_keycloak_sync() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local cr_file="${2:?CR file}"
+  local namespace="${3:?namespace}"
+  local secret="${4:-keycloak-client-secret-rbac-sync}"
+  local client_id="${5:-${RBAC_SYNC_CLIENT_ID:-rbac-keycloak-sync}}"
+  if [[ ! "$secret" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]]; then
+    echo "error: invalid Secret name for the Keycloak sync client: ${secret}" >&2
+    return 1
+  fi
+  if ! valid_sync_client_id "$client_id"; then
+    return 1
+  fi
+  if ! "$kubectl" -n "$namespace" get secret "$secret" >/dev/null 2>&1; then
+    echo "skipped: no Secret ${namespace}/${secret} (deploy-rhbk.sh creates it)"
+    return 0
+  fi
+  python3 - "$cr_file" "$secret" "$client_id" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path, secret, client_id = sys.argv[1:4]
+text = Path(path).read_text()
+if "keycloakSync:" in text:
+    print("skipped: the CR already configures spec.rbac.keycloakSync")
+    sys.exit(0)
+anchor = "\n  rbac:\n"
+if text.count(anchor) != 1:
+    print("error: expected exactly one spec.rbac block in the rendered CR", file=sys.stderr)
+    sys.exit(1)
+block = (
+    "    keycloakSync:\n"
+    "      enabled: true\n"
+    f"      clientId: {json.dumps(client_id)}\n"
+    "      clientSecretRef:\n"
+    f"        name: {secret}\n"
+    "        key: CLIENT_SECRET\n"
+)
+Path(path).write_text(text.replace(anchor, anchor + block, 1))
+print(f"enabled ({secret})")
+PY
+}
+
+# keycloak_sync_configured reports whether a live spec.rbac.keycloakSync JSON
+# object was configured: it has an enabled key or clientSecretRef names a Secret.
+keycloak_sync_configured() {
+  python3 -c 'import json, sys
+raw = sys.argv[1].strip()
+try:
+    spec = json.loads(raw) if raw else {}
+except ValueError:
+    sys.exit(0)  # unreadable: leave it alone
+if not isinstance(spec, dict):
+    sys.exit(0)
+ref = spec.get("clientSecretRef") or {}
+sys.exit(0 if "enabled" in spec or (isinstance(ref, dict) and ref.get("name")) else 1)' "$1"
+}
+
+# ensure_live_keycloak_sync is add_keycloak_sync for a CR that is already
+# applied, as after a --source=manual install: the console flow applies the
+# rendered CR without spec.rbac.keycloakSync. Enables it with a merge patch when
+# the sync client Secret exists and the CR does not configure keycloakSync.
+# Prints one line: "enabled (<secret>)" or "skipped: <reason>".
+ensure_live_keycloak_sync() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace}"
+  local cr_name="${3:?CR name}"
+  local secret="${4:-keycloak-client-secret-rbac-sync}"
+  local client_id="${5:-${RBAC_SYNC_CLIENT_ID:-rbac-keycloak-sync}}"
+  local current patch
+  if [[ ! "$secret" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]]; then
+    echo "error: invalid Secret name for the Keycloak sync client: ${secret}" >&2
+    return 1
+  fi
+  if ! valid_sync_client_id "$client_id"; then
+    return 1
+  fi
+  if ! "$kubectl" -n "$namespace" get secret "$secret" >/dev/null 2>&1; then
+    echo "skipped: no Secret ${namespace}/${secret} (deploy-rhbk.sh creates it)"
+    return 0
+  fi
+  if ! current="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync}')"; then
+    echo "error: cannot read CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
+  # The operator's finalizer update writes keycloakSync back as a placeholder:
+  # the field is a struct, so it serializes as {clientSecretRef: {name: "",
+  # key: ""}} plus the CRD defaults, never an enabled key (omitempty drops
+  # false). An enabled key (true or false) or a named Secret is configuration.
+  if keycloak_sync_configured "$current"; then
+    echo "skipped: the CR already configures spec.rbac.keycloakSync"
+    return 0
+  fi
+  patch="$(python3 -c 'import json, sys
+print(json.dumps({"spec": {"rbac": {"keycloakSync": {"enabled": True, "clientId": sys.argv[2], "clientSecretRef": {"name": sys.argv[1], "key": "CLIENT_SECRET"}}}}}))' "$secret" "$client_id")"
+  if ! "$kubectl" -n "$namespace" patch cmsc "$cr_name" --type=merge -p "$patch" >/dev/null; then
+    echo "error: cannot enable spec.rbac.keycloakSync on CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
+  echo "enabled (${secret})"
+}
+
+# Run one Keycloak principal sync now instead of waiting for the CronJob's
+# first scheduled run (up to 15 minutes), so the realm users exist as RBAC
+# principals before the tenant smoke check. Skips when the CronJob is absent
+# (keycloakSync disabled). Prints "completed (<job>)" or "skipped: <reason>";
+# returns 1 when the Job fails or does not finish within the timeout.
+run_keycloak_sync_once() {
+  local kubectl="${1:?kubectl/oc binary}"
+  local namespace="${2:?namespace}"
+  local cr_name="${3:?CR name}"
+  local timeout="${4:-300}"
+  local cronjob="${cr_name}-rbac-keycloak-sync"
+  local job state deadline enabled
+  # Read the CR first: a sync disabled moments ago may still have a CronJob
+  # until the operator reconciles, and must not get a manual run.
+  # A failed read must not look like a disabled sync: the install would go on
+  # without the sync it asked for.
+  if ! enabled="$("$kubectl" -n "$namespace" get cmsc "$cr_name" -o jsonpath='{.spec.rbac.keycloakSync.enabled}')"; then
+    echo "error: cannot read spec.rbac.keycloakSync.enabled on CMSC ${namespace}/${cr_name}" >&2
+    return 1
+  fi
+  if [[ "$enabled" != "true" ]]; then
+    echo "skipped: spec.rbac.keycloakSync is not enabled on ${namespace}/${cr_name}"
+    return 0
+  fi
+  if ! "$kubectl" -n "$namespace" get cronjob "$cronjob" >/dev/null 2>&1; then
+    # Just enabled (as after a manual install): wait for the operator to
+    # create the CronJob.
+    deadline=$((SECONDS + timeout))
+    until "$kubectl" -n "$namespace" get cronjob "$cronjob" >/dev/null 2>&1; do
+      if (( SECONDS >= deadline )); then
+        echo "error: spec.rbac.keycloakSync is enabled but CronJob ${namespace}/${cronjob} did not appear within ${timeout}s" >&2
+        return 1
+      fi
+      sleep "${DEMO_SYNC_POLL_SECONDS:-5}"
+    done
+  fi
+  # Job names are DNS labels (63 characters); keep room for the suffix.
+  job="${cronjob:0:46}-demo-$(date +%s)"
+  if ! "$kubectl" -n "$namespace" create job "$job" --from="cronjob/${cronjob}" >/dev/null; then
+    echo "error: could not start a Job from CronJob ${namespace}/${cronjob}" >&2
+    return 1
+  fi
+  deadline=$((SECONDS + timeout))
+  while (( SECONDS < deadline )); do
+    state="$("$kubectl" -n "$namespace" get job "$job" \
+      -o jsonpath='{.status.conditions[?(@.status=="True")].type}' 2>/dev/null)" || state=""
+    case " ${state} " in
+      *" Complete "*)
+        echo "completed (${job})"
+        return 0
+        ;;
+      *" Failed "*)
+        echo "error: Keycloak principal sync Job ${namespace}/${job} failed" >&2
+        "$kubectl" -n "$namespace" logs "job/${job}" --all-containers --tail=20 >&2 2>/dev/null || true
+        return 1
+        ;;
+    esac
+    sleep "${DEMO_SYNC_POLL_SECONDS:-5}"
+  done
+  echo "error: Keycloak principal sync Job ${namespace}/${job} did not finish within ${timeout}s" >&2
+  return 1
 }
 
 # List the realm's CMMO client under spec.rbac.reportingClients of a rendered CR,

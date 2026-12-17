@@ -81,7 +81,7 @@ production.
 | S3 | `objectStorage.useSSL: true` | `caCertSecretName` when the endpoint uses a custom CA | `ca.crt` |
 | Keycloak / issuer | `auth.keycloak.url` must use HTTPS; `issuerURL` must use HTTPS when set | `auth.keycloak.tls.caCertSecretName` (skip CA only in lab) | `ca.crt` |
 | API Route | Edge TLS + `insecureEdgeTerminationPolicy: Redirect` (CRD allows `edge` only) | Custom router cert via OpenShift Route / ingress controller | OpenShift router |
-| UI Route | Passthrough so oauth2-proxy terminates TLS | Leave as-is; Service CA on the UI Service | Service CA |
+| UI Route | Reencrypt; the router re-encrypts to the UI auth-proxy, which terminates TLS | Leave as-is; Service CA on the UI Service | Service CA |
 
 CMMO uploads to this instance must use an HTTPS `api_url` against the gateway
 Route. See [cmmo.md](cmmo.md).
@@ -167,7 +167,13 @@ The operator does **not** back up or restore anything. You own:
 
 Restore order: restore Postgres and buckets, restore Secrets into the CR
 namespace, then re-apply the CR (or let the operator reconcile). Schema Jobs
-are not re-run for a tag that already succeeded.
+are not re-run for a tag that already succeeded, so a database restored from an
+older snapshot at the **same address** is not re-migrated automatically (pointing the CR at a
+different reachable database is: it replays the migrations after a brief drain). Stop the application writers
+**before** restoring, then have the operator replay the migrations: see
+[Replaying migrations after a snapshot restore](../design/application-upgrades.md#replaying-migrations-after-a-snapshot-restore-operator-assisted)
+(pause, wait for a fresh `Paused=True`, stop writers, restore, delete receipts, resume; a held
+upgrade also needs an operation-bound `Retry`).
 
 ## Operator behavior you should plan for
 

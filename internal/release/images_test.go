@@ -53,14 +53,38 @@ func TestBundleRelatedImagesMatchRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	related := map[string]string{}
+	var operator string
 	for _, image := range csv.Spec.RelatedImages {
-		if image.Name != "koku-service-operator" {
-			related[image.Name] = image.Image
+		if image.Name == "koku-service-operator" {
+			operator = image.Image
+			continue
 		}
+		if _, exists := related[image.Name]; exists {
+			t.Fatalf("duplicate related image %q", image.Name)
+		}
+		related[image.Name] = image.Image
 	}
-	shippedRelease := map[string]string(mustCurrentBundle(t))
+	shippedRelease := mustCurrentBundle(t)
+	if operator == "" || len(related) != len(shippedRelease) {
+		t.Fatal("incomplete bundle image set")
+	}
+	// IMG can select a development operator by tag or digest. Accept either
+	// the complete embedded map or a fully pinned release, never a mixture.
+	// CI independently verifies each release digest against the public index.
 	if !maps.Equal(related, shippedRelease) {
-		t.Fatal("bundle operands differ from the operator's shipped release manifest; regenerate the bundle")
+		if image, err := ParseImage(operator); err != nil || image.Digest == "" {
+			t.Fatalf("pinned operands require a pinned operator, got %q", operator)
+		}
+		for key, ref := range shippedRelease {
+			source, err := ParseImage(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pin, err := ParseImage(related[key])
+			if err != nil || pin.Repository != source.Repository || pin.Digest == "" {
+				t.Fatalf("expected index pin for %s, got %q", ref, related[key])
+			}
+		}
 	}
 	var environ []string
 	for _, deployment := range csv.Spec.Install.Spec.Deployments {
@@ -77,8 +101,8 @@ func TestBundleRelatedImagesMatchRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(map[string]string(fromCSV), shippedRelease) {
-		t.Fatalf("manager %s* variables differ from the shipped release; regenerate the bundle", EnvPrefix)
+	if !maps.Equal(map[string]string(fromCSV), related) {
+		t.Fatalf("manager %s* variables differ from relatedImages; regenerate the bundle", EnvPrefix)
 	}
 }
 
@@ -101,7 +125,6 @@ func TestDefaultSampleResolvesFromRelease(t *testing.T) {
 		"spec.costManagement.masu.image": cfg.Spec.CostManagement.Masu.Image,
 		"spec.auth.envoy.image":          cfg.Spec.Auth.Envoy.Image,
 		"spec.ui.app.image":              cfg.Spec.UI.App.Image,
-		"spec.ui.oauthProxy.image":       cfg.Spec.UI.OAuthProxy.Image,
 	} {
 		if hasReference(image) {
 			t.Errorf("default sample pins %s; leave operand images to the release", path)
@@ -130,7 +153,7 @@ func TestEnvironmentOverridesEmbeddedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fromEnv["oauthProxy"] != "registry.example.com/oauthproxy:v2" || len(fromEnv) != len(embedded) {
+	if fromEnv["gateway"] != "registry.example.com/gateway:v2" || len(fromEnv) != len(embedded) {
 		t.Fatalf("environment release = %v", fromEnv)
 	}
 	if fromEnv.ID() == embedded.ID() {
@@ -232,11 +255,11 @@ func TestParseBundleReturnsContextualErrors(t *testing.T) {
 	if _, err := parseBundle([]byte("{")); err == nil || !strings.Contains(err.Error(), "decode embedded images.json") {
 		t.Fatalf("malformed embedded JSON error = %v", err)
 	}
-	_, err := parseBundle([]byte(`{"koku":"quay.io/project-koku/koku:v1"}`))
+	_, err := parseBundle([]byte(`{"koku":"quay.io/project-koku/koku-onprem:v1"}`))
 	if err == nil || !strings.Contains(err.Error(), `missing required image "gateway"`) {
 		t.Fatalf("incomplete embedded image map error = %v", err)
 	}
-	data := []byte(`{"gateway":"invalid","koku":"x","oauthProxy":"x","ui":"x"}`)
+	data := []byte(`{"gateway":"invalid","koku":"x","ui":"x"}`)
 	_, err = parseBundle(data)
 	if err == nil || !strings.Contains(err.Error(), `image "gateway"`) {
 		t.Fatalf("invalid embedded image reference error = %v", err)
@@ -246,26 +269,24 @@ func TestParseBundleReturnsContextualErrors(t *testing.T) {
 func TestAutomaticReleaseEdges(t *testing.T) {
 	original := &cost.CostManagementServiceConfig{}
 	original.Spec.Upgrade.ImagePolicy = "FollowOperator"
-	effective := original.DeepCopy()
-	old := mustCurrentBundle(t)
-	if err := old.Resolve(effective); err != nil {
+	var sources []string
+	if err := json.Unmarshal(compatibleSources, &sources); err != nil {
 		t.Fatal(err)
 	}
-	source := &cost.ApplicationRevision{ReleaseID: old.ID(), ReleaseManaged: old.Matches(effective), Images: map[string]string{}}
-	for key, image := range ImageFields(effective) {
-		source.Images[key], _ = resources.ImageRef(*image)
+	if len(sources) == 0 {
+		t.Fatal("expected a supported development upgrade source")
 	}
-	source.Images["masu"] = source.Images["koku"]
-	target := map[string]string{}
-	maps.Copy(target, source.Images)
 	next := mustCurrentBundle(t)
-	next["koku"] = "quay.io/project-koku/koku:v2"
-	target["koku"], target["masu"] = next["koku"], next["koku"]
+	target := maps.Clone(map[string]string(next))
+	target["masu"] = next["koku"]
+	previous := maps.Clone(target)
+	previous["koku"] = "quay.io/example/koku:previous"
+	previous["masu"] = previous["koku"]
+	source := &cost.ApplicationRevision{ReleaseID: sources[0], ReleaseManaged: true, Images: previous}
 	if err := next.ValidateTransition(original, source, target); err != nil {
 		t.Fatal(err)
 	}
-	missingImage := Bundle{}
-	maps.Copy(missingImage, next)
+	missingImage := maps.Clone(next)
 	delete(missingImage, "ui")
 	err := missingImage.ValidateTransition(original, source, target)
 	if err == nil || !strings.Contains(err.Error(), `missing required image "ui"`) {
@@ -281,9 +302,24 @@ func TestAutomaticReleaseEdges(t *testing.T) {
 	if err := next.ValidateTransition(original, source, target); err == nil {
 		t.Fatal("unknown source release accepted")
 	}
-	source.ReleaseID = old.ID()
+	source.ReleaseID = sources[0]
 	target["ui"] = "custom/ui:v1"
 	if err := next.ValidateTransition(original, source, target); err == nil {
 		t.Fatal("mixed target accepted as a shipped combination")
+	}
+}
+
+func TestCurrentReleaseDoesNotAuthorizeFutureUpgrades(t *testing.T) {
+	requested := &cost.CostManagementServiceConfig{}
+	requested.Spec.Upgrade.ImagePolicy = cost.ImagePolicyFollowOperator
+	current := mustCurrentBundle(t)
+	source := &cost.ApplicationRevision{ReleaseID: current.ID(), ReleaseManaged: true, Images: current}
+	future := maps.Clone(current)
+	future["koku"] = "quay.io/project-koku/koku-onprem:v2"
+	target := maps.Clone(map[string]string(future))
+	target["masu"] = future["koku"]
+	err := future.ValidateTransition(requested, source, target)
+	if err == nil || !strings.Contains(err.Error(), "no declared operator-managed upgrade edge") {
+		t.Fatalf("expected an undeclared upgrade error, got %v", err)
 	}
 }

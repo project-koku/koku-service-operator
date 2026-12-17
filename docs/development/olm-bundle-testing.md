@@ -33,7 +33,7 @@ Do **not** set `IMAGE_TAG_BASE` to the `*-bundle` repo name.
 (Konflux) builds; only the bundle content differs.
 
 The operator reads its operand images from `RELATED_IMAGE_<KEY>` variables on
-the manager Deployment (`oauthProxy` → `RELATED_IMAGE_OAUTH_PROXY`). With none
+the manager Deployment (`gateway` → `RELATED_IMAGE_GATEWAY`). With none
 set (`make run`, `make deploy`) it uses the embedded
 `internal/release/images.json`; with any set they are the complete release,
 and a partial set fails at startup.
@@ -42,15 +42,24 @@ and a partial set fails at startup.
 operator pullspec (`OPERATOR`) to the CSV's `relatedImages` and
 `RELATED_IMAGE_*` variables.
 
-- **Upstream:** `make bundle` runs it with `images.json`, so the committed
-  `bundle/` is the upstream release. GitHub Actions publishes it to quay.io.
+- **Upstream:** `make bundle` runs it with `internal/release/images.json`.
+  Release and drift builds resolve operand tags to index digests using
+  Skopeo and jq. Plain `make bundle` also resolves the published operator tag.
+  Explicit `IMG` or `IMAGE_TAG_BASE` development builds keep tagged operands.
+  Local runs and deployments default to the published `main` image.
+  Set `IMG` or `IMAGE_TAG_BASE` to your own repository for local pushes.
+  CI owns `main`, `latest` and `v*` on the shared operator repository.
+  A custom base defaults to the versioned tag in that repository. The CI
+  drift check supplies the checked-in `IMAGE_SHA` so it can run before the
+  release tag exists. See the [community release procedure](community-release.md).
 - **Red Hat:** the `prepare-bundle` task in `.tekton/bundle-build-pipeline.yaml`
   (pull request and push PipelineRuns) runs it with the operands in
   `hack/bundle/downstream.yaml`, then sets `containerImage`, the manager image,
   `--operator-image` and the extra annotations before the image build. It also
   renames the OLM package (`koku-service-operator` upstream,
   `costmanagement-service-operator` downstream) in `bundle/metadata`, the
-  `bundle.Dockerfile` label and the CSV name.
+  `bundle.Dockerfile` label and the CSV name. It preserves the checked-in CSV
+  version generated from the Makefile. Check downstream image labels separately.
   The operator pullspec is `operatorRepository` at the digest of `operator`,
   the Konflux build that operator-to-bundle nudge PRs keep current. Release
   EC (`olm.unmapped_references`) then finds it in the same snapshot.

@@ -804,6 +804,13 @@ func (r *CostManagementServiceConfigReconciler) reconcileWorkers(ctx context.Con
 }
 
 func (r *CostManagementServiceConfigReconciler) waitForWorkerReadiness(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
+	// isDeploymentReady treats 0 replicas as intentionally off. For uploads
+	// that is not ready: with no Koku API pod, nothing accepts reports.
+	if replicas := resources.KokuAPIDeployment(cfg).Spec.Replicas; replicas != nil && *replicas == 0 {
+		r.setCondition(cfg, costv1alpha1.ConditionIngressReady, metav1.ConditionFalse, "KokuAPIScaledToZero",
+			"spec.costManagement.api.replicas is 0, so no Koku API pod accepts report uploads")
+		return Result{}, nil
+	}
 	ready, err := r.isDeploymentReady(ctx, cfg.Namespace, resources.NameKokuAPI(cfg))
 	if err != nil {
 		return Result{}, err
@@ -953,8 +960,10 @@ func (r *CostManagementServiceConfigReconciler) reconcileUI(ctx context.Context,
 		return Result{}, nil
 	}
 
+	clientID := string(oauthSecret.Data["client-id"])
 	for _, obj := range []client.Object{
-		resources.UIDeployment(cfg),
+		resources.UIAuthConfigMap(cfg, clientID),
+		resources.UIDeployment(cfg, clientID),
 		resources.UIService(cfg),
 	} {
 		if err := r.apply(ctx, cfg, obj); err != nil {
@@ -980,8 +989,8 @@ func (r *CostManagementServiceConfigReconciler) reconcileUI(ctx context.Context,
 		return Result{}, fmt.Errorf("consolelink: %w", err)
 	}
 
-	// The OAuth Secret and Route do not prove the UI is serving: oauth2-proxy
-	// can crash-loop (e.g. it cannot verify the Keycloak TLS chain). Gate
+	// The OAuth Secret and Route do not prove the UI is serving: the auth
+	// sidecar can crash-loop (e.g. on an invalid rendered config). Gate
 	// UIReady on the Deployment, using the same Available=False wait clock
 	// and DeploymentNotReady timeout as the other workloads.
 	waits := []deploymentWait{{resources.NameUI(cfg), reasonWaitingForUI, msgWaitingForUI, "UI"}}

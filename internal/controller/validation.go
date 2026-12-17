@@ -82,11 +82,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 			reasonDatabaseSecretNameMissing, msg)
 		allReady = false
 	} else {
-		port := cfg.Spec.Database.Port
-		if port == 0 {
-			port = 5432
-		}
-		addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+		addr := databaseAddress(host, cfg.Spec.Database.Port)
 		if err := r.probeTCP(addr, validationTimeout); err != nil {
 			msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
 			r.emitDependencyFailed(cfg, costv1alpha1.ConditionDatabaseReady, msg)
@@ -166,6 +162,16 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 	return Result{}, nil
 }
 
+// databaseAddress is the host:port the validation stage probes (port defaults
+// to 5432). The upgrade planner's reachability gate uses it too, so both agree on
+// what "the requested database endpoint" is.
+func databaseAddress(host string, port int32) string {
+	if port == 0 {
+		port = 5432
+	}
+	return net.JoinHostPort(host, fmt.Sprintf("%d", port))
+}
+
 func (r *CostManagementServiceConfigReconciler) probeTCP(addr string, timeout time.Duration) error {
 	if r.dependencyProbe != nil {
 		return r.dependencyProbe(addr, timeout)
@@ -184,7 +190,7 @@ func (r *CostManagementServiceConfigReconciler) validateOIDC(ctx context.Context
 	}
 
 	jwksURL := resources.KeycloakJWKSURL(cfg)
-	insecure := cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify
+	insecure := resources.KeycloakSkipVerify(cfg)
 	caCertPool, err := r.keycloakCACertPool(ctx, cfg)
 	if err != nil {
 		r.setCondition(cfg, costv1alpha1.ConditionAuthReady, metav1.ConditionFalse,
@@ -200,12 +206,8 @@ func (r *CostManagementServiceConfigReconciler) validateOIDC(ctx context.Context
 		"OIDCReachable", jwksURL)
 }
 
-// keycloakCACertPool loads the configured Keycloak CA unless TLS verification
-// was explicitly disabled. A nil pool preserves the system CA behavior.
+// keycloakCACertPool adds the configured CA to system trust, even in lab configurations.
 func (r *CostManagementServiceConfigReconciler) keycloakCACertPool(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (*x509.CertPool, error) {
-	if cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify {
-		return nil, nil
-	}
 	caName := cfg.Spec.Auth.Keycloak.TLS.CACertSecretName
 	if caName == "" {
 		return nil, nil

@@ -5,7 +5,7 @@
 #
 # The prerequisites are "BYOI" (bring your own infrastructure): the operator
 # never provisions them — it validates and connects to whatever the CR points
-# at. For evaluation this demo deploys its own minimal instances of the five
+# at. For evaluation this demo deploys its own minimal instances of the four
 # services (single replicas, no TLS; `--uninstall` removes them wholesale,
 # `--reset` keeps them — instance + data reset only); for production,
 # point the CR at your own managed services instead.
@@ -30,14 +30,13 @@
 #   ./scripts/demo-preprod.sh --console        # print the OpenShift console URL and username
 #   ./scripts/demo-preprod.sh --prereqs-only   # install prerequisites only, then stop
 #   ./scripts/demo-preprod.sh --skip-prereqs --cr-file <cmsc.yaml>  # operator on existing infra
-#   ./scripts/demo-preprod.sh --single-node   # accepted for compatibility; no effect since Kafka was retired (alias: --crc)
 #
 # Common examples:
 #   # Evaluate on a full OpenShift cluster — latest stable operator (registry via OLM)
 #   ./scripts/demo-preprod.sh --context my-context   # kubeconfig context name — oc config get-contexts lists yours
 #
-#   # Develop on CRC — operator built from this checkout, small-cluster sizing
-#   ./scripts/demo-preprod.sh --context crc --single-node --source local
+#   # Develop on CRC — operator built from this checkout
+#   ./scripts/demo-preprod.sh --context crc --source local
 #   #   after code changes: add --rebuild   |   fast retry: --reset (wipes
 #   #   instance + data, keeps infra)       |   leave clean: --uninstall
 #
@@ -91,7 +90,6 @@ DEMO_NO_OPEN="${DEMO_NO_OPEN:-0}"
 DEMO_ORG_ID="${DEMO_ORG_ID:-1234567}"
 DEMO_ACCOUNT_NUMBER="${DEMO_ACCOUNT_NUMBER:-7890123}"
 REALM_NAME="${REALM_NAME:-kubernetes}"
-SINGLE_NODE="${SINGLE_NODE:-0}"
 DEMO_WATCH="${DEMO_WATCH:-0}"
 DEMO_BOOTSTRAP_TENANT="${DEMO_BOOTSTRAP_TENANT:-0}"
 DEMO_CONSOLE="${DEMO_CONSOLE:-0}"
@@ -142,8 +140,8 @@ usage_env() {
   echo "Most command-line flags have an environment-variable equivalent of the"
   echo "same name (--source → SOURCE). Exceptions: --no-tmux → DEMO_NO_TMUX,"
   echo "--cr-file → USER_CR_FILE (CR_FILE is the manual mode's output path),"
-  echo "--context → KUBE_CONTEXT, --single-node → SINGLE_NODE. Full annotated"
-  echo "list with formats: scripts/demo-preprod.env.example"
+  echo "--context → KUBE_CONTEXT. Full annotated list with formats:"
+  echo "scripts/demo-preprod.env.example"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -159,7 +157,6 @@ while [[ $# -gt 0 ]]; do
       KUBE_CONTEXT="$2"
       shift
       ;;
-    --crc|--single-node) SINGLE_NODE=1 ;;
     --watch) DEMO_WATCH=1 ;;
     --bootstrap-tenant) DEMO_BOOTSTRAP_TENANT=1; DEMO_WATCH=1 ;;
     --console) DEMO_CONSOLE=1 ;;
@@ -227,9 +224,7 @@ load_env_file() {
 # load order below is the precedence:
 #   real env > .local.env > .env.example
 # (.local.env must win over the example's uncommented defaults — review
-# critical #14. arm64 workload image overrides live in
-# scripts/demo-preprod.arm64.env — an opt-in template you copy into
-# .local.env; no flag auto-loads it.)
+# critical #14. No flag auto-loads scripts/demo-preprod.arm64.env.)
 load_env_file "${ROOT}/scripts/demo-preprod.local.env"
 load_env_file "${ROOT}/scripts/demo-preprod.env.example"
 
@@ -243,9 +238,8 @@ if [[ "$DEMO_RESET" == "1" && "$DEMO_UNINSTALL" == "1" ]]; then
   echo "  --uninstall removes the demo-owned application and infrastructure namespaces" >&2
   exit 2
 fi
-# Destructive modes must name their target (review: --crc --reset could hit the
-# wrong cluster once the flag stopped pinning the crc context): refuse the
-# implicit current context so muscle memory cannot destroy a random cluster.
+# Destructive modes must name their target: refuse the implicit current
+# context so muscle memory cannot destroy a random cluster.
 if [[ ( "$DEMO_RESET" == "1" || "$DEMO_UNINSTALL" == "1" ) && -z "${KUBE_CONTEXT:-}" ]]; then
   echo "error: --reset and --uninstall refuse the implicit current kube context" >&2
   echo "  Name the target explicitly: --context <name> (oc config get-contexts lists yours)" >&2
@@ -308,21 +302,16 @@ if [[ -n "${CHANNEL:-}" && ! "${CHANNEL:-}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "error: CHANNEL must match [A-Za-z0-9._-]+ (got '${CHANNEL}')" >&2
   exit 2
 fi
-for _nsvar in NAMESPACE CR_NAME INFRA_NAMESPACE KAFKA_NAMESPACE KEYCLOAK_NAMESPACE CATALOG_NAME; do
+for _nsvar in NAMESPACE CR_NAME INFRA_NAMESPACE KEYCLOAK_NAMESPACE CATALOG_NAME; do
   if [[ -n "${!_nsvar:-}" && ! "${!_nsvar}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
     echo "error: ${_nsvar} must be a DNS-1123 label (lowercase alphanumerics and '-'): ${!_nsvar}" >&2
     exit 2
   fi
 done
-# SINGLE_NODE (--single-node / --crc) only shrank the demo Kafka; with Kafka
-# retired it has no effect and is kept so existing invocations still work.
 NAMESPACE="${NAMESPACE:-cost-byoi}"
 CR_NAME="${CR_NAME:-cost-management}"
 INFRA_NAMESPACE="${INFRA_NAMESPACE:-cost-byoi-infra}"
 KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
-# Older demos created this namespace for Kafka. The demo no longer creates it;
-# --uninstall removes it only if it still carries this demo's owner annotation.
-KAFKA_NAMESPACE="${KAFKA_NAMESPACE:-kafka}"
 CATALOG_REPO="${CATALOG_REPO:-quay.io/project-koku}"
 # A bare namespace would build a docker.io image reference while discovery
 # still queries quay.io (cross-model review #7) — normalize to a full host.
@@ -380,11 +369,11 @@ STEP_N=0
 # Flag-parsed values must be exported: the tmux wrapper serializes the
 # exported environment into the inner run (a pane inherits the tmux SERVER's
 # environment, not the caller's, so shell variables would be lost).
-export DEMO_RESET DEMO_UNINSTALL DEMO_REBUILD DEMO_NO_OPEN SINGLE_NODE PREREQS_ONLY SKIP_PREREQS DEMO_BOOTSTRAP_TENANT \
+export DEMO_RESET DEMO_UNINSTALL DEMO_REBUILD DEMO_NO_OPEN PREREQS_ONLY SKIP_PREREQS DEMO_BOOTSTRAP_TENANT \
        USER_CR_FILE VERSION CHANNEL CATALOG_REPO ARCH_CHECK CONTAINER_TOOL \
        KUBE_CONTEXT OPEN_BROWSER CONSOLE_USERNAME CONSOLE_PASSWORD CR_FILE \
        BUILD_MODE IMAGE_TAG IMG WATCHER STORAGE_CLASS DEMO_SMOKE DEMO_RHBK_CHANNEL \
-       SINGLE_NODE DEMO_ORG_ID DEMO_ACCOUNT_NUMBER REALM_NAME \
+       DEMO_ORG_ID DEMO_ACCOUNT_NUMBER REALM_NAME \
        CMMO_TYPED_IDENTITY COST_MGMT_OPERATOR_CLIENT_ID
 case "$SOURCE" in
   registry) STEP_TOTAL=8 ;;
@@ -472,7 +461,6 @@ Pre-prod demo plan
   reset:       ${DEMO_RESET}
   uninstall:   ${DEMO_UNINSTALL}
   rebuild:     ${DEMO_REBUILD}
-  profile:     $([[ "$SINGLE_NODE" == "1" ]] && echo "single-node (no sizing changes since Kafka was retired)" || echo default)
   open UI:     ${OPEN_BROWSER} (NO_OPEN=${DEMO_NO_OPEN})
 
   [1/${STEP_TOTAL}] Preflight (context, oc, RHBK script, StorageClass)
@@ -620,11 +608,6 @@ teardown_demo() {
   local mode="$1" owner="${NAMESPACE}/${CR_NAME}" candidate cmsc remaining
   set_teardown_namespaces "$mode"
   local namespaces=("${DEMO_TEARDOWN_NAMESPACES[@]}")
-  if [[ "$mode" == "uninstall" && "$SKIP_PREREQS" != "1" ]] \
-      && legacy_demo_namespace_owned "$KUBECTL" "$KAFKA_NAMESPACE" "$owner"; then
-    echo "  also removing ${KAFKA_NAMESPACE}: created by an older demo for Kafka"
-    namespaces+=("$KAFKA_NAMESPACE")
-  fi
   cmsc="$(demo_cmsc_for_teardown "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || return 1
   local checked=" "
   for candidate in "${namespaces[@]}"; do
@@ -838,6 +821,10 @@ if [[ -z "${REALM_ADMIN_PASSWORD:-}" ]]; then
       echo "error: Secret ${NAMESPACE}/${CR_NAME}-realm-admin has an empty password" >&2
       exit 1
     fi
+    # Export it: --reset keeps this Secret but deletes the realm, and the
+    # deploy-rhbk.sh child that re-provisions the realm user must set the same
+    # password, or it falls back to "admin" while the Secret keeps the old one.
+    export REALM_ADMIN_PASSWORD
   fi
   # No Secret: legacy pre-hardening install — the summary notes the legacy default.
 fi
@@ -859,6 +846,7 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
     wait_for_ui "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$UI_URL" "$(should_open_browser)"
     echo "UI login: admin / ${REALM_ADMIN_PASSWORD:-admin (legacy default)}"
     echo "Retrieve later: ${KUBECTL} -n ${NAMESPACE} extract secret/${CR_NAME}-realm-admin --to=-"
+    wait_for_cmsc_settled "$KUBECTL" "$NAMESPACE" "$CR_NAME"
     verify_conditions "$KUBECTL" "$NAMESPACE" "$CR_NAME" || {
       echo "error: CMSC verification failed — see the table above" >&2
       exit 1
@@ -874,6 +862,15 @@ if [[ "$DEMO_WATCH" == "1" ]]; then
         "${COST_MGMT_OPERATOR_CLIENT_ID:-cost-management-operator}" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" \
         "${CMMO_TYPED_IDENTITY:-1}")" || exit 1
       echo "  reporting client: ${reporting_client_result}"
+      # Same for the principal sync: without it the realm users never become
+      # RBAC principals and the smoke check below gets 403.
+      keycloak_sync_result="$(ensure_live_keycloak_sync "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || exit 1
+      echo "  Keycloak principal sync: ${keycloak_sync_result}"
+      sync_result="$(run_keycloak_sync_once "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || {
+        echo "error: Keycloak principal sync failed — see the log above" >&2
+        exit 1
+      }
+      echo "  Keycloak principal sync: ${sync_result}"
       bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER" || {
         echo "error: tenant bootstrap failed — see the log above" >&2
         exit 1
@@ -1048,38 +1045,6 @@ EOF
   exit 1
 }
 
-# RHBK >= v24 uses Hostname v2: spec.hostname.hostname / .admin must be full
-# URLs. deploy-rhbk.sh (written for v22) sets bare hostnames, which makes
-# keycloak-0 CrashLoop on the newer channel. This runs in the background while
-# deploy-rhbk.sh creates + waits on the Keycloak CR: as soon as the CR shows a
-# bare hostname, rewrite it to https:// and delete keycloak-0 so the StatefulSet
-# rolls a pod with the fixed config. Exits on its own; a no-op if the value is
-# already a URL. arm64 clusters only (they need the stable-v26 channel).
-fix_keycloak_hostname_v2() {
-  local ns="$1" end=$((SECONDS + 1200)) h
-  while (( SECONDS < end )); do
-    h="$("$KUBECTL" -n "$ns" get keycloak keycloak -o jsonpath='{.spec.hostname.hostname}' 2>/dev/null || true)"
-    if [[ -n "$h" ]]; then
-      case "$h" in
-        http://*|https://*) return 0 ;;
-        *)
-          echo "  [crc] rewriting Keycloak hostname '${h}' -> 'https://${h}' (RHBK Hostname v2)"
-          if ! "$KUBECTL" -n "$ns" patch keycloak keycloak --type=merge \
-            -p "{\"spec\":{\"hostname\":{\"hostname\":\"https://${h}\",\"admin\":\"https://${h}\"}}}" >/dev/null 2>&1; then
-            echo "  [crc] Keycloak hostname patch failed; retrying"
-            sleep 5
-            continue
-          fi
-          "$KUBECTL" -n "$ns" delete pod keycloak-0 --ignore-not-found >/dev/null 2>&1 || true
-          return 0 ;;
-      esac
-    fi
-    sleep 5
-  done
-  echo "  [crc] WARNING: timed out before Keycloak hostname was rewritten to a v2 URL" >&2
-  return 1
-}
-
 if [[ "$SKIP_PREREQS" == "1" ]]; then
   skip_step "BYOI skipped (--skip-prereqs): the operator installs on existing infrastructure"
 else
@@ -1109,13 +1074,7 @@ if [[ "${SKIP_INFRA}${SKIP_KEYCLOAK}${SKIP_OAUTH_MIRROR}" == "111" ]]; then
   skip "all BYOI stages healthy"
 else
   export SKIP_INFRA SKIP_KEYCLOAK SKIP_OAUTH_MIRROR
-  KC_FIX_PID=""
-  if [[ "$NODE_ARCH" == "arm64" && "$SKIP_KEYCLOAK" != "1" ]]; then
-    fix_keycloak_hostname_v2 "$KEYCLOAK_NAMESPACE" &
-    KC_FIX_PID=$!
-  fi
   ./scripts/deploy-byoi.sh
-  [[ -n "$KC_FIX_PID" ]] && wait "$KC_FIX_PID" 2>/dev/null || true
 fi
 ok "BYOI ready"
 
@@ -1196,7 +1155,7 @@ Install the operator through the OpenShift console:
 
         $(printf %q "$KUBECTL")${context_option} apply -f $(printf %q "$CR_FILE")
 
-Then finish the install (reporting client, demo tenant bootstrap + smoke check) and observe:
+Then finish the install (reporting client, principal sync, demo tenant bootstrap + smoke check) and observe:
 
   ./scripts/demo-preprod.sh${context_option} --watch --bootstrap-tenant
 EOF
@@ -1409,6 +1368,10 @@ step "Apply CostManagementServiceConfig"
 if [[ -n "$USER_CR_FILE" ]]; then
   echo "  applying user-provided CR ${USER_CR_FILE}"
 else
+  # The sync client Secret exists only after the BYOI stage, so this runs here
+  # rather than in the early render.
+  keycloak_sync_result="$(add_keycloak_sync "$KUBECTL" "$CR_TO_APPLY" "$NAMESPACE")" || exit 1
+  echo "  Keycloak principal sync: ${keycloak_sync_result}"
   # The realm's CMMO client becomes a reporting client: the operator bootstraps
   # its service-account principal (docs/install/cmmo.md).
   reporting_client_result="$(add_reporting_client "$KUBECTL" "$CR_TO_APPLY" \
@@ -1426,12 +1389,20 @@ step "Wait for UI Deployment"
 echo "  watching ${NAMESPACE}/${CR_NAME} (UIReady includes the UI rollout)…"
 wait_for_ui "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$UI_URL" "$(should_open_browser)"
 ok "UI Deployment Ready"
+wait_for_cmsc_settled "$KUBECTL" "$NAMESPACE" "$CR_NAME"
 verify_conditions "$KUBECTL" "$NAMESPACE" "$CR_NAME" || {
   echo "error: CMSC verification failed — see the table above" >&2
   exit 1
 }
 
 step "Bootstrap demo tenant"
+# Realm users become RBAC principals only through the sync; without one, the
+# smoke check below runs as an org admin that RBAC does not know.
+sync_result="$(run_keycloak_sync_once "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || {
+  echo "error: Keycloak principal sync failed — see the log above" >&2
+  exit 1
+}
+echo "  Keycloak principal sync: ${sync_result}"
 echo "  provisioning Customer + org${DEMO_ORG_ID} schema in ${NAMESPACE}"
 echo "  (idempotent; the first run builds the tenant template, a few minutes)"
 if ! bootstrap_tenant "$KUBECTL" "$NAMESPACE" "$CR_NAME" "$DEMO_ORG_ID" "$DEMO_ACCOUNT_NUMBER"; then

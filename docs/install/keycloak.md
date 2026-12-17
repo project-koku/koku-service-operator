@@ -17,7 +17,7 @@ filter requires. Realm, clients, and JWT claims must match the CR.
 | `spec.auth.keycloak.issuerURL` | No | Token `iss` value. Must use `https://` when set. Set this to the public Route URL when RHBK issues tokens with that `iss` even if clients talk to the in-cluster Service. When empty, issuer is derived from `url` + realm |
 | `spec.auth.keycloak.realm` | No | Default `kubernetes` |
 | `spec.auth.keycloak.audiences` | No | Default `cost-management-operator`, `cost-management-ui` |
-| `spec.auth.keycloak.tls.caCertSecretName` | No | Secret with key `ca.crt` to verify Keycloak TLS (needed when `issuerURL` is a Route) |
+| `spec.auth.keycloak.tls.caCertSecretName` | No | Secret with key `ca.crt` for Keycloak certificates signed by a private CA |
 
 `url` is the JWKS fetch URL. `issuerURL` is the token `iss` Envoy validates.
 They are often different on OpenShift: HTTP Service for JWKS, HTTPS Route for
@@ -47,7 +47,12 @@ Create these in the realm named by `spec.auth.keycloak.realm` (default
 
 ### UI (confidential)
 
-oauth2-proxy on the UI Deployment uses a confidential client.
+The Envoy auth-proxy sidecar on the UI Deployment uses a confidential client.
+It forwards the user's **access token** (not the ID token) to the gateway, so
+the audience scope and claim mappers below must be on the access token.
+The sidecar keeps each token in its own cookie, and browsers drop cookies over
+4 KB, so keep tokens small: do not map large claims (such as group lists) into
+this client's tokens. A typical access token cookie is about 1.5 KB.
 
 1. **Clients** → **Create client**.
 2. Client type: **OpenID Connect**. Client ID: a stable name such as
@@ -64,7 +69,16 @@ oauth2-proxy on the UI Deployment uses a confidential client.
 
    `https://cost-onprem-ui-cost-onprem.apps.cluster.example.com/oauth2/callback`
 
-5. Copy the client secret from **Credentials**.
+5. Valid post logout redirect URIs (Keycloak attribute
+   `post.logout.redirect.uris`):
+
+   `https://{cr-name}-ui-{namespace}.{apps-domain}/*`
+
+   UI logout sends the browser to the Keycloak `end_session` endpoint with
+   `post_logout_redirect_uri=https://{ui-host}/`. Without this entry,
+   Keycloak rejects the logout redirect.
+
+6. Copy the client secret from **Credentials**.
 
 Store the credentials in a Secret in the **CR namespace**. Default name:
 `{cr-name}-ui-oauth-client` (override with `spec.ui.oauthClientSecretRef.name`).
@@ -80,6 +94,10 @@ Until this Secret exists with both keys, `UIReady` and `Available` stay False
 
 Assign the audience client scope (below) and the claim mappers (below) to
 this client.
+
+UI session length follows the realm's token and SSO session settings
+(**Realm settings** → **Sessions** / **Tokens**). The sidecar refreshes the
+access token when it expires.
 
 ### CMMO (`client_credentials`)
 
@@ -252,7 +270,7 @@ plus the `org-admin` realm role is the supported first-admin path.
    user profile requires them (otherwise `VERIFY_PROFILE` can block login).
    Then set **Credentials** → add `org_id` and `account_number` on
    **Attributes** → **Role mapping** → **Assign role** → `org-admin`.
-3. User logs in through the UI (oauth2-proxy → Keycloak).
+3. User logs in through the UI (auth-proxy sidecar → Keycloak).
 
 CMMO client credentials use **Sources administrator** in RBAC, not this
 realm role — see [cmmo.md](cmmo.md#rbac-for-the-cmmo-service-account).
@@ -273,9 +291,11 @@ For gateway authentication, assign the **realm role**.
 
 ## UI login troubleshooting
 
-The UI Deployment runs **oauth2-proxy** beside the nginx app container.
-oauth2-proxy performs OIDC discovery against `spec.auth.keycloak.issuerURL`
-(or the issuer derived from `url` + realm when `issuerURL` is unset).
+The UI Deployment runs an Envoy **auth-proxy** sidecar (the
+`spec.auth.envoy.image`) beside the nginx app container. The sidecar sends
+all Keycloak calls (authorize, token, JWKS, end_session) to
+`spec.auth.keycloak.issuerURL` (or the issuer derived from `url` + realm when
+`issuerURL` is unset).
 
 That is a **different** URL than the JWKS probe the operator uses for
 `AuthenticationReady`. Envoy fetches JWKS from `spec.auth.keycloak.url`
@@ -287,13 +307,14 @@ That is a **different** URL than the JWKS probe the operator uses for
 
 `UIReady=True` means the UI OAuth client Secret is valid, the UI Route is
 admitted (when a cluster domain is known), **and** the UI Deployment
-(oauth2-proxy + app) is Ready. A crash-looping oauth2-proxy — for example one
-that cannot verify the Keycloak TLS chain — shows as `UIReady=False` reason
-`WaitingForUI` and `Available=False` `WaitingForUI`; after 5 minutes the
-operator also sets `Degraded=True` `DeploymentNotReady` ("UI is not ready").
+(auth-proxy + app) is Ready. A UI pod that is not Ready shows as
+`UIReady=False` reason `WaitingForUI` and `Available=False` `WaitingForUI`;
+after 5 minutes the operator also sets `Degraded=True` `DeploymentNotReady`
+("UI is not ready").
 
-Ready pods still do not prove an end-to-end login (redirect URI, realm
-settings). When login fails, inspect the Deployment and proxy logs:
+The auth-proxy probe (`/ping`) does not call Keycloak, so Ready pods do not
+prove an end-to-end login (Keycloak TLS, redirect URI, realm settings). When
+login fails, inspect the Deployment and auth-proxy logs:
 
 ```bash
 export NAMESPACE=cost-onprem
@@ -301,31 +322,34 @@ export CR_NAME=cost-management-minimal
 
 oc -n "$NAMESPACE" get deploy "${CR_NAME}-ui"
 oc -n "$NAMESPACE" get pods -l app.kubernetes.io/component=ui
-oc -n "$NAMESPACE" logs deploy/"${CR_NAME}"-ui -c oauth-proxy --tail=50
+oc -n "$NAMESPACE" logs deploy/"${CR_NAME}"-ui -c auth-proxy --tail=50
 ```
 
-Both containers (`oauth-proxy` and the app) should be `Running` and the
+Both containers (`auth-proxy` and the app) should be `Running` and the
 Deployment should show `READY` matching desired replicas.
 
 ### TLS when `issuerURL` is a public Route
 
 When RHBK issues tokens with `iss` on a public HTTPS Route, set
-`spec.auth.keycloak.issuerURL` to that Route host. oauth2-proxy then verifies
-the Route certificate using `spec.auth.keycloak.tls.caCertSecretName` (Secret
-key `ca.crt`).
+`spec.auth.keycloak.issuerURL` to that Route host. The auth-proxy then
+verifies the Route certificate against a combined CA bundle: system trust,
+the OpenShift service CA, and `spec.auth.keycloak.tls.caCertSecretName`
+(Secret key `ca.crt`).
 
-Without a custom CA Secret, the operator mounts the OpenShift **service-CA**
-for `--provider-ca-file`. Public Routes use the **ingress/router** CA, not
-the service CA. A common symptom is oauth-proxy in CrashLoopBackOff with:
-
-`x509: certificate signed by unknown authority`
+Public Routes signed by the cluster's default **ingress/router** CA are not
+in that bundle unless you supply the CA Secret. A common symptom is a login
+that fails at `/oauth2/callback`, with `upstream connect error`,
+`TLS_error` or `CERTIFICATE_VERIFY_FAILED` in the auth-proxy logs.
 
 **Production fix:** create a Secret with the ingress/router CA (or a bundle
 that includes it) and set `spec.auth.keycloak.tls.caCertSecretName`. See
 [production.md](production.md).
 
 **Lab only:** `spec.auth.keycloak.tls.insecureSkipVerify: true` skips TLS
-verification for oauth2-proxy. Do not use in production.
+verification for the auth-proxy, gateway and operator JWKS probe only when
+`caCertSecretName` is unset. A configured CA takes precedence. A missing
+or invalid CA Secret causes `AuthenticationReady` to report `OIDCCACertInvalid`.
+The sync CronJob always verifies HTTPS. Do not use skip-verify in production.
 
 Example (replace Secret name and issuer host):
 
@@ -344,10 +368,12 @@ spec:
 | Symptom | Check |
 |---------|-------|
 | `UIReady=False`, reason `OAuthClientSecretMissing` | Create `{cr-name}-ui-oauth-client` with `client-id` / `client-secret` |
-| `UIReady=False`, reason `WaitingForUI` (UI pod CrashLoopBackOff) | `oc logs deploy/{cr}-ui -c oauth-proxy` — usually OIDC discovery failing on TLS (see the `x509` row) |
-| `UIReady=True`, Route shows "Application is not available" | `oc logs deploy/{cr}-ui -c oauth-proxy` for TLS or OIDC errors |
-| oauth-proxy `x509: unknown authority` on issuer host | Set `tls.caCertSecretName` to ingress CA when `issuerURL` is a Route |
+| `UIReady=False`, reason `WaitingForUI` | `oc describe pod` and `oc logs deploy/{cr}-ui -c auth-proxy` (image pull, config, or TLS errors) |
+| `UIReady=True`, Route shows "Application is not available" | `oc logs deploy/{cr}-ui -c auth-proxy` for TLS errors |
+| Login fails at `/oauth2/callback`; auth-proxy logs show `CERTIFICATE_VERIFY_FAILED` | Set `tls.caCertSecretName` to ingress CA when `issuerURL` is a Route |
 | Login redirect fails after UI loads | Redirect URI in Keycloak must match `https://{cr}-ui-{ns}.{domain}/oauth2/callback` |
+| Logout stops on a Keycloak error page instead of returning to the UI | Add `https://{cr}-ui-{ns}.{domain}/*` to the UI client's **Valid post logout redirect URIs** |
+| After an upgrade, the browser loops between the UI and `/logout`, or shows **Error loading component** | Reload once without the cache (or clear the site data). The UI served by older operator versions could stay in the browser cache without a session; the current UI asks the browser to revalidate it |
 
 ## Authorization
 
@@ -359,12 +385,67 @@ Keycloak-to-RBAC principal sync (`spec.rbac.keycloakSync`) is a separate
 CronJob. It copies top-level `org-{orgId}` group members into RBAC
 Principals. It is not required for JWT gateway auth and does not replace
 assigning the `org-admin` realm role to administrators. The CronJob trusts the
-same Keycloak CA as the UI (`spec.auth.keycloak.tls.caCertSecretName`, else the
-OpenShift service CA) in addition to the system trust store when
-`spec.auth.keycloak.url` is `https://`, so a private-CA Keycloak does not need
-`insecureSkipVerify`.
+system trust store. For a private HTTPS endpoint, put the CA certificate in a
+Secret with the key `ca.crt` and set `spec.auth.keycloak.tls.caCertSecretName`.
+The CronJob adds that CA to its system roots. Neither the sync nor the operator
+JWKS probe automatically adds the OpenShift service CA. If the internal URL
+and public issuer use different private CAs, include both in `ca.crt`.
+
+Check that a scheduled sync Job completes before verifying user permissions.
+Users can sign in but receive `403 Forbidden` if the sync cannot create their
+principals. If the Job logs show `x509: certificate signed by unknown authority`,
+check the CA chain for `spec.auth.keycloak.url` and verify the next scheduled Job.
+
+## Native Mini principal provisioning
+
+Enable principal provisioning before testing
+first-admin access or assigning a newly created user to an RBAC group. A valid
+JWT authenticates the user; Mini's application grants also require the stored
+principal. The operator runs `/usr/local/bin/rbac-mini sync` in the CronJob.
+
+The Keycloak sync client must have `fullScopeAllowed: false`, the read-only
+`realm-management` roles `view-users`, `query-users`, and `view-realm` assigned
+to its service-account user **and** allowed in the client's role-scope mappings.
+Attach both built-in client scopes as defaults:
+
+- `roles`, to emit the scoped role claims.
+- `kc-admin-api`, to emit the Admin API URL audience and scope required by
+  current Keycloak. An audience of `realm-management` alone is insufficient.
+
+See the [Keycloak upgrade guide](https://www.keycloak.org/docs/latest/upgrading/index.html#_admin_rest_api_now_enforces_an_audience_check).
+The lab installer uses the current RHBK `stable-v26` channel and configures
+these scopes for new and existing sync clients. It does not require
+`realm-admin`, `manage-users`, or broad client scope.
+
+Copy the sync client's Secret into the application namespace, then configure:
+
+```yaml
+spec:
+  rbac:
+    backend: go
+    keycloakSync:
+      enabled: true
+      clientId: rbac-keycloak-sync
+      clientSecretRef:
+        name: keycloak-client-secret-rbac-sync
+        key: CLIENT_SECRET
+```
+
+After creating users and placing them in the appropriate `org-{orgId}` group,
+wait for a successful scheduled sync, or run an immediate Job from the
+operator-managed CronJob. Verify that the user appears in the unfiltered
+principal list before assigning roles. Keep assigning the `org-admin` realm
+role to intended administrators; provisioning does not replace that role.
 
 ## Upgrade note
+
+The UI auth-proxy is Envoy, which ends the Keycloak session on logout. A UI
+client created for older operator versions (oauth2-proxy) usually has no
+**Valid post logout redirect URIs**, or `+`, which allows only the
+`/oauth2/callback` redirect URI. Keycloak then rejects every logout from the
+UI. Before or during the upgrade, add `https://{cr-name}-ui-{namespace}.{apps-domain}/*`
+to that field (attribute `post.logout.redirect.uris`). `scripts/deploy-rhbk.sh`
+does this for an existing realm, and keeps any other entries.
 
 `spec.auth.keycloak.namespace` is removed. If a live CR still sets that field,
 delete it before upgrading the CRD.

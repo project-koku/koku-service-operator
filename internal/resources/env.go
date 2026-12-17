@@ -114,9 +114,14 @@ func KokuCommonEnv(cfg *costv1alpha1.CostManagementServiceConfig) []corev1.EnvVa
 		}
 	}
 
-	// Optional: currency URL
+	// Optional: currency settings from api.env — must reach Celery workers
+	// (tenant bootstrap / restrict_enabled_currencies_for_onprem_offline),
+	// not only API/Masu/Listener which MergeEnv their own env maps.
 	if cfg.Spec.CostManagement.API.Env["CURRENCY_URL"] != "" {
 		env = append(env, EnvVal("CURRENCY_URL", cfg.Spec.CostManagement.API.Env["CURRENCY_URL"]))
+	}
+	if cfg.Spec.CostManagement.API.Env["KOKU_DEFAULT_CURRENCY"] != "" {
+		env = append(env, EnvVal("KOKU_DEFAULT_CURRENCY", cfg.Spec.CostManagement.API.Env["KOKU_DEFAULT_CURRENCY"]))
 	}
 
 	return env

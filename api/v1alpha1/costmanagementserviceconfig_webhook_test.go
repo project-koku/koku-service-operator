@@ -141,3 +141,62 @@ func TestCostManagementServiceConfigValidate_KeycloakURLProducesSingleError(t *t
 		t.Fatalf("expected exactly one spec.auth.keycloak.url error, got %d: %v", got, err)
 	}
 }
+
+func TestCostManagementServiceConfigWebhook_WarnsOnDeprecatedOAuthProxyImage(t *testing.T) {
+	t.Parallel()
+
+	cfg := &CostManagementServiceConfig{}
+	cfg.Spec.Auth.Keycloak.URL = "https://keycloak.example.com"
+	// The CRD defaults the cookie fields; they must not produce a warning on
+	// every update.
+	cfg.Spec.UI.OAuthProxy.CookieExpire, cfg.Spec.UI.OAuthProxy.CookieRefresh = "720h", "4m"
+	warnings, err := cfg.ValidateUpdate(t.Context(), cfg, cfg)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("cookie fields only: warnings=%v err=%v, want none", warnings, err)
+	}
+
+	cfg.Spec.UI.OAuthProxy.Image = ImageSpec{Repository: "registry.redhat.io/rhceph/oauth2-proxy-rhel9", Tag: "v7.6.0"}
+	for name, validate := range map[string]func() ([]string, error){
+		"create": func() ([]string, error) { return cfg.ValidateCreate(t.Context(), cfg) },
+		"update": func() ([]string, error) { return cfg.ValidateUpdate(t.Context(), cfg, cfg) },
+	} {
+		warnings, err := validate()
+		if err != nil {
+			t.Fatalf("%s: unexpected error %v", name, err)
+		}
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "spec.ui.oauthProxy.image") {
+			t.Errorf("%s warnings = %v, want one oauthProxy.image deprecation warning", name, warnings)
+		}
+	}
+}
+
+// The UI auth sidecar runs spec.auth.envoy.image and needs Envoy >= 1.39. An
+// explicit image overrides the release image under every policy, so admission
+// warns about known-older images.
+func TestCostManagementServiceConfigWebhook_WarnsOnEnvoyTooOldForUI(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		repo, tag string
+		warn      bool
+	}{
+		{"registry.redhat.io/openshift-service-mesh/proxyv2-rhel9", "2.6", true},
+		{"docker.io/envoyproxy/envoy", "v1.32.13", true},
+		{"envoyproxy/envoy", "distroless-v1.38.2", true},
+		{"docker.io/envoyproxy/envoy", "v1.39.6", false},
+		{"registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9", "1.31.4", false},
+		{"", "", false},
+	} {
+		cfg := &CostManagementServiceConfig{}
+		cfg.Spec.Auth.Keycloak.URL = "https://keycloak.example.com"
+		cfg.Spec.Auth.Envoy.Image = ImageSpec{Repository: tc.repo, Tag: tc.tag}
+		warnings, err := cfg.ValidateCreate(t.Context(), cfg)
+		if err != nil {
+			t.Fatalf("%s:%s: unexpected error %v", tc.repo, tc.tag, err)
+		}
+		got := len(warnings) == 1 && strings.Contains(warnings[0], "spec.auth.envoy.image")
+		if got != tc.warn || (!tc.warn && len(warnings) != 0) {
+			t.Errorf("%s:%s warnings = %v, want warning=%v", tc.repo, tc.tag, warnings, tc.warn)
+		}
+	}
+}

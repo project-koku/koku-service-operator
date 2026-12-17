@@ -19,7 +19,7 @@ Companion guides: [quickstart](quickstart.md), [production](production.md),
 | PostgreSQL | You | TCP probe + credentials; runs schema Jobs |
 | Redis-compatible cache (Valkey/Redis) | You | TCP probe + credentials |
 | S3-compatible object storage | You | Validates `access-key` / `secret-key`; does **not** create buckets |
-| OIDC (Keycloak / RHBK) | You | JWKS probe; Envoy + UI oauth2-proxy |
+| OIDC (Keycloak / RHBK) | You | JWKS probe; Envoy gateway + UI auth-proxy |
 | This operator | You | Deploys Cost Management application services (AllNamespaces) |
 
 PostgreSQL and Valkey are always external dependencies managed by you. Cost
@@ -29,8 +29,11 @@ Management does not use Kafka: the Koku API receives report uploads directly.
 
 - Cluster-admin (or equivalent) to install the operator and create the CR
   namespace
-- Ability to pull application images (`registry.redhat.io`, Quay) via the
-  cluster pull secret
+- Registry access for your distribution and any explicit image overrides.
+  Development and downstream images may require a cluster pull secret for
+  `registry.redhat.io`. Community releases require anonymously accessible
+  defaults. Use the OperatorHub example with `FollowOperator` and omit explicit
+  image overrides to use those defaults.
 
 This operator is installed via OLM (CatalogSource on OLMv0 / ClusterExtension
 on OLMv1). Runtime is AllNamespaces even though a published OperatorHub catalog
@@ -163,7 +166,7 @@ block `GatewayReady`.
 
 ### UI OAuth client Secret
 
-The UI sidecar (oauth2-proxy) needs a confidential OIDC client. Create a
+The UI auth-proxy sidecar (Envoy) needs a confidential OIDC client. Create a
 Secret in the CR namespace. Default name: `{metadata.name}-ui-oauth-client`
 (override with `spec.ui.oauthClientSecretRef.name`).
 
@@ -175,6 +178,10 @@ Secret in the CR namespace. Default name: `{metadata.name}-ui-oauth-client`
 Redirect URI the client must allow:
 
 `https://{cr-name}-ui-{namespace}.{apps-domain}/oauth2/callback`
+
+Post logout redirect URI the client must allow (for UI logout):
+
+`https://{cr-name}-ui-{namespace}.{apps-domain}/*`
 
 Until this Secret exists with both keys, `UIReady` and `Available` stay False
 (`OAuthClientSecretMissing`) and `status.phase` stays `Progressing`. Core
@@ -198,7 +205,7 @@ overwrites them on later reconciles.
 |--------|------|---------|
 | `{cr}-django-secret` | `secret-key` | Django `SECRET_KEY` |
 | `{cr}-masu-admin-token` | `token` | Bearer token for on-prem Masu admin APIs (`MASU_ADMIN_TOKEN`) |
-| `{cr}-ui-cookie-secret` | `session-secret` | oauth2-proxy cookie encryption |
+| `{cr}-ui-cookie-secret` | `session-secret` | UI auth-proxy session cookie HMAC key |
 
 Rotate them yourself if needed; there is no operator annotation to roll them
 yet.

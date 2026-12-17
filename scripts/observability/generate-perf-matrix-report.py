@@ -5,6 +5,7 @@ FLPATH-4061 / FLPATH-4036
 
 Scans perf-runs/ for completed test runs and generates a single self-contained
 HTML page showing the listener CPU × load profile matrix with inline results.
+Runs since COST-8653 (no Listener) appear in the "no-listener" row.
 
 Usage:
     python3 scripts/observability/generate-perf-matrix-report.py
@@ -34,6 +35,9 @@ CPU_CONFIGS = [
     {"label": "moderate",    "limit": "500m",  "color": "#e67e22"},
     {"label": "recommended", "limit": "1000m", "color": "#27ae60"},
     {"label": "uncapped",    "limit": "max",   "color": "#2980b9"},
+    # Runs since COST-8653: the operator has no Listener, so there is no
+    # Listener CPU axis. The OCP worker does the processing instead.
+    {"label": "no-listener", "limit": "n/a",   "color": "#8e44ad"},
     {"label": "unknown",     "limit": "?",     "color": "#95a5a6"},
 ]
 CPU_LABELS  = [c["label"] for c in CPU_CONFIGS]
@@ -92,25 +96,36 @@ def _cpu_limit_to_label(cpu: str) -> Optional[str]:
     return "constrained"
 
 
+LISTENER_METRIC_KEYS = ("listener_cpu_limit", "listener_cpu", "listener_cpu_cores")
+
+
 def infer_cpu_label(run_id: str, metadata: Optional[dict],
                     session: Optional[dict] = None) -> str:
-    """Best-effort: infer listener CPU config from metadata, session, or run ID."""
+    """Best-effort: infer listener CPU config from metadata, session, or run ID.
+
+    Runs that carry no Listener data at all (COST-8653 and later: the operator
+    has no Listener) are "no-listener" instead of defaulting to "constrained".
+    """
     if metadata:
         label = _cpu_limit_to_label(metadata.get("listener_cpu_limit", ""))
         if label:
             return label
 
-    if session:
-        for r in session.get("results", []):
-            m = r.get("metrics") or {}
-            cpu_val = m.get("listener_cpu_limit") or m.get("listener_cpu")
-            label = _cpu_limit_to_label(str(cpu_val) if cpu_val else "")
-            if label:
-                return label
-            cores = m.get("listener_cpu_cores", 0)
-            if isinstance(cores, (int, float)) and cores > 1.5:
-                return "uncapped"
+    results = (session or {}).get("results", [])
+    for r in results:
+        m = r.get("metrics") or {}
+        cpu_val = m.get("listener_cpu_limit") or m.get("listener_cpu")
+        label = _cpu_limit_to_label(str(cpu_val) if cpu_val else "")
+        if label:
+            return label
+        cores = m.get("listener_cpu_cores", 0)
+        if isinstance(cores, (int, float)) and cores > 1.5:
+            return "uncapped"
 
+    listener_in_metadata = bool(metadata) and metadata.get("listener_cpu_limit", "default") != "default"
+    listener_in_session = any(k in (r.get("metrics") or {}) for r in results for k in LISTENER_METRIC_KEYS)
+    if results and not listener_in_metadata and not listener_in_session:
+        return "no-listener"
     return "constrained"
 
 

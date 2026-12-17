@@ -67,7 +67,7 @@ func assertResources(t *testing.T, name string, got corev1.ResourceRequirements,
 func TestBuildersApplySmallProfileResources(t *testing.T) {
 	got := builtResources(t, builderCfg(costv1alpha1.ProfileSmall))
 	for _, c := range smallCells() {
-		if c.w == WorkloadUIOAuthProxy || c.w == WorkloadUIApp {
+		if c.w == WorkloadUIAuthProxy || c.w == WorkloadUIApp {
 			continue // wired and tested with the UI builder
 		}
 		r, ok := got[c.w]
@@ -119,7 +119,7 @@ func TestProfileSwitchRerenders(t *testing.T) {
 	cfg := builderCfg(costv1alpha1.ProfileSmall)
 	ocp := CeleryWorkload("ocp")
 	assertResources(t, "ocp/small", builtResources(t, cfg)[ocp],
-		cell(ocp, 2, "250m", "500m", "512Mi", "1Gi"))
+		cell(ocp, 2, "250m", "500m", "512Mi", "2Gi"))
 	cfg.Spec.Profile = costv1alpha1.ProfileLarge
 	assertResources(t, "ocp/large", builtResources(t, cfg)[ocp],
 		cell(ocp, 3, "500m", "1000m", "1Gi", "2Gi"))

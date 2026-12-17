@@ -1,6 +1,6 @@
 # Writes the operand release into the CSV: relatedImages (operator first) and
 # RELATED_IMAGE_<KEY> variables on the manager container, which the operator
-# reads at startup (oauthProxy -> RELATED_IMAGE_OAUTH_PROXY).
+# reads at startup (gateway -> RELATED_IMAGE_GATEWAY).
 #
 # Environment:
 #   IMAGES    file with a key -> pullspec operand map

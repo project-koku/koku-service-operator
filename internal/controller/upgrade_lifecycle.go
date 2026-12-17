@@ -74,6 +74,12 @@ func (r *CostManagementServiceConfigReconciler) reconcile(ctx context.Context, r
 		}
 		return result, err
 	}
+	// Reachability gate (COST-8548). The database host/port are migration inputs,
+	// so a changed endpoint plans a quiesced migration. Do that only for an
+	// endpoint the operator can reach; otherwise hold the whole change.
+	if held, addr, probeErr := r.databaseEndpointHeld(cfg); held {
+		return r.holdUnreachableDatabaseEndpoint(ctx, cfg, addr, probeErr)
+	}
 	stage := cost.UpgradeStageRollingOut
 	if needsMigration {
 		stage = cost.UpgradeStageQuiescing
@@ -89,6 +95,66 @@ func (r *CostManagementServiceConfigReconciler) reconcile(ctx context.Context, r
 	// Returning before any child write is essential: a failed outer status patch
 	// must never leave an unjournaled mutation or migration behind.
 	return ctrl.Result{RequeueAfter: requeueFast}, nil
+}
+
+// databaseEndpointHeld is the planner's reachability gate. It reports true when
+// the requested database endpoint differs from the one recorded in the installed
+// revision AND cannot be reached, so no operation may be planned: a quiesced
+// migration against an unreachable address would stop koku-api for nothing and a
+// mistyped host would leave the stack down.
+//
+// The installed endpoint comes from Installed.Spec (the spec of the last Ready
+// revision, i.e. what the stack is serving), not from the live migration Jobs: a
+// deleted receipt must not look like an endpoint change. A same-endpoint request
+// never probes, so steady state and image-only changes cost nothing. An
+// unreadable installed spec fails open (the planner behaves as before and the
+// migration preflight reports an unreachable database). The probe is r.probeTCP
+// with validationTimeout, the same one the validation stage uses.
+func (r *CostManagementServiceConfigReconciler) databaseEndpointHeld(cfg *cost.CostManagementServiceConfig) (held bool, addr string, err error) {
+	var installed cost.CostManagementServiceConfigSpec
+	if json.Unmarshal(cfg.Status.Upgrade.Installed.Spec.Raw, &installed) != nil {
+		return false, "", nil
+	}
+	host := strings.TrimSpace(cfg.Spec.Database.Host)
+	if host == strings.TrimSpace(installed.Database.Host) &&
+		databaseAddress(host, cfg.Spec.Database.Port) == databaseAddress(host, installed.Database.Port) {
+		return false, "", nil
+	}
+	if host == "" {
+		// Validation reports the missing host; there is nothing to probe.
+		return true, "", errors.New("spec.database.host is empty")
+	}
+	addr = databaseAddress(host, cfg.Spec.Database.Port)
+	if err := r.probeTCP(addr, validationTimeout); err != nil {
+		return true, addr, err
+	}
+	return false, addr, nil
+}
+
+// holdUnreachableDatabaseEndpoint runs the ordinary stack pass for a held
+// endpoint change. Validation then reports DatabaseReady=False/DatabaseUnreachable
+// and Available=False/DependencyNotReady, and the pipeline stops before the
+// migration gate or any workload is applied, so the serving revision keeps
+// running. The gate's verdict is replayed to validation for this pass, so a
+// flapping endpoint cannot pass the second probe and let the stack apply the
+// unplanned change.
+func (r *CostManagementServiceConfigReconciler) holdUnreachableDatabaseEndpoint(
+	ctx context.Context, cfg *cost.CostManagementServiceConfig, addr string, probeErr error,
+) (ctrl.Result, error) {
+	if addr != "" {
+		previous := r.dependencyProbe
+		r.dependencyProbe = func(candidate string, timeout time.Duration) error {
+			if candidate == addr {
+				return probeErr
+			}
+			if previous != nil {
+				return previous(candidate, timeout)
+			}
+			return tcpProbe(candidate, timeout)
+		}
+		defer func() { r.dependencyProbe = previous }()
+	}
+	return r.reconcileStack(ctx, cfg, true, stackOptions{discoveryAlreadyRun: true})
 }
 
 // rejectUpgradeTarget keeps reconciling the last installed application spec
@@ -534,6 +600,11 @@ func (r *CostManagementServiceConfigReconciler) legacyBaselineMatches(ctx contex
 			return legacyBaselineCheck{}, err
 		}
 		for _, want := range desired.Spec.Template.Spec.Containers {
+			// The UI auth sidecar holds no application data, and older
+			// operators ran oauth2-proxy there under another name and image.
+			if desired.Name == resources.NameUI(cfg) && want.Name == resources.UIAuthContainerName {
+				continue
+			}
 			found := false
 			for _, actual := range live.Spec.Template.Spec.Containers {
 				if actual.Name == want.Name && actual.Image == want.Image {

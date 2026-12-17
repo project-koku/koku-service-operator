@@ -10,6 +10,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Stub curl is expected to fail; keep retry warnings off the test-scripts log.
 export LOG_LEVEL=ERROR
+original_path="$PATH"
 # shellcheck disable=SC1091
 source "${ROOT}/scripts/deploy-rhbk.sh"
 
@@ -372,8 +373,136 @@ rm -f "${kc_state}/ignore-post"
 assert_eq "$(mapper_rc 1 missing-client)" "1" "a missing CMMO client fails the step"
 assert_eq "$(mapper_rc 2)" "1" "an invalid CMMO_TYPED_IDENTITY fails the step"
 
+# ensure_ui_client_logout_uri: a realm imported before the Envoy auth-proxy
+# keeps post.logout.redirect.uris "+" (only /oauth2/callback), so Keycloak
+# rejects the UI logout. The step adds "<UI>/*", keeps other entries, never
+# sends the client secret back, and changes nothing on a second run.
+ui_state="${stub_dir}/ui"
+mkdir -p "$ui_state"
+cat >"${stub_dir}/curl" <<EOF
+#!/usr/bin/env bash
+method=GET url="" data=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -X) method="\$2"; shift 2 ;;
+    --data|-d) data="\$2"; shift 2 ;;
+    --header|-H|--max-time|--cacert|-o|-w) shift 2 ;;
+    -*) shift ;;
+    *) url="\$1"; shift ;;
+  esac
+done
+[[ "\$data" == @* ]] && data="\$(cat "\${data#@}")"
+echo "\$method \$url" >> "${ui_state}/calls"
+store="${ui_state}/client.json"
+case "\$url" in
+  */protocol/openid-connect/token) printf '{"access_token":"tok"}' ;;
+  *"/clients?clientId=cost-management-ui") printf '[%s]' "\$(cat "\$store")" ;;
+  *"/clients?clientId="*) printf '[]' ;;
+  */clients/ui-uuid)
+    printf '%s' "\$data" > "${ui_state}/last-put"
+    [ -f "${ui_state}/ignore-put" ] || printf '%s' "\$data" > "\$store" ;;
+  *) printf '{}' ;;
+esac
+EOF
+chmod +x "${stub_dir}/curl"
+set_ui_client() {
+  jq -nc --arg v "$1" '{id: "ui-uuid", clientId: "cost-management-ui", secret: "s3cr3t",
+    attributes: ({"pkce.code.challenge.method": "S256"} + (if $v == "<none>" then {} else {"post.logout.redirect.uris": $v} end))}' \
+    >"${ui_state}/client.json"
+  : >"${ui_state}/calls"; rm -f "${ui_state}/last-put"
+}
+logout_uris() { jq -r '.attributes["post.logout.redirect.uris"]' "${ui_state}/client.json"; }
+puts() { grep -c '^PUT ' "${ui_state}/calls" 2>/dev/null || true; }
+ui_rc() {
+  local rc=0
+  ( KEYCLOAK_ADMIN_BASE=https://kc.example UI_BASE_URL="${2-https://ui.example}" COST_MGMT_UI_CLIENT_ID="${1:-cost-management-ui}" \
+      ensure_ui_client_logout_uri ) >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+
+set_ui_client "+"
+assert_eq "$(ui_rc)" "0" "pre-auth-proxy realm: logout URI added"
+assert_eq "$(logout_uris)" "https://ui.example/*" "pre-auth-proxy realm: '+' replaced by the UI URL"
+assert_eq "$(jq -r 'has("secret")' "${ui_state}/last-put")" "false" "the client secret is not sent back"
+assert_eq "$(jq -r '.attributes["pkce.code.challenge.method"]' "${ui_state}/client.json")" "S256" "other client attributes are kept"
+: >"${ui_state}/calls"
+assert_eq "$(ui_rc)" "0" "second run succeeds"
+assert_eq "$(puts)" "0" "second run changes nothing"
+
+set_ui_client "<none>"
+assert_eq "$(ui_rc)" "0" "no logout attribute: added"
+assert_eq "$(logout_uris)" "https://ui.example/*" "no logout attribute: set to the UI URL"
+
+set_ui_client "https://other.example/*"
+assert_eq "$(ui_rc)" "0" "other logout URI: step succeeds"
+assert_eq "$(logout_uris)" "https://other.example/*##https://ui.example/*" "other logout URI kept, UI URL appended"
+
+set_ui_client "https://other.example/*##https://ui.example/*"
+assert_eq "$(ui_rc)" "0" "UI URL already listed: step succeeds"
+assert_eq "$(puts)" "0" "UI URL already listed: no update"
+
+set_ui_client "+"; touch "${ui_state}/ignore-put"
+assert_eq "$(ui_rc)" "1" "an update that does not read back fails the step"
+rm -f "${ui_state}/ignore-put"
+assert_eq "$(ui_rc missing-client)" "1" "a missing UI client fails the step"
+set_ui_client "+"
+assert_eq "$(ui_rc cost-management-ui "")" "0" "no UI URL: step is skipped"
+assert_eq "$(puts)$(logout_uris)" "0+" "no UI URL: client unchanged"
+
+# --- mirror_secret copies only name, type and data ---
+mdir="$(mktemp -d "${TMPDIR:-/tmp}/mirror-secret-test.XXXXXX")"
+cat >"${mdir}/oc" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "get secret sync-secret -n keycloak -o json")
+    echo '{"apiVersion":"v1","kind":"Secret","type":"Opaque","data":{"CLIENT_SECRET":"czM="},"metadata":{"name":"sync-secret","namespace":"keycloak","resourceVersion":"42","uid":"u-1","labels":{"a":"b"}}}' ;;
+  "apply -n cost-demo -f -") cat >"${mdir}/applied" ;;
+  *) echo "unexpected oc \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "${mdir}/oc"
+PATH="${mdir}:${original_path}"
+mirror_rc=0; mirror_secret sync-secret keycloak cost-demo || mirror_rc=$?
+assert_eq "$mirror_rc" "0" "mirror_secret applies the copy"
+assert_eq "$(jq -cS . "${mdir}/applied")" \
+  '{"apiVersion":"v1","data":{"CLIENT_SECRET":"czM="},"kind":"Secret","metadata":{"name":"sync-secret","namespace":"cost-demo"},"type":"Opaque"}' \
+  "mirror_secret drops resourceVersion, uid and the source namespace"
+mirror_rc=0; mirror_secret missing keycloak cost-demo 2>/dev/null || mirror_rc=$?
+assert_eq "$mirror_rc" "1" "mirror_secret fails when the source Secret cannot be read"
+PATH="$original_path"
+rm -rf "$mdir"
+
+# --- normalize_keycloak_hostnames rewrites bare hostnames of an existing CR ---
+ndir="$(mktemp -d "${TMPDIR:-/tmp}/kc-hostname-test.XXXXXX")"
+cat >"${ndir}/oc" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"jsonpath={.spec.hostname.hostname}"*) cat "${ndir}/hostname" ;;
+  *"jsonpath={.spec.hostname.admin}"*) cat "${ndir}/admin" ;;
+  patch*|delete*) echo "\$*" >>"${ndir}/calls" ;;
+  *) echo "unexpected oc \$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "${ndir}/oc"
+set_kc_hostnames() { printf '%s' "$1" >"${ndir}/hostname"; printf '%s' "$2" >"${ndir}/admin"; : >"${ndir}/calls"; }
+normalize_calls() {
+  ( PATH="${ndir}:${original_path}" NAMESPACE=keycloak normalize_keycloak_hostnames ) >/dev/null 2>&1
+  cat "${ndir}/calls"
+}
+set_kc_hostnames kc.example kc.example
+assert_eq "$(normalize_calls)" 'patch keycloak keycloak -n keycloak --type merge -p {"spec":{"hostname":{"hostname":"https://kc.example","admin":"https://kc.example"}}}
+delete pod keycloak-0 -n keycloak --ignore-not-found --wait=false' "bare hostnames: both rewritten, keycloak-0 restarted"
+set_kc_hostnames https://kc.example https://kc.example
+assert_eq "$(normalize_calls)" "" "URLs already: CR left alone"
+set_kc_hostnames https://kc.example kc.example
+assert_eq "$(normalize_calls | head -1)" 'patch keycloak keycloak -n keycloak --type merge -p {"spec":{"hostname":{"admin":"https://kc.example"}}}' "only the bare field is rewritten"
+set_kc_hostnames https://kc.example ""
+assert_eq "$(normalize_calls)" "" "unset admin: not added"
+rm -rf "$ndir"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "deploy-rhbk_test: FAILED" >&2
   exit 1
 fi
+PATH="$original_path" python3 "${ROOT}/scripts/deploy-rhbk-sync_test.py"
 echo "deploy-rhbk_test: ok"

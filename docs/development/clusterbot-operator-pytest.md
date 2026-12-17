@@ -1,7 +1,7 @@
 # Cluster Bot: operator deploy + pytest
 
 Runbook for reproducing the **operator** path on a Cluster Bot / MCE lab cluster
-and running the ported `cost-onprem-chart` pytest suite against it.
+and running the pytest suite (`test/pytest/`) against it.
 
 This path continues [COST-7697](https://redhat.atlassian.net/browse/COST-7697)
 (operator pytest parity, **Closed** — original port in PR #56). Active triage and
@@ -341,9 +341,9 @@ KEYCLOAK_HOST="$(oc get route keycloak -n keycloak -o jsonpath='{.spec.host}')"
 test -n "$KEYCLOAK_HOST"
 KEYCLOAK_URL="https://${KEYCLOAK_HOST}"
 
-# oauth2-proxy verifies the Keycloak Route (issuerURL) TLS chain with this CA.
-# Without it the UI pod crash-loops (x509: unknown authority) and the CR stays
-# UIReady=False / Available=False reason WaitingForUI.
+# The UI auth-proxy verifies the Keycloak Route (issuerURL) TLS chain with this CA.
+# Without it UI login fails at /oauth2/callback (CERTIFICATE_VERIFY_FAILED in
+# the auth-proxy logs).
 oc -n openshift-config-managed get configmap default-ingress-cert \
   -o jsonpath='{.data.ca-bundle\.crt}' > /tmp/ingress-ca.crt
 oc -n cost-onprem create secret generic keycloak-ingress-ca \
@@ -377,7 +377,7 @@ Why these patches (sample defaults are ODF/CRC, not cluster-bot S4):
 | `objectStorage.s3.region` | unset | `us-east-1` (SigV4 with S4) |
 | `auth.keycloak.url` | empty (`""`) | JWKS on in-cluster HTTP `:8080` (`http://keycloak-service.keycloak.svc.cluster.local:8080`) |
 | `auth.keycloak.issuerURL` | commented | public Route HTTPS (tokens use this `iss`) |
-| `auth.keycloak.tls.caCertSecretName` | unset (service-CA) | `keycloak-ingress-ca` — ingress CA so oauth2-proxy trusts the Keycloak Route |
+| `auth.keycloak.tls.caCertSecretName` | unset (service-CA) | `keycloak-ingress-ca` — ingress CA so the UI auth-proxy trusts the Keycloak Route |
 
 Watch reconcile (~10–20 min):
 
@@ -468,7 +468,7 @@ of unrelated bugs:
 | Bucket | Symptom | Likely cause |
 |--------|---------|--------------|
 | **interpod suite** | `fixture 'rh_identity_header' not found` | Missing fixture in `suites/interpod/conftest.py` (PR bug) |
-| **cost_management / rbac E2E setup** | `Could not get OpenShift source type ID` | `register_source()` curls from ingress pod; `complete_flow` uses test-runner pod |
+| **cost_management / rbac E2E setup** | `Could not get OpenShift source type ID` | `register_source()` curls from the koku-api pod; `complete_flow` uses test-runner pod |
 | **E2E pipeline** | manifest/masu timeout after upload | Cluster-bot processing slow or backlog |
 | **infra migration log** | missing string `Migrations completed successfully` | Brittle log assertion vs current koku wording |
 | **tagging skips** | no tags in DB | Expected without full ingestion |

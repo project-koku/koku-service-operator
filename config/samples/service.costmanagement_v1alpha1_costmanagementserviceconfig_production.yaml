@@ -72,21 +72,21 @@ spec:
         - "cost-management-operator"
         - "cost-management-ui"
     envoy:
-      # OSSM proxyv2-rhel9:2.6 is deprecated (EOL 2026-06-30). Do not change
-      # this tag without checking the operator Envoy bootstrap still matches.
+      # This image also runs the UI auth-proxy sidecar; keep it at Envoy >= 1.39.
+      # `make verify-envoy-config` validates the rendered configs in this image.
       image:
-        repository: registry.redhat.io/openshift-service-mesh/proxyv2-rhel9
-        tag: "2.6"
+        repository: registry.redhat.io/openshift-service-mesh/istio-proxyv2-rhel9
+        tag: "1.31.4"
 
   costManagement:
     api:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
     masu:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
       # Precedence example: explicit resources override the large profile.
       resources:
         requests:
@@ -99,12 +99,8 @@ spec:
   ui:
     app:
       image:
-        repository: quay.io/insights-onprem/koku-ui-onprem
-        tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
-    oauthProxy:
-      image:
-        repository: registry.redhat.io/rhceph/oauth2-proxy-rhel9
-        tag: "v7.6.0"
+        repository: quay.io/project-koku/koku-ui-onprem
+        tag: "v0.0.2"
 
   monitoring:
     enabled: true

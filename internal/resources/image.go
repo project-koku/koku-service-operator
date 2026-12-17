@@ -48,7 +48,6 @@ func MissingWorkloadImages(cfg *costv1alpha1.CostManagementServiceConfig) []stri
 	}
 
 	require(cfg.Spec.Auth.Envoy.Image, "spec.auth.envoy.image")
-	require(cfg.Spec.UI.OAuthProxy.Image, "spec.ui.oauthProxy.image")
 	require(cfg.Spec.UI.App.Image, "spec.ui.app.image")
 	require(cfg.Spec.CostManagement.API.Image, "spec.costManagement.api.image")
 	masu := cfg.Spec.CostManagement.Masu.Image

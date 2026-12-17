@@ -18,13 +18,16 @@ existing external infrastructure (PostgreSQL, cache, S3, OIDC).
 | [docs/development/demo-preprod.sh.md](docs/development/demo-preprod.sh.md) | Pre-prod demo runbook: one script, three operator install sources (registry/local/manual), version and architecture discovery |
 | [docs/development/allnamespaces.md](docs/development/allnamespaces.md) | AllNamespaces install/watch model and RBAC shape |
 | [docs/development/crc-testing.md](docs/development/crc-testing.md) | Local development and CRC testing guide |
+| [Community releases](docs/development/community-release.md) | Verify public images, export a beta bundle and qualify FBC upgrades |
 | [docs/development/olm-bundle-testing.md](docs/development/olm-bundle-testing.md) | Build/push/run OLM bundle via `operator-sdk run bundle` |
-| [docs/development/fips.md](docs/development/fips.md) | Native Go FIPS build, check-payload scan, and cluster verification |
+| [docs/development/fips.md](docs/development/fips.md) | Native Go FIPS build, operand (Envoy) FIPS, check-payload scan, and cluster verification |
 | [docs/openshift-ci/openshift-ci.md](docs/openshift-ci/openshift-ci.md) | OpenShift CI (Prow): jobs, this repo’s scripts/images, redaction |
 | [config/samples/byoi/README.md](config/samples/byoi/README.md) | BYOI fixture (Postgres, Valkey, MinIO, OAuth mirror) |
 | [docs/tasks.md](docs/tasks.md) | Implementation status per JIRA ticket |
 | [docs/code-review-fixmes.md](docs/code-review-fixmes.md) | Open code review issues |
 | [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md) | Design decisions and Kubernetes best-practice analysis |
+| [docs/design/identity-and-rbac.md](docs/design/identity-and-rbac.md) | Identity and RBAC: Keycloak, Envoy, Koku and rbac-mini flows, CR fields and default access |
+| [docs/design/report-upload.md](docs/design/report-upload.md) | Report upload: CMMO → Envoy → Koku API → object storage → OCP worker, CR fields, `IngressReady`, troubleshooting |
 | [docs/jira/](docs/jira/) | JIRA ticket source (COST-7678–7700) |
 
 ## Quick start
@@ -51,7 +54,7 @@ OwnNamespace is not supported.
 
 ## Project status
 
-Core reconciler, application services (Koku, RBAC, Ingress, Envoy, UI),
+Core reconciler, application services (Koku, including report upload, RBAC, Envoy, UI),
 Keycloak sync, BYOI fixtures, and multiple install paths (CRC,
 Cluster Bot, pre-prod) are implemented and tested. See
 [docs/tasks.md](docs/tasks.md) for per-ticket status and

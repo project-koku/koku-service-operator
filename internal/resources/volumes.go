@@ -222,20 +222,6 @@ func restrictedContainerSC() *corev1.SecurityContext {
 	}
 }
 
-// uiOAuthProxyContainerSC is for the oauth2-proxy sidecar.
-// RunAsUser absent — restricted-v2 SCC injects the namespace UID.
-func uiOAuthProxyContainerSC() *corev1.SecurityContext {
-	f := false
-	t := true
-	return &corev1.SecurityContext{
-		AllowPrivilegeEscalation: &f,
-		Privileged:               &f,
-		ReadOnlyRootFilesystem:   &t,
-		RunAsNonRoot:             &t,
-		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-	}
-}
-
 // uiAppContainerSC is for the koku-ui-onprem nginx container.
 // Writable nginx paths provided via emptyDir mounts. RunAsUser absent.
 func uiAppContainerSC() *corev1.SecurityContext {

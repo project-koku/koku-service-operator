@@ -7,7 +7,7 @@ Two paths:
 
 | Path | What it exercises | Section |
 |------|-------------------|---------|
-| **`./scripts/demo-preprod.sh --crc`** | Full BYOI stack (Keycloak + koku + RBAC + Envoy + UI) with the operator from the published registry (default) or built locally — the same flow as any other cluster, on the local arm64 node | [Full BYOI demo on CRC](#full-byoi-demo-on-crc) |
+| **`./scripts/demo-preprod.sh --context crc`** | Full BYOI stack (Keycloak + koku + RBAC + Envoy + UI) with the operator from the published registry (default) or built locally — the same flow as any other cluster, on the local arm64 node | [Full BYOI demo on CRC](#full-byoi-demo-on-crc) |
 | **`make run` + the CRC minimal sample** | Operator out-of-cluster with external PostgreSQL and Valkey; no Keycloak | rest of this document |
 
 **Scope:** use the minimal koku-only path for **operator + koku API/celery**
@@ -51,27 +51,13 @@ oc delete job -n cost-onprem cost-management-koku-migrate --ignore-not-found
 
 ## Full BYOI demo on CRC
 
-`./scripts/demo-preprod.sh --crc` runs the [pre-prod demo](demo-preprod.sh.md)
-against local CRC. `--crc` (alias of `--single-node`) used to shrink the demo
-Kafka; Kafka is retired, so the flag has no effect and is kept only so existing
-commands work. It does **not** set `KUBE_CONTEXT`, does not force a build mode,
-does not select an architecture, and does not load image overrides.
+`./scripts/demo-preprod.sh --context crc` runs the [pre-prod demo](demo-preprod.sh.md)
+against local CRC. CRC needs no special flag: the demo runs single replicas
+everywhere. (`--crc` and `--single-node` only shrank the demo Kafka and were
+removed with it.)
 
-**arm64 CRC nodes** additionally need an arm64 UI image: the demo's koku image
-(`koku-onprem`) is multi-arch, but the published `koku-ui-onprem` build is
-amd64-only and fails on the arm64 node (multi-arch is pending upstream:
-[project-koku/koku-service-operator#219](https://github.com/project-koku/koku-service-operator/issues/219)).
-Copy the opt-in template over your local settings:
-
-```bash
-cp scripts/demo-preprod.arm64.env scripts/demo-preprod.local.env
-```
-
-It points the three workload images at arm64 rebuilds under `quay.io/martin_povolny/*`
-(Envoy `proxyv2-rhel9` and `oauth2-proxy-rhel9` are Red Hat multi-arch and are
-left as-is). No flag auto-loads it. The image-architecture preflight hard-fails
-an install whose images cannot run on the node — with the template in place it
-passes.
+**arm64 CRC nodes** use the same Koku and UI tags as amd64. Keep the
+architecture preflight enabled. Use `--source=local` for an amd64-only operator.
 
 ### One-time: create the `crc` kube context
 
@@ -90,10 +76,10 @@ later reports `Unauthorized`.
 
 ```bash
 # uses this repo's scripts/deploy-rhbk.sh for Keycloak
-./scripts/demo-preprod.sh --context crc --crc --dry-run     # show the plan
-./scripts/demo-preprod.sh --context crc --crc               # tmux: steps + two klock panes
-./scripts/demo-preprod.sh --context crc --crc --reset       # wipe instance + data first (infra kept Ready: fast re-install)
-./scripts/demo-preprod.sh --context crc --crc --uninstall   # remove demo-owned namespaces, then stop
+./scripts/demo-preprod.sh --context crc --dry-run     # show the plan
+./scripts/demo-preprod.sh --context crc               # tmux: steps + two klock panes
+./scripts/demo-preprod.sh --context crc --reset       # wipe instance + data first (infra kept Ready: fast re-install)
+./scripts/demo-preprod.sh --context crc --uninstall   # remove demo-owned namespaces, then stop
 ```
 
 (`KUBE_CONTEXT=crc` pins the context — without it the demo uses whatever
@@ -310,25 +296,10 @@ Keycloak remains external. The UI needs a same-namespace Secret with keys
 
 ## Image note: arm64 vs amd64
 
-CRC on Apple Silicon runs an **arm64** node. Konflux koku images are often
-**amd64-only** and crash with `Illegal instruction` or segfault.
-
-Use an arm64 build:
-
-```yaml
-costManagement:
-  api:
-    image:
-      repository: quay.io/martin_povolny/koku   # arm64 community build
-      tag: "latest"
-```
-
-Note: older personal arm64 rebuilds (for example `768be82-arm64`) can crash
-**inside the CRC VM** with `Illegal instruction` (in the `jwt` import chain)
-while running fine on the host CPU — the VM exposes a reduced ARM feature set.
-`koku:latest` currently works on the node; verify a build inside the cluster
-with a simple import probe (`oc run … -i --image=… -- python -c "import jwt"`)
-before pinning an older tag.
+CRC on Apple Silicon runs an **arm64** node. Use the multi-arch sample images
+`quay.io/project-koku/koku-onprem:v0.0.2` and
+`quay.io/project-koku/koku-ui-onprem:v0.0.2`.
+Verify custom builds inside the VM because its CPU features can differ from the host.
 
 When building locally: `docker build --platform linux/arm64 …`
 
