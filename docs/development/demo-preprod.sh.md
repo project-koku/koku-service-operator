@@ -53,12 +53,10 @@ built locally.
   warning** — expected for personal dev repos, never silent.
 - An explicit version that does not exist is an error listing available tags.
 
-> **Version-switching caveat:** every published bundle currently shares CSV
-> version `0.0.1` (upstream
-> [project-koku/koku-service-operator#220](https://github.com/project-koku/koku-service-operator/issues/220)),
-> so OLM will not treat a different catalog tag as an upgrade. Re-running with
-> a different `--version` on an installed cluster warns and points at
-> `--reset`.
+> **Version-switching caveat:** different catalog tags can contain the same
+> CSV version. OLM needs an upgrade edge to move an existing installation.
+> Check the installed CSV before switching builds. The demo warns about
+> existing installations and offers `--reset` for a fresh install.
 
 ## Architecture handling
 
@@ -71,16 +69,14 @@ deployed the running pod images are verified.
 
 - **Mismatch → hard fail**, listing each offending image with the upstream
   [arm64 multi-arch issue](https://github.com/project-koku/koku-service-operator/issues/219)
-  context (the published v0.0.1 operator and UI images are amd64-only; the
-  demo's `koku-onprem` image is multi-arch)
-  and the `DEMO_*_IMAGE` override pointers.
+  context and the `DEMO_*_IMAGE` override pointers.
 - Images that cannot be verified (private registries such as
   `registry.redhat.io` need credentials) produce a **warning**, not a failure.
 - `ARCH_CHECK=0` skips the checks (not recommended).
 
-For **arm64 clusters** until #219 lands: copy the opt-in
-`scripts/demo-preprod.arm64.env` template (arm64 workload image rebuilds) into
-`scripts/demo-preprod.local.env`. No flag auto-loads it.
+For **arm64 clusters**, use the sample's multi-arch Koku and UI images.
+Use `--source=local` if the operator image only supports amd64.
+The optional `scripts/demo-preprod.arm64.env` template sets the RHBK channel.
 
 ## Install modes
 

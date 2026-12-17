@@ -63,7 +63,7 @@ application image on the CMSC. A new operator tag does not satisfy
 | Image | Example registry path | How it is set | Go e2e specs |
 |-------|----------------------|---------------|--------------|
 | Operator | `quay.io/project-koku/koku-service-operator:<tag>` | `IMG=` at deploy | All specs after deploy (pause, drift, dependency, …) |
-| Koku app | `quay.io/project-koku/koku:<tag>` | CMSC `spec.costManagement.api.image` | OP-E2E-005 (`E2E_KOKU_UPGRADE_TAG`), OP-E2E-005b (`E2E_KOKU_DOWNGRADE_TAG`) |
+| Koku app | `quay.io/project-koku/koku-onprem:<tag>` | CMSC `spec.costManagement.api.image` | OP-E2E-005 (`E2E_KOKU_UPGRADE_TAG`), OP-E2E-005b (`E2E_KOKU_DOWNGRADE_TAG`) |
 
 **What you need to run migration specs**
 

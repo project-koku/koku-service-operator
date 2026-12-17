@@ -78,12 +78,12 @@ spec:
   costManagement:
     api:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
     masu:
       image:
-        repository: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/koku
-        tag: "2353b161432088ddd109382e944d8d8f05d3fa16"
+        repository: quay.io/project-koku/koku-onprem
+        tag: "v0.0.2"
   ui:
     # User-provided OAuth client Secret (keys: client-id, client-secret).
     # Default: {metadata.name}-ui-oauth-client — see byoi/mirror-ui-oauth-secret.sh
@@ -91,8 +91,8 @@ spec:
     #   name: cost-management-ui-oauth-client
     app:
       image:
-        repository: quay.io/insights-onprem/koku-ui-onprem
-        tag: "d64d393ede6ab625e53c63202a6bcdb6fa48e718"
+        repository: quay.io/project-koku/koku-ui-onprem
+        tag: "v0.0.2"
 
   monitoring:
     enabled: true
