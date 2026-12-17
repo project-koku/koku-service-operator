@@ -1,0 +1,113 @@
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Release
+metadata:
+  labels:
+    release.appstudio.openshift.io/automated: "false"
+    release.appstudio.openshift.io/author: "dlabrecq"
+  namespace: cost-mgmt-dev-tenant
+  name: koku-ui-onprem-20261217-170119-000-prod-1
+spec:
+  releasePlan: koku-ui-onprem-prod
+  snapshot: koku-ui-onprem-20261217-170119-000
+  data:
+    releaseNotes:
+      type: RHSA
+      topic: "Cost Management Frontend Image version koku-ui-onprem-20261217-170119-000 release."
+      issues:
+        fixed:
+          - id: COST-8732
+            source: issues.redhat.com
+          - id: COST-8734
+            source: issues.redhat.com
+          - id: COST-8737
+            source: issues.redhat.com
+          - id: COST-8738
+            source: issues.redhat.com
+      cves:
+        - key: CVE-2026-97687
+          component: koku-ui-onprem
+          packages:
+            - python3-urllib3
+        - key: CVE-2026-97689
+          component: koku-ui-onprem
+          packages:
+            - python3-urllib3
+        - key: CVE-2026-137992
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-143951
+          component: koku-ui-onprem
+          packages:
+            - dbus
+            - dbus-common
+            - dbus-libs
+        - key: CVE-2026-95519
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-plugin-syslog
+            - rpm-sign-libs
+        - key: CVE-2026-95520
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-plugin-syslog
+            - rpm-sign-libs
+        - key: CVE-2026-95521
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-plugin-syslog
+            - rpm-sign-libs
+        - key: CVE-2026-103242
+          component: koku-ui-onprem
+          packages:
+            - python3-rpm
+            - rpm
+            - rpm-build-libs
+            - rpm-libs
+            - rpm-plugin-syslog
+            - rpm-sign-libs
+        - key: CVE-2026-128241
+          component: koku-ui-onprem
+          packages:
+            - expat
+        - key: CVE-2026-145164
+          component: koku-ui-onprem
+          packages:
+            - domutils
+        - key: CVE-2026-145167
+          component: koku-ui-onprem
+          packages:
+            - domutils
+        - key: CVE-2026-145165
+          component: koku-ui-onprem
+          packages:
+            - domutils
+      references:
+        - https://access.redhat.com/security/updates/classification
+        - https://access.redhat.com/security/cve/CVE-2026-97687
+        - https://access.redhat.com/security/cve/CVE-2026-97689
+        - https://access.redhat.com/security/cve/CVE-2026-137992
+        - https://access.redhat.com/security/cve/CVE-2026-143951
+        - https://access.redhat.com/security/cve/CVE-2026-95519
+        - https://access.redhat.com/security/cve/CVE-2026-95520
+        - https://access.redhat.com/security/cve/CVE-2026-95521
+        - https://access.redhat.com/security/cve/CVE-2026-103242
+        - https://access.redhat.com/security/cve/CVE-2026-128241
+        - https://access.redhat.com/security/cve/CVE-2026-145164
+        - https://access.redhat.com/security/cve/CVE-2026-145167
+        - https://access.redhat.com/security/cve/CVE-2026-145165
+        - https://access.redhat.com/articles/7148128
+        - https://docs.redhat.com/en/documentation/cost_management_service/1-latest/html/getting_started_with_cost_management/steps-to-cost-management

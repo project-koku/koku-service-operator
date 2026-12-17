@@ -7,7 +7,7 @@ Two paths:
 
 | Path | What it exercises | Section |
 |------|-------------------|---------|
-| **`./scripts/demo-preprod.sh --crc`** | Full BYOI stack (Keycloak + koku + RBAC + Envoy + UI) with the operator from the published registry (default) or built locally — the same flow as any other cluster, on the local arm64 node | [Full BYOI demo on CRC](#full-byoi-demo-on-crc) |
+| **`./scripts/demo-preprod.sh --context crc`** | Full BYOI stack (Keycloak + koku + RBAC + Envoy + UI) with the operator from the published registry (default) or built locally — the same flow as any other cluster, on the local arm64 node | [Full BYOI demo on CRC](#full-byoi-demo-on-crc) |
 | **`make run` + the CRC minimal sample** | Operator out-of-cluster with external PostgreSQL and Valkey; no Keycloak | rest of this document |
 
 **Scope:** use the minimal koku-only path for **operator + koku API/celery**
@@ -51,11 +51,10 @@ oc delete job -n cost-onprem cost-management-koku-migrate --ignore-not-found
 
 ## Full BYOI demo on CRC
 
-`./scripts/demo-preprod.sh --crc` runs the [pre-prod demo](demo-preprod.sh.md)
-against local CRC. `--crc` (alias of `--single-node`) used to shrink the demo
-Kafka; Kafka is retired, so the flag has no effect and is kept only so existing
-commands work. It does **not** set `KUBE_CONTEXT`, does not force a build mode,
-does not select an architecture, and does not load image overrides.
+`./scripts/demo-preprod.sh --context crc` runs the [pre-prod demo](demo-preprod.sh.md)
+against local CRC. CRC needs no special flag: the demo runs single replicas
+everywhere. (`--crc` and `--single-node` only shrank the demo Kafka and were
+removed with it.)
 
 **arm64 CRC nodes** use the same Koku and UI tags as amd64. Keep the
 architecture preflight enabled. Use `--source=local` for an amd64-only operator.
@@ -77,10 +76,10 @@ later reports `Unauthorized`.
 
 ```bash
 # uses this repo's scripts/deploy-rhbk.sh for Keycloak
-./scripts/demo-preprod.sh --context crc --crc --dry-run     # show the plan
-./scripts/demo-preprod.sh --context crc --crc               # tmux: steps + two klock panes
-./scripts/demo-preprod.sh --context crc --crc --reset       # wipe instance + data first (infra kept Ready: fast re-install)
-./scripts/demo-preprod.sh --context crc --crc --uninstall   # remove demo-owned namespaces, then stop
+./scripts/demo-preprod.sh --context crc --dry-run     # show the plan
+./scripts/demo-preprod.sh --context crc               # tmux: steps + two klock panes
+./scripts/demo-preprod.sh --context crc --reset       # wipe instance + data first (infra kept Ready: fast re-install)
+./scripts/demo-preprod.sh --context crc --uninstall   # remove demo-owned namespaces, then stop
 ```
 
 (`KUBE_CONTEXT=crc` pins the context — without it the demo uses whatever
@@ -225,42 +224,69 @@ Use the helper script (port-forward + skopeo):
 ./scripts/push-image-crc.sh <host>/<namespace>/<image>:<tag>
 ```
 
-### Object storage mock on arm64 CRC
+### Object storage on CRC (S4)
 
-`scripts/deploy-s4-test.sh` pulls `quay.io/rh-aiservices-bu/s4:latest`, whose
-image index has no `linux/arm64` entry — on an Apple Silicon CRC the pod stays
-in `ImagePullBackOff`. MinIO's own images are not an alternative anymore: the
-community edition was archived in early 2026 and its images were removed from
-Docker Hub and Quay. A working arm64 route is a maintained MinIO mirror,
-pulled locally and pushed to the internal registry:
+CRC has no ODF/NooBaa, so use S4 (Ceph RGW with a web UI) as the S3 endpoint.
+`scripts/deploy-s4-test.sh` installs the S4 Helm chart **and pins the matching
+container image** (default release `v0.4.2` → image `0.4.2`; override with
+`S4_RELEASE_TAG` / `S4_IMAGE_TAG`).
+
+**Apple Silicon (arm64):** S4 `0.4.2` and later publish `linux/arm64` and
+`linux/amd64` in one image index, so the script works on an arm64 CRC as is.
+S4 `0.4.1` and earlier were amd64-only and ended in `ImagePullBackOff` on
+arm64 — do not pin those there. S4 0.4 also changed its storage engine and has
+no in-place migration from 0.3.x: use a fresh PVC (`./scripts/deploy-s4-test.sh
+s4-test cleanup` first when redeploying over an older install).
+
+Always `cleanup` before re-running the script. Each run generates a new secret
+key, but S4 creates the `s4admin` user only once per PVC, so re-running over an
+existing volume leaves the stored user on the old key and S3 answers `403`.
 
 ```bash
-docker pull --platform linux/arm64 docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-docker tag docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z \
-  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
-# certificate-based kubeconfig: mint a ServiceAccount token with
-# system:image-builder on cost-onprem first, then export REGISTRY_CREDS
-# (see scripts/push-image-crc.sh)
-REGISTRY_CREDS="regpush:<token>" ./scripts/push-image-crc.sh \
-  default-route-openshift-image-registry.apps-crc.testing/cost-onprem/minio:smoke
+# kubectl/helm must target CRC: oc whoami --show-server → https://api.crc.testing:6443
+./scripts/deploy-s4-test.sh s4-test          # honours STORAGE_CLASS, STORAGE_SIZE
+kubectl get pods -n s4-test                  # s4-... 1/1 Running
 ```
 
-Deploy it **in the CR namespace** (same-namespace ServiceAccounts pull their
-own registry images out of the box), reference the in-cluster registry path
-`image-registry.openshift-image-registry.svc:5000/cost-onprem/minio:smoke`,
-source `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from a Secret with keys
-`access-key` / `secret-key` (the same keys `objectStorage.secretName`
-expects), and give it a **PVC** — buckets on an `emptyDir` evaporate when the
-pod is recreated. Then point `spec.objectStorage` at
-`<service>.<namespace>.svc.cluster.local:9000` with `useSSL: false` and create
-the bucket; the koku image ships boto3:
+What the script gives you:
 
-```python
-s3 = boto3.client("s3", endpoint_url="http://<service>.<ns>.svc.cluster.local:9000",
-                  aws_access_key_id="<access-key>", aws_secret_access_key="<secret-key>",
-                  config=Config(s3={"addressing_style": "path"}))
-s3.create_bucket(Bucket="koku-bucket")
+- A **PVC** (`s4-data`, mounted at `/var/lib/ceph/radosgw`) from the cluster
+  default StorageClass — buckets on an `emptyDir` would evaporate with the pod.
+- The S3 API on `s4.s4-test.svc.cluster.local:7480` (plain HTTP). Set
+  `spec.objectStorage.endpoint: s4.s4-test.svc.cluster.local`, `port: 7480` and
+  `useSSL: false`. The operator uses path-style addressing.
+- Secret `s4-credentials` in the S4 namespace with keys `access-key` /
+  `secret-key` (user `s4admin`). `objectStorage.secretName` expects a Secret
+  with those same keys in the CR namespace, so copy it. `deploy-test-operator.sh
+  --deploy-s4` does this for you as `cost-onprem-storage-credentials`; by hand:
+
+```bash
+ACCESS_KEY=$(kubectl get secret s4-credentials -n s4-test -o jsonpath='{.data.access-key}' | base64 -d)
+SECRET_KEY=$(kubectl get secret s4-credentials -n s4-test -o jsonpath='{.data.secret-key}' | base64 -d)
+kubectl create secret generic cost-onprem-storage-credentials -n cost-onprem \
+  --from-literal=access-key="$ACCESS_KEY" --from-literal=secret-key="$SECRET_KEY" \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
+
+The script does **not** create the bucket, and `StorageReady` stays False
+(`HeadBucket` 404) until it exists. The koku image ships boto3; once the koku
+API pod is up:
+
+```bash
+oc -n cost-onprem exec deploy/cost-onprem-koku-api -- python3 -c "
+import boto3, os
+from botocore.config import Config
+s3 = boto3.client('s3', endpoint_url=os.environ['S3_ENDPOINT'],
+  aws_access_key_id=os.environ['AWS_ACCESS_KEY_ID'],
+  aws_secret_access_key=os.environ['AWS_SECRET_ACCESS_KEY'],
+  config=Config(s3={'addressing_style': 'path'}))
+s3.create_bucket(Bucket='koku-bucket')
+"
+```
+
+Before the koku API exists, run the same snippet from any pod with boto3 and
+the credentials above. See also
+[clusterbot-operator-pytest.md](clusterbot-operator-pytest.md#s3-buckets-before-cmsc-recommended).
 
 ### UI OAuth client Secret (Keycloak stays external)
 

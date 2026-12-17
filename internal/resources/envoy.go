@@ -113,14 +113,19 @@ func urlHostPort(raw string) (host string, port int32, useTLS bool) {
 	return host, 80, false
 }
 
+// KeycloakSkipVerify allows the JWKS probe and Envoy to skip verification
+// only when no explicit CA is configured. The sync always verifies HTTPS.
+func KeycloakSkipVerify(cfg *costv1alpha1.CostManagementServiceConfig) bool {
+	tls := cfg.Spec.Auth.Keycloak.TLS
+	return tls.InsecureSkipVerify && tls.CACertSecretName == ""
+}
+
 // keycloakUpstreamTLS renders the transport_socket for an Envoy cluster that
 // reaches Keycloak at host (already YAML-escaped). It verifies the server
 // against the combined CA bundle and the host name, unless
 // auth.keycloak.tls.insecureSkipVerify is set without a CA Secret.
 func keycloakUpstreamTLS(cfg *costv1alpha1.CostManagementServiceConfig, host string) string {
-	skipVerify := cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify &&
-		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName == ""
-	if skipVerify {
+	if KeycloakSkipVerify(cfg) {
 		return fmt.Sprintf(`
     transport_socket:
       name: envoy.transport_sockets.tls

@@ -191,8 +191,16 @@ echo ""
 if [[ "$UPLOAD_STATUS" == *"202"* ]]; then
   echo "✅ SUCCESS! Operator successfully packaged and uploaded metrics."
   echo ""
+  # The Koku API receives uploads directly (no separate ingress service).
+  # Find the Cost Management namespace from its gateway Route.
+  CM_NAMESPACE=$(oc get route -A -l app.kubernetes.io/component=gateway \
+    -o jsonpath='{.items[0].metadata.namespace}' 2>/dev/null || true)
+  CM_NAMESPACE="${CM_NAMESPACE:-<cost-management-namespace>}"
   echo "Next steps:"
-  echo "  1. Check ingress logs: kubectl logs -n cost-onprem -l app.kubernetes.io/component=ingress -c ingress --tail=50"
+  echo "  1. Check that the Koku API accepted the upload:"
+  echo "     oc logs -n ${CM_NAMESPACE} -l app.kubernetes.io/component=cost-management-api --tail=200 | grep 'On-prem upload outcome'"
+  echo "  2. Check processing by the OCP worker:"
+  echo "     oc logs -n ${CM_NAMESPACE} -l app.kubernetes.io/component=cost-worker-ocp --tail=200 | grep -E 'summary processing complete|ERROR'"
 else
   echo "⚠️  Upload may have failed or is still in progress."
   echo ""

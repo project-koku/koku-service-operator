@@ -55,7 +55,7 @@ metadata:
       ]
     capabilities: Basic Install
     categories: Monitoring
-    createdAt: "2026-12-17T02:51:46Z"
+    createdAt: "2026-12-17T18:01:26Z"
     description: Deploy and manage the Cost Management service on OpenShift using your existing infrastructure.
     features.operators.openshift.io/cnf: "false"
     features.operators.openshift.io/cni: "false"
@@ -130,12 +130,12 @@ metadata:
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
     repository: https://github.com/project-koku/koku-service-operator
     support: Cost Management
-    containerImage: quay.io/project-koku/koku-service-operator@sha256:c50c3fdcafffff8c9531a03d52418c2adce2b4f30eb71ddc2cd37e2c19c2e58f
+    containerImage: quay.io/project-koku/koku-service-operator@sha256:2a7fddddd3d68d3f015142375ea59318166bc0ccfa03bd9db3c95d92aa3c01f2
   labels:
     operatorframework.io/arch.amd64: supported
     operatorframework.io/arch.arm64: supported
     operatorframework.io/os.linux: supported
-  name: koku-service-operator.v0.0.2
+  name: koku-service-operator.v0.9.1
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -393,10 +393,10 @@ spec:
                       - --metrics-bind-address=:8443
                       - --leader-elect
                       - --health-probe-bind-address=:8081
-                      - --operator-image=quay.io/project-koku/koku-service-operator@sha256:c50c3fdcafffff8c9531a03d52418c2adce2b4f30eb71ddc2cd37e2c19c2e58f
+                      - --operator-image=quay.io/project-koku/koku-service-operator@sha256:2a7fddddd3d68d3f015142375ea59318166bc0ccfa03bd9db3c95d92aa3c01f2
                     command:
                       - /manager
-                    image: quay.io/project-koku/koku-service-operator@sha256:c50c3fdcafffff8c9531a03d52418c2adce2b4f30eb71ddc2cd37e2c19c2e58f
+                    image: quay.io/project-koku/koku-service-operator@sha256:2a7fddddd3d68d3f015142375ea59318166bc0ccfa03bd9db3c95d92aa3c01f2
                     livenessProbe:
                       httpGet:
                         path: /healthz
@@ -513,7 +513,7 @@ spec:
   provider:
     name: Red Hat
     url: https://github.com/project-koku/koku-service-operator
-  version: 0.0.2
+  version: 0.9.1
   webhookdefinitions:
     - admissionReviewVersions:
         - v1
@@ -558,7 +558,7 @@ spec:
   minKubeVersion: 1.25.0
   relatedImages:
     - name: koku-service-operator
-      image: quay.io/project-koku/koku-service-operator@sha256:c50c3fdcafffff8c9531a03d52418c2adce2b4f30eb71ddc2cd37e2c19c2e58f
+      image: quay.io/project-koku/koku-service-operator@sha256:2a7fddddd3d68d3f015142375ea59318166bc0ccfa03bd9db3c95d92aa3c01f2
     - name: "gateway"
       image: "docker.io/envoyproxy/envoy@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed"
     - name: "koku"

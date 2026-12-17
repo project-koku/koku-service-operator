@@ -45,7 +45,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 install_route_dns_retries()
 
 # Fallback identity values when Keycloak is unreachable.
-# Canonical source: jwtAuth.realmUsers in cost-onprem/values.yaml.
+# Canonical source: the default realm user in scripts/deploy-rhbk.sh.
 _DEFAULT_ORG_ID = "1234567"
 _DEFAULT_ACCOUNT_NUMBER = "7890123"
 
@@ -124,8 +124,8 @@ class DatabaseConfig:
 
     pod_name: str
     namespace: str
-    database: str = "costonprem_koku"  # Chart default from values.yaml
-    user: str = "koku_user"  # Chart default from values.yaml
+    database: str = "costonprem_koku"  # BYOI sample default (config/samples/byoi)
+    user: str = "koku_user"  # BYOI sample default (config/samples/byoi)
     password: Optional[str] = None
 
 
@@ -681,7 +681,7 @@ def database_config(cluster_config: ClusterConfig) -> DatabaseConfig:
 
     db_name = db_name_result.stdout.strip() if db_name_result.returncode == 0 else ""
     if not db_name:
-        db_name = "costonprem_koku"  # Chart default from values.yaml
+        db_name = "costonprem_koku"  # BYOI sample default (config/samples/byoi)
 
     return DatabaseConfig(
         pod_name=db_pod,

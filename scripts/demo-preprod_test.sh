@@ -729,16 +729,18 @@ assert_eq "$byoi_rc" "0" "deploy-byoi.sh exits 0 when every stage is skipped ($b
 assert_contains "$byoi_out" "=== BYOI dependencies ready ===" "deploy-byoi.sh reaches its summary"
 rm -rf "$byoi_dir"
 
-# --- Task 9 (#8): single-node profile and crc.env split ---
-plan_sn="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --single-node 2>&1)"
-assert_contains "$plan_sn" "profile:     single-node" "single-node shows in the plan"
-assert_contains "$plan_sn" "no sizing changes since Kafka was retired" "plan says the single-node flag has no effect"
+# --- Task 9 (#8): no Kafka-era sizing profile; crc.env split ---
+plan_sn="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run 2>&1)"
+assert_not_contains "$plan_sn" "profile:" "plan has no sizing profile line"
 assert_not_contains "$plan_sn" "kafka NS" "plan lists no Kafka namespace"
-assert_contains "$plan_sn" "context:     <current>" "profile does not pin KUBE_CONTEXT"
+assert_contains "$plan_sn" "context:     <current>" "plan does not pin KUBE_CONTEXT"
 assert_not_contains "$plan_sn" "martin_povolny" "plan has no arm64 image overrides"
 
-plan_crc_alias="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run --crc 2>&1)"
-assert_eq "$plan_crc_alias" "$plan_sn" "--crc is an alias for --single-node"
+for retired_flag in --single-node --crc; do
+  retired_out="$(cd "$ROOT" && env -u KUBE_CONTEXT ./scripts/demo-preprod.sh --dry-run "$retired_flag" 2>&1)" && retired_rc=0 || retired_rc=$?
+  assert_eq "$retired_rc" "2" "${retired_flag} (Kafka sizing only) is rejected"
+  assert_contains "$retired_out" "unknown flag ${retired_flag}" "${retired_flag} rejection names the flag"
+done
 
 if [[ -e "${ROOT}/scripts/demo-preprod.crc.env" ]]; then
   echo "FAIL: demo-preprod.crc.env must be replaced by the opt-in arm64 template" >&2
@@ -1103,7 +1105,7 @@ assert_contains "$help_out2" "--context <name>" "help documents --context"
 assert_contains "$help_out2" "oc config get-contexts lists them" "help says how to discover context names"
 assert_contains "$help_out2" "Common examples:" "help has an examples section"
 assert_contains "$help_out2" "--context my-context   # kubeconfig context name — oc config get-contexts lists yours" "example 1: full-cluster evaluation with an unambiguous context placeholder"
-assert_contains "$help_out2" "./scripts/demo-preprod.sh --context crc --single-node --source local" "example 2: CRC developer command"
+assert_contains "$help_out2" "./scripts/demo-preprod.sh --context crc --source local" "example 2: CRC developer command"
 assert_contains "$help_out2" "leave clean: --uninstall" "example 2 mentions the teardown follow-ups"
 
 # --- --flag=value form works for every value-taking flag ---
@@ -1247,7 +1249,7 @@ case "$*" in
   'api-resources '*)
     case "$DEMO_TEST_CASE" in
       absent-api) ;;
-      uninstall|uninstall-foreign-kafka)
+      uninstall)
         echo costmanagementserviceconfigs.service.costmanagement.openshift.io
         echo keycloakrealmimports.k8s.keycloak.org
         echo keycloaks.k8s.keycloak.org ;;
@@ -1266,7 +1268,7 @@ case "$*" in
       cmsc-still-present|cmsc-get-forbidden) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       forbidden) exit 1 ;;
       malformed) echo '{"items":null}' ;;
-      uninstall|uninstall-foreign-kafka|reset-unowned-*) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
+      uninstall|reset-unowned-*) echo '{"items":[{"metadata":{"namespace":"cost-byoi","name":"cost-management"}}]}' ;;
       *) echo '{"items":[]}' ;;
     esac ;;
   *' get costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management --ignore-not-found -o name')
@@ -1275,16 +1277,15 @@ case "$*" in
       cmsc-get-forbidden) exit 1 ;;
     esac ;;
   'get namespace kafka '*)
-    # Legacy Kafka namespace from an older demo: owned unless the case says not.
+    # A Kafka namespace an older demo created and annotated: uninstall must
+    # leave it alone even though it carries this demo's owner annotation.
     if [[ "$*" == *jsonpath* ]]; then
-      [[ "$DEMO_TEST_CASE" == uninstall-foreign-kafka ]] || echo 'cost-byoi/cost-management'
-    elif [[ "$DEMO_TEST_CASE" == uninstall-foreign-kafka ]]; then
-      echo '{"metadata":{"name":"kafka"}}'
+      echo 'cost-byoi/cost-management'
     else
       echo '{"metadata":{"name":"kafka","annotations":{"service.costmanagement.openshift.io/demo-owner":"cost-byoi/cost-management"}}}'
     fi ;;
   'get namespace '*)
-    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == uninstall-foreign-kafka || "$DEMO_TEST_CASE" == foreign-namespace || "$DEMO_TEST_CASE" == minio-wipe-failure || "$DEMO_TEST_CASE" == reset-unowned-* ]]; then
+    if [[ "$DEMO_TEST_CASE" == uninstall || "$DEMO_TEST_CASE" == foreign-namespace || "$DEMO_TEST_CASE" == minio-wipe-failure || "$DEMO_TEST_CASE" == reset-unowned-* ]]; then
       ns="$3"
       if [[ "$DEMO_TEST_CASE" == "reset-unowned-${ns}" || ( "$DEMO_TEST_CASE" == foreign-namespace && "$ns" == cost-byoi-infra ) ]]; then
         printf '{"metadata":{"name":"%s"}}\n' "$ns"
@@ -1295,7 +1296,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$teardown_fixture/client"
-for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api cmsc-still-present cmsc-get-forbidden uninstall uninstall-foreign-kafka; do
+for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-failure absent-api cmsc-still-present cmsc-get-forbidden uninstall; do
   : >"$teardown_fixture/calls"
   uut_output="$(KUBECONFIG="$teardown_fixture/original" KUBECTL="$teardown_fixture/client" \
     DEMO_TEST_CALLS="$teardown_fixture/calls" DEMO_TEST_CASE="$fixture_case" \
@@ -1307,8 +1308,8 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
   if [[ "$fixture_case" == uninstall ]]; then
     assert_eq "$uut_rc" "0" "uninstall succeeds without install permissions or provisioner ($uut_output)"
     assert_contains "$uut_calls" 'demo-cluster: delete namespace cost-byoi' "uninstall deletes the owned app namespace on the selected cluster"
-    assert_contains "$uut_calls" 'demo-cluster: delete namespace kafka' "uninstall deletes the Kafka namespace an older demo left behind"
-    assert_contains "$uut_output" "created by an older demo for Kafka" "uninstall says why it removes the legacy namespace"
+    assert_not_contains "$uut_calls" 'delete namespace kafka' "uninstall leaves a Kafka namespace from an older demo alone"
+    assert_not_contains "$uut_calls" 'get namespace kafka' "uninstall does not look for a Kafka namespace"
     assert_not_contains "$uut_calls" 'delete crd' "uninstall keeps cluster-scoped CRDs"
     assert_not_contains "$uut_calls" 'delete subscription amq-streams' "uninstall keeps the shared AMQ Streams operator"
     assert_not_contains "$uut_calls" 'delete catalogsource' "uninstall keeps shared catalogs"
@@ -1318,10 +1319,6 @@ for fixture_case in other-cmsc forbidden malformed foreign-namespace snapshot-fa
     assert_eq "$keycloak_delete_order" "ordered" "Keycloak CRs are gone before deleting the operator namespace"
     first_delete="$(printf '%s\n' "$uut_calls" | awk '/ delete / { print; exit }')"
     assert_contains "$first_delete" 'delete costmanagementserviceconfigs.service.costmanagement.openshift.io cost-management' "CMSC finalizer runs before namespace removal"
-  elif [[ "$fixture_case" == uninstall-foreign-kafka ]]; then
-    assert_eq "$uut_rc" "0" "a kafka namespace the demo does not own does not block uninstall ($uut_output)"
-    assert_not_contains "$uut_calls" 'delete namespace kafka' "uninstall leaves a kafka namespace it does not own"
-    assert_contains "$uut_calls" 'demo-cluster: delete namespace cost-byoi' "uninstall still removes the owned namespaces"
   elif [[ "$fixture_case" == absent-api ]]; then
     assert_eq "$uut_rc" "0" "already removed CMSC API allows uninstall"
     assert_not_contains "$uut_calls" 'get costmanagementserviceconfigs.' "no CMSC list when the API is absent"
@@ -1448,26 +1445,6 @@ chmod +x "${td}/oc-foreign"
 db_foreign="$(recreate_demo_databases "${td}/oc-foreign" cost-byoi custom-infra)" && db_foreign_rc=0 || db_foreign_rc=$?
 assert_eq "$db_foreign_rc" "0" "foreign postgres without credentials still skips (scope guard)"
 assert_contains "$db_foreign" "skipping database wipe" "foreign infra gets the skip message"
-
-# legacy_demo_namespace_owned: only a namespace carrying our owner annotation
-cat >"${td}/oc-legacy" <<'EOF'
-#!/bin/bash
-case "$3" in
-  owned) echo 'cost-byoi/cost-management' ;;
-  other) echo 'someone/else' ;;
-  error) exit 1 ;;
-esac
-exit 0
-EOF
-chmod +x "${td}/oc-legacy"
-legacy_demo_namespace_owned "${td}/oc-legacy" owned cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "0" "legacy namespace with our owner annotation is ours"
-legacy_demo_namespace_owned "${td}/oc-legacy" other cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "1" "legacy namespace owned by someone else is not ours"
-legacy_demo_namespace_owned "${td}/oc-legacy" missing cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "1" "missing or unannotated legacy namespace is not ours"
-legacy_demo_namespace_owned "${td}/oc-legacy" error cost-byoi/cost-management && lg_rc=0 || lg_rc=$?
-assert_eq "$lg_rc" "1" "API error counts as not ours"
 
 # flush_valkey: FLUSHALL via exec, password via stdin
 : >"${td}/oc-args.log"; : >"${td}/oc-stdin.log"
@@ -1718,6 +1695,13 @@ assert_contains "$demo_src" 'scripts/deploy-dev.sh" "$NAMESPACE"' "local source 
 assert_not_contains "$demo_src" "kafka_ready" "the demo no longer waits for a Kafka cluster"
 assert_not_contains "$demo_src" "need_ns \"\$KAFKA_NAMESPACE\"" "the demo no longer creates the Kafka namespace"
 assert_not_contains "$demo_src" "delete_demo_kafka_topics" "reset no longer deletes Kafka topics"
+assert_not_contains "$demo_src" "KAFKA_NAMESPACE" "the demo has no Kafka namespace setting"
+assert_not_contains "$demo_src" "SINGLE_NODE" "the demo has no Kafka-era sizing profile"
+assert_not_contains "$(cat "${ROOT}/scripts/lib/demo-preprod.bash")" "legacy_demo_namespace_owned" "the library has no legacy Kafka namespace check"
+assert_not_contains "$demo_src" "fix_keycloak_hostname_v2" "deploy-rhbk.sh emits Hostname v2 URLs, so the demo needs no patcher"
+rhbk_src="$(cat "${ROOT}/scripts/deploy-rhbk.sh")"
+assert_contains "$rhbk_src" 'hostname: https://$KEYCLOAK_HOSTNAME' "Keycloak hostname is a full URL (RHBK 26 Hostname v2)"
+assert_contains "$rhbk_src" 'admin: https://$KEYCLOAK_HOSTNAME' "Keycloak admin hostname is a full URL (RHBK 26 Hostname v2)"
 assert_contains "$demo_src" "keycloakrealmimport kubernetes-realm" "keycloak_ready requires the realm import after a reset"
 assert_contains "$demo_src" 'name: "${ns}"' "new namespace manifest emits name as a YAML string"
 # Uninstall dispatches before discovery and the architecture gate (review #5)

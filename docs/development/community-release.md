@@ -1,6 +1,6 @@
 # Publishing the community operator
 
-The first community release is `koku-service-operator.v0.0.2` on `beta` for
+The first community release is `koku-service-operator.v0.9.1` on `beta` for
 OpenShift 4.22 and 5.0. The development version 0.0.1 has no community upgrade
 edge. The [community repository](https://github.com/redhat-openshift-ecosystem/community-operators-prod)
 owns the catalog mapping, FBC template, reviewers and version-specific
@@ -23,12 +23,13 @@ with `IMAGE_SHA`.
 2. Set public Quay or Docker Hub version tags in `internal/release/images.json`.
    Install jq and Skopeo for anonymous multi-architecture resolution. Keep every key required by `internal/release/images.go`
    until its workload and release requirement are removed together.
-3. Regenerate the tracked bundle using the current development digest and
-   review the diff. The final bundle will use the published operator digest.
+3. Regenerate the tracked bundle using a verified operator index digest and review the diff. The final community bundle uses the operator digest published for the new tag.
 
 ```sh
 make yq
 csv=bundle/manifests/koku-service-operator.clusterserviceversion.yaml
+# Use the tracked digest if it is a verified multi-architecture index.
+# Otherwise pass the full reference to a verified operator index.
 make bundle IMAGE_SHA="$(bin/yq -r '.metadata.annotations.containerImage' "$csv")"
 go test ./internal/release
 ```
@@ -48,15 +49,15 @@ Only when ready to publish, create the matching tag on that commit and
 push just that tag to `origin`. For example, from the approved commit:
 
 ```sh
-git tag v0.0.2
-git push origin refs/tags/v0.0.2
+git tag v0.9.1
+git push origin refs/tags/v0.9.1
 ```
 
 Creating the tag on GitHub has the same effect. CI checks that the tag
 matches the generated CSV and that the operands are pinned. It builds and
 verifies the operator candidate, checks anonymous Linux amd64 and arm64
 pulls, then promotes the verified index to
-`quay.io/project-koku/koku-service-operator:v0.0.2`. A retry accepts an existing tag only when its
+`quay.io/project-koku/koku-service-operator:v0.9.1`. A retry accepts an existing tag only when its
 digest matches the verified candidate. Rerun the failed promotion job to
 reuse that candidate. Protect version tags against overwrites in Quay.
 
@@ -97,11 +98,11 @@ Use the generated `bundle/` for the community PR. Preserve the source tag.
   override the defaults. Verify Ready, uploads, UI login and actual workload
   and init-container digests. On upgrade, repeat with existing data and check
   migrations and recovery before accepting the edge.
-- Copy `bundle/manifests/`, `bundle/metadata/` and `bundle/tests/` into `operators/koku-service-operator/0.0.2/`
+- Copy `bundle/manifests/`, `bundle/metadata/` and `bundle/tests/` into `operators/koku-service-operator/0.9.1/`
   in the community checkout alongside its existing `release-config.yaml`.
   Leave `replaces` unset for the first release. For the next release, create
   the new version directory and set `replaces` to the verified predecessor
-  in the beta channel, for example `koku-service-operator.v0.0.2`.
+  in the beta channel, for example `koku-service-operator.v0.9.1`.
   Submit one signed-off bundle change.
 - Follow the [FBC auto-release](https://redhat-openshift-ecosystem.github.io/operator-pipelines/users/fbc_autorelease/)
   PR. The pipeline adds the published bundle to the template. Check the
