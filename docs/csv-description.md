@@ -1,4 +1,4 @@
-# Cost Management Service Operator
+# Koku Service Operator
 
 Self-managed cost management helps you understand OpenShift spending without
 sending usage reports to a hosted service. Use [Koku](https://github.com/project-koku/koku)
