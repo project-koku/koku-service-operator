@@ -672,10 +672,48 @@ if [ -n "$DEFAULT_CERT_SECRET" ]; then
     DEFAULT_INGRESS_CHAIN=$(kubectl get secret "${DEFAULT_CERT_SECRET}" -n openshift-ingress -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d || echo "")
 fi
 
+# ISRG Root X1 is the trust anchor for that Let's Encrypt chain. The ingress
+# secret's tls.crt typically ends at ISRG Root YR (signed by X1), so nise
+# fails with "unable to get issuer certificate" unless X1 is in the bundle.
+# Prefer the host's system trust store; fall back to Let's Encrypt's PEM.
+ISRG_ROOT_X1=""
+_iqe_extract_isrg_root_x1() {
+    local bundle="$1" tmp f subj
+    [ -r "$bundle" ] || return 1
+    tmp=$(mktemp -d)
+    awk -v d="$tmp" '
+        /-----BEGIN CERTIFICATE-----/ { n++; f=sprintf("%s/%02d.pem", d, n); p=1 }
+        p { print > f }
+        /-----END CERTIFICATE-----/ { close(f); p=0 }
+    ' "$bundle"
+    for f in "$tmp"/*.pem; do
+        [ -f "$f" ] || continue
+        subj=$(openssl x509 -in "$f" -noout -subject 2>/dev/null || true)
+        case "$subj" in
+            *"ISRG Root X1"*) cat "$f"; rm -rf "$tmp"; return 0 ;;
+        esac
+    done
+    rm -rf "$tmp"
+    return 1
+}
+for _isrg_bundle in \
+    /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
+    /etc/pki/tls/certs/ca-bundle.crt \
+    /etc/ssl/certs/ca-certificates.crt; do
+    if ISRG_ROOT_X1="$(_iqe_extract_isrg_root_x1 "${_isrg_bundle}")"; then
+        break
+    fi
+    ISRG_ROOT_X1=""
+done
+if [ -z "$ISRG_ROOT_X1" ]; then
+    ISRG_ROOT_X1=$(curl -fsSL --max-time 20 https://letsencrypt.org/certs/isrgrootx1.pem 2>/dev/null || echo "")
+fi
+
 # Extract service CA (used by internal services)
 SERVICE_CA=$(kubectl get configmap openshift-service-ca.crt -n openshift-config-managed -o jsonpath='{.data.service-ca\.crt}' 2>/dev/null || echo "")
 
-# Combine CAs into a bundle (append default ingress chain; do not replace router-ca)
+# Combine CAs into a bundle (append default ingress chain + ISRG Root X1;
+# do not replace router-ca)
 CA_BUNDLE=""
 if [ -n "$INGRESS_CA" ]; then
     CA_BUNDLE="${INGRESS_CA}"
@@ -686,6 +724,14 @@ if [ -n "$DEFAULT_INGRESS_CHAIN" ]; then
 ${DEFAULT_INGRESS_CHAIN}"
     else
         CA_BUNDLE="${DEFAULT_INGRESS_CHAIN}"
+    fi
+fi
+if [ -n "$ISRG_ROOT_X1" ]; then
+    if [ -n "$CA_BUNDLE" ]; then
+        CA_BUNDLE="${CA_BUNDLE}
+${ISRG_ROOT_X1}"
+    else
+        CA_BUNDLE="${ISRG_ROOT_X1}"
     fi
 fi
 if [ -n "$SERVICE_CA" ]; then
