@@ -468,7 +468,7 @@ of unrelated bugs:
 | Bucket | Symptom | Likely cause |
 |--------|---------|--------------|
 | **interpod suite** | `fixture 'rh_identity_header' not found` | Missing fixture in `suites/interpod/conftest.py` (PR bug) |
-| **cost_management / rbac E2E setup** | `Could not get OpenShift source type ID` | `register_source()` curls from ingress pod; `complete_flow` uses test-runner pod |
+| **cost_management / rbac E2E setup** | `Could not get OpenShift source type ID` | `register_source()` curls from the koku-api pod; `complete_flow` uses test-runner pod |
 | **E2E pipeline** | manifest/masu timeout after upload | Cluster-bot processing slow or backlog |
 | **infra migration log** | missing string `Migrations completed successfully` | Brittle log assertion vs current koku wording |
 | **tagging skips** | no tags in DB | Expected without full ingestion |

@@ -26,6 +26,8 @@ existing external infrastructure (PostgreSQL, cache, S3, OIDC).
 | [docs/tasks.md](docs/tasks.md) | Implementation status per JIRA ticket |
 | [docs/code-review-fixmes.md](docs/code-review-fixmes.md) | Open code review issues |
 | [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md) | Design decisions and Kubernetes best-practice analysis |
+| [docs/design/identity-and-rbac.md](docs/design/identity-and-rbac.md) | Identity and RBAC: Keycloak, Envoy, Koku and rbac-mini flows, CR fields and default access |
+| [docs/design/report-upload.md](docs/design/report-upload.md) | Report upload: CMMO → Envoy → Koku API → object storage → OCP worker, CR fields, `IngressReady`, troubleshooting |
 | [docs/jira/](docs/jira/) | JIRA ticket source (COST-7678–7700) |
 
 ## Quick start
@@ -52,7 +54,7 @@ OwnNamespace is not supported.
 
 ## Project status
 
-Core reconciler, application services (Koku, RBAC, Ingress, Envoy, UI),
+Core reconciler, application services (Koku, including report upload, RBAC, Envoy, UI),
 Keycloak sync, BYOI fixtures, and multiple install paths (CRC,
 Cluster Bot, pre-prod) are implemented and tested. See
 [docs/tasks.md](docs/tasks.md) for per-ticket status and
