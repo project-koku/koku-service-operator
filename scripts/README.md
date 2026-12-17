@@ -175,11 +175,6 @@ invocations and have no effect.
 | `--skip-chart-tests` | `--skip-test` | Skip the pytest suite |
 | `--iqe-only` | `--tests-only --skip-test --run-iqe` | Run only IQE tests |
 
-**Version tracking:** The `--save-versions` flag generates a `version_info.json` file containing:
-- Git SHA and branch
-- Deployment timestamp
-- Component image details
-
 **Best for:** CI/CD pipelines, complete E2E deployment and validation
 
 ---
@@ -245,7 +240,7 @@ pytest -m "not extended" --junit-xml=reports/junit.xml
 - OpenShift CLI (`oc`) logged in
 - Cost On-Prem deployed with JWT authentication
 
-**See also:** [Test Suite Documentation](../tests/README.md)
+**See also:** [Test Suite Documentation](../test/pytest/README.md)
 
 ---
 
@@ -307,7 +302,7 @@ The pytest test suite validates:
 
 **Test output:** JUnit XML report at `tests/reports/junit.xml`
 
-**See also:** [Test Suite Documentation](../tests/README.md)
+**See also:** [Test Suite Documentation](../test/pytest/README.md)
 
 ---
 
