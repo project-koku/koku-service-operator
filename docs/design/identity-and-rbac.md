@@ -92,6 +92,9 @@ rbac-mini for them too. Until then, `/access/` returns an empty list and Koku de
 
 ## Reporting client flow
 
+What happens to an upload after the gateway (staging, processing, CR fields, status) is in
+[report-upload.md](report-upload.md).
+
 ```mermaid
 sequenceDiagram
   autonumber
