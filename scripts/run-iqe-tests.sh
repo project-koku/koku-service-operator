@@ -662,13 +662,31 @@ echo "Creating CA certificate bundle for SSL verification..."
 # Extract ingress CA (used by routes like Keycloak)
 INGRESS_CA=$(kubectl get secret router-ca -n openshift-ingress-operator -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d || echo "")
 
+# Append the default ingresscontroller certificate chain. On ROSA this is a
+# Let's Encrypt chain (leaf → YR2 → ISRG Root YR → ISRG Root X1); router-ca
+# alone does not verify *.apps routes such as Keycloak, and nise's token
+# fetch verifies TLS against this bundle.
+DEFAULT_CERT_SECRET=$(kubectl get ingresscontroller default -n openshift-ingress-operator -o jsonpath='{.spec.defaultCertificate.name}' 2>/dev/null || echo "")
+DEFAULT_INGRESS_CHAIN=""
+if [ -n "$DEFAULT_CERT_SECRET" ]; then
+    DEFAULT_INGRESS_CHAIN=$(kubectl get secret "${DEFAULT_CERT_SECRET}" -n openshift-ingress -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d || echo "")
+fi
+
 # Extract service CA (used by internal services)
 SERVICE_CA=$(kubectl get configmap openshift-service-ca.crt -n openshift-config-managed -o jsonpath='{.data.service-ca\.crt}' 2>/dev/null || echo "")
 
-# Combine CAs into a bundle
+# Combine CAs into a bundle (append default ingress chain; do not replace router-ca)
 CA_BUNDLE=""
 if [ -n "$INGRESS_CA" ]; then
     CA_BUNDLE="${INGRESS_CA}"
+fi
+if [ -n "$DEFAULT_INGRESS_CHAIN" ]; then
+    if [ -n "$CA_BUNDLE" ]; then
+        CA_BUNDLE="${CA_BUNDLE}
+${DEFAULT_INGRESS_CHAIN}"
+    else
+        CA_BUNDLE="${DEFAULT_INGRESS_CHAIN}"
+    fi
 fi
 if [ -n "$SERVICE_CA" ]; then
     if [ -n "$CA_BUNDLE" ]; then
