@@ -52,7 +52,6 @@ set -euo pipefail
 #   --skip-grafana-links      Explicitly skip Grafana links (default behavior)
 #
 #   Other:
-#   --save-versions [FILE]    Save deployment version info to JSON file (default: version_info.json)
 #   --verbose                 Enable verbose output
 #   --help                    Display this help message
 #
@@ -101,11 +100,6 @@ set -euo pipefail
 #   # Dry run to preview what would execute
 #   ./deploy-test-cost-onprem.sh --dry-run --verbose
 #
-# Validation:
-#   Flag parsing is tested by .github/workflows/validate-deploy-test-script.yml
-#   which runs --dry-run for every flag permutation. Run locally with:
-#     ./scripts/qe/test-gh-workflow-locally.sh .github/workflows/validate-deploy-test-script.yml
-#
 ################################################################################
 
 # Script metadata
@@ -136,8 +130,6 @@ METRICS_INTERVAL="${METRICS_INTERVAL:-30}"
 PERF_OUTPUT_DIR="${PERF_OUTPUT_DIR:-${PROJECT_ROOT}/tests/perf-runs}"
 # TEST_RUN_ID is auto-generated: {operator_version}-{perf_profile}-{epoch}
 TEST_RUN_ID="${TEST_RUN_ID:-}"
-SAVE_VERSIONS="${SAVE_VERSIONS:-false}"
-VERSION_INFO_FILE="${VERSION_INFO_FILE:-version_info.json}"
 SKIP_PROFILE_CONFIG="${SKIP_PROFILE_CONFIG:-false}"
 
 # S4 deployment configuration
@@ -733,46 +725,6 @@ run_iqe_tests() {
 }
 
 ################################################################################
-# Version tracking
-################################################################################
-
-save_version_info() {
-    log_step "Saving deployment version information"
-    
-    local check_components_script="${LOCAL_SCRIPTS_DIR}/qe/check-components.sh"
-    
-    if [[ ! -x "${check_components_script}" ]]; then
-        log_warning "check-components.sh not found at: ${check_components_script}"
-        log_warning "Skipping version info generation"
-        return 0
-    fi
-    
-    if [[ "${DRY_RUN}" == "true" ]]; then
-        log_info "DRY RUN: Would execute: MODE=deployment-info NAMESPACE=${NAMESPACE} ${check_components_script}"
-        log_info "DRY RUN: Would save version info to: ${VERSION_INFO_FILE}"
-        return 0
-    fi
-    
-    # Export environment variables for check-components.sh
-    export NAMESPACE="${NAMESPACE}"
-    export HELM_RELEASE_NAME="${HELM_RELEASE_NAME:-cost-onprem}"
-    export VERSION_INFO_FILE="${VERSION_INFO_FILE}"
-    export MODE="deployment-info"
-    
-    if "${check_components_script}"; then
-        log_success "Version info saved to: ${VERSION_INFO_FILE}"
-        
-        # Display summary if verbose
-        if [[ "${VERBOSE}" == "true" ]] && [[ -f "${VERSION_INFO_FILE}" ]]; then
-            log_verbose "Version info contents:"
-            cat "${VERSION_INFO_FILE}"
-        fi
-    else
-        log_warning "Failed to generate version info"
-    fi
-}
-
-################################################################################
 # Main deployment workflow
 ################################################################################
 
@@ -953,15 +905,6 @@ main() {
                 SKIP_PROFILE_CONFIG=true
                 shift
                 ;;
-            --save-versions)
-                SAVE_VERSIONS=true
-                # Check if next argument is a file path (not another flag)
-                if [[ -n "${2:-}" ]] && [[ ! "$2" =~ ^-- ]]; then
-                    VERSION_INFO_FILE="$2"
-                    shift
-                fi
-                shift
-                ;;
             --grafana-links)
                 SKIP_GRAFANA_LINKS=false
                 shift
@@ -1048,11 +991,6 @@ main() {
     # Run tests and capture result (don't exit on failure)
     local test_result=0
     run_tests || test_result=$?
-
-    # Save version information if requested
-    if [[ "${SAVE_VERSIONS}" == "true" ]]; then
-        save_version_info
-    fi
 
     # Print completion message
     if [[ "${DRY_RUN}" == "false" ]]; then

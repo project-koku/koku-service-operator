@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/cert"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -548,7 +549,8 @@ func TestReconcileValidation_OIDCEmptyURLSetsConfigMissing(t *testing.T) {
 }
 
 func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
-	t.Run("custom CA", func(t *testing.T) {
+	checkTrustedCA := func(t *testing.T, skip bool) {
+		t.Helper()
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"keys":[{"kty":"RSA","kid":"1"}]}`))
@@ -561,6 +563,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		}
 		cfg.Spec.Auth.Keycloak.URL = srv.URL
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ca"
+		cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = skip
 		caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
 		caSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "keycloak-ca", Namespace: testNamespace},
@@ -575,7 +578,9 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		if found == nil || found.Status != metav1.ConditionTrue || found.Reason != "OIDCReachable" {
 			t.Fatalf("AuthenticationReady=%+v, want OIDCReachable", found)
 		}
-	})
+	}
+	t.Run("custom CA", func(t *testing.T) { checkTrustedCA(t, false) })
+	t.Run("custom CA with skip enabled", func(t *testing.T) { checkTrustedCA(t, true) })
 
 	t.Run("missing CA Secret", func(t *testing.T) {
 		cfg := &costv1alpha1.CostManagementServiceConfig{
@@ -602,6 +607,7 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		}
 		cfg.Spec.Auth.Keycloak.URL = "https://keycloak.example.com"
 		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "invalid-ca"
+		cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = true
 		caSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "invalid-ca", Namespace: testNamespace},
 			Data:       map[string][]byte{caCertKey: []byte("not-a-certificate")},
@@ -617,7 +623,35 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 		}
 	})
 
-	t.Run("insecure skips CA Secret loading", func(t *testing.T) {
+	t.Run("explicit CA prevents bypass with skip enabled", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"keys":[{"kty":"RSA","kid":"1"}]}`))
+		}))
+		t.Cleanup(srv.Close)
+		otherCA, _, err := cert.GenerateSelfSignedCertKey("other.example.com", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := &costv1alpha1.CostManagementServiceConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: testCRName, Namespace: testNamespace},
+			Spec:       externalDependencySpec(),
+		}
+		cfg.Spec.Auth.Keycloak.URL = srv.URL
+		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "other-ca"
+		cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = true
+		r := newValidationReconciler(t, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "other-ca", Namespace: testNamespace},
+			Data:       map[string][]byte{caCertKey: otherCA},
+		})
+		r.validateOIDC(t.Context(), cfg)
+		found := findCondition(cfg.Status.Conditions, costv1alpha1.ConditionAuthReady)
+		if found == nil || found.Status != metav1.ConditionFalse || found.Reason != "OIDCUnreachable" ||
+			!strings.Contains(found.Message, "x509: certificate signed by unknown authority") {
+			t.Fatalf("expected untrusted JWKS certificate to fail verification, got %+v", found)
+		}
+	})
+
+	t.Run("skip without a CA Secret", func(t *testing.T) {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"keys":[{"kty":"RSA","kid":"1"}]}`))
 		}))
@@ -628,7 +662,6 @@ func TestReconcileValidation_OIDCWithCustomCA(t *testing.T) {
 			Spec:       externalDependencySpec(),
 		}
 		cfg.Spec.Auth.Keycloak.URL = srv.URL
-		cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "missing-ca"
 		cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = true
 
 		r := newValidationReconciler(t)

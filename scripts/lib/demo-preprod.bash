@@ -22,8 +22,8 @@ patch_operator_dockerfile() {
 
 # Fill the BYOI sample CR: apps domain, public Keycloak issuer, lab TLS skip-verify.
 #
-# Optional workload image overrides (used by `demo-preprod.sh --crc` for arm64;
-# unset on the amd64/clusterbot path, so the rendered CR is byte-identical there):
+# Optional workload image overrides (arm64 rebuilds; when unset, the rendered
+# CR uses the sample's images unchanged):
 #   DEMO_KOKU_IMAGE / DEMO_KOKU_TAG              koku api + masu
 #   DEMO_UI_IMAGE / DEMO_UI_TAG                  koku-ui-onprem
 
@@ -871,20 +871,6 @@ DROP DATABASE IF EXISTS costonprem_kruize WITH (FORCE);
     echo "error: database drop/recreate failed in ${db_ns}/deploy/postgresql" >&2
     return 1
   fi
-}
-
-# An older demo created a namespace for Kafka (KAFKA_NAMESPACE, default kafka).
-# True only when that namespace exists and carries this demo's owner
-# annotation, so --uninstall removes our leftover but never a namespace the
-# demo does not own. An API error counts as "not ours".
-legacy_demo_namespace_owned() {
-  local kubectl="${1:?kubectl/oc binary}"
-  local ns="${2:?namespace required}"
-  local owner="${3:?owner required}"
-  local value
-  value="$("$kubectl" get namespace "$ns" --ignore-not-found \
-    -o jsonpath='{.metadata.annotations.service\.costmanagement\.openshift\.io/demo-owner}' 2>/dev/null)" || return 1
-  [[ -n "$value" && "$value" == "$owner" ]]
 }
 
 # Delete the Cost Management realm via the Keycloak Admin API, keeping the

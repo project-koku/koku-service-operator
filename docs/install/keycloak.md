@@ -17,7 +17,7 @@ filter requires. Realm, clients, and JWT claims must match the CR.
 | `spec.auth.keycloak.issuerURL` | No | Token `iss` value. Must use `https://` when set. Set this to the public Route URL when RHBK issues tokens with that `iss` even if clients talk to the in-cluster Service. When empty, issuer is derived from `url` + realm |
 | `spec.auth.keycloak.realm` | No | Default `kubernetes` |
 | `spec.auth.keycloak.audiences` | No | Default `cost-management-operator`, `cost-management-ui` |
-| `spec.auth.keycloak.tls.caCertSecretName` | No | Secret with key `ca.crt` to verify Keycloak TLS (needed when `issuerURL` is a Route) |
+| `spec.auth.keycloak.tls.caCertSecretName` | No | Secret with key `ca.crt` for Keycloak certificates signed by a private CA |
 
 `url` is the JWKS fetch URL. `issuerURL` is the token `iss` Envoy validates.
 They are often different on OpenShift: HTTP Service for JWKS, HTTPS Route for
@@ -346,8 +346,10 @@ that includes it) and set `spec.auth.keycloak.tls.caCertSecretName`. See
 [production.md](production.md).
 
 **Lab only:** `spec.auth.keycloak.tls.insecureSkipVerify: true` skips TLS
-verification for the auth-proxy and the gateway. It has no effect when
-`caCertSecretName` is set. Do not use in production.
+verification for the auth-proxy, gateway and operator JWKS probe only when
+`caCertSecretName` is unset. A configured CA takes precedence. A missing
+or invalid CA Secret causes `AuthenticationReady` to report `OIDCCACertInvalid`.
+The sync CronJob always verifies HTTPS. Do not use skip-verify in production.
 
 Example (replace Secret name and issuer host):
 
@@ -385,8 +387,14 @@ Principals. It is not required for JWT gateway auth and does not replace
 assigning the `org-admin` realm role to administrators. The CronJob trusts the
 system trust store. For a private HTTPS endpoint, put the CA certificate in a
 Secret with the key `ca.crt` and set `spec.auth.keycloak.tls.caCertSecretName`.
-The CronJob adds that CA to its trust store. Keep TLS verification enabled and
-check that a scheduled sync Job completes before verifying user permissions.
+The CronJob adds that CA to its system roots. Neither the sync nor the operator
+JWKS probe automatically adds the OpenShift service CA. If the internal URL
+and public issuer use different private CAs, include both in `ca.crt`.
+
+Check that a scheduled sync Job completes before verifying user permissions.
+Users can sign in but receive `403 Forbidden` if the sync cannot create their
+principals. If the Job logs show `x509: certificate signed by unknown authority`,
+check the CA chain for `spec.auth.keycloak.url` and verify the next scheduled Job.
 
 ## Native Mini principal provisioning
 

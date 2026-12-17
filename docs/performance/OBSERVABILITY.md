@@ -2,10 +2,9 @@
 
 **FLPATH-4061** | [Performance Testing Plan](./performance-testing-plan.md)
 
-> Kafka, the Koku Listener, and insights-ingress-go were retired from the
-> operator (COST-8653). Their metrics below apply to the Helm chart only; on the
-> operator, `collect-metrics.sh` records the upload path as
-> `upload_path_cpu_cores` and `upload_path_memory_mb` (koku-api pods).
+> The Koku API receives report uploads ([report-upload.md](../design/report-upload.md)).
+> `collect-metrics.sh` records the upload path as `upload_path_cpu_cores` and
+> `upload_path_memory_mb` (koku-api pods).
 
 This document describes the metrics collection infrastructure for Cost On-Prem performance testing: Prometheus-based metrics scraping, JSON export, and S3 publishing for historical analysis.
 
@@ -166,7 +165,7 @@ The following metrics are scraped by Prometheus and exported to JSON snapshots:
 
 | Category | Key Metrics |
 |----------|-------------|
-| **Ingress** | Upload rate, latency, payload sizes, Kafka consumer lag, throughput |
+| **Upload** | Upload rate, latency, payload sizes, throughput (koku-api) |
 | **Processing** | Celery queue depths, task throughput/duration/failure rate, worker CPU/memory |
 | **Database** | Connection states, query latency (P50/P95/P99), cache hit rate, row ops, locks |
 | **Infrastructure** | Node CPU/memory, disk/network I/O, Valkey memory/operations/hit rate |
@@ -428,8 +427,8 @@ pg_stat_database_blks_hit{datname="koku"} / (pg_stat_database_blks_hit{datname="
 # Valkey memory usage
 redis_memory_used_bytes{namespace="cost-onprem"}
 
-# Listener CPU usage
-rate(container_cpu_usage_seconds_total{namespace="cost-onprem", pod=~".*listener.*"}[5m])
+# Upload path (koku-api) CPU usage
+sum(rate(container_cpu_usage_seconds_total{namespace="cost-onprem", pod=~".*koku-api.*", container!="", container!="POD"}[5m]))
 ```
 
 ## Related Documentation

@@ -105,10 +105,9 @@ get_token() {
 # Get API gateway URL
 get_gateway_url() {
     local route
-    # Try common route names
-    route=$(kubectl get route -n "$NAMESPACE" cost-onprem-api -o jsonpath='{.spec.host}' 2>/dev/null) || \
-    route=$(kubectl get route -n "$NAMESPACE" cost-onprem-gateway -o jsonpath='{.spec.host}' 2>/dev/null) || \
-    route=$(kubectl get route -n "$NAMESPACE" -l app.kubernetes.io/component=ingress -o jsonpath='{.items[0].spec.host}' 2>/dev/null)
+    # The operator labels its gateway Route (<cr-name>-api) with component=gateway.
+    route=$(kubectl get route -n "$NAMESPACE" -l app.kubernetes.io/component=gateway \
+        -o jsonpath='{.items[0].spec.host}' 2>/dev/null || true)
     
     if [[ -z "$route" ]]; then
         log_error "Could not find API gateway route"

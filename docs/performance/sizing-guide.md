@@ -3,10 +3,8 @@
 > **Legacy Helm chart guide:** ROS/Kruize and database/cache recommendations
 > below describe chart-managed workloads. The current operator uses BYOI for
 > PostgreSQL and Valkey and does not deploy ROS or Kruize. Operator profile
-> behavior is documented in [profile-sizing-maps.md](../design/profile-sizing-maps.md).
-> Kafka, the Koku Listener, and insights-ingress-go were also retired from the
-> operator (COST-8653): the Koku API receives uploads and the OCP worker extracts
-> them, so Listener, Kafka, and ingress-go guidance applies to the chart only.
+> behavior is documented in [profile-sizing-maps.md](../design/profile-sizing-maps.md),
+> and the upload path in [report-upload.md](../design/report-upload.md).
 
 Sizing recommendations for Cost On-Prem deployments based on performance testing
 results (FLPATH-4036, COST-7567). Profile definitions are derived from production
@@ -23,7 +21,6 @@ profile without any overrides.
 
 | Setting | Previous Default | New Default | Evidence |
 |---------|-----------------|-------------|----------|
-| Listener replicas | 1 | 2 | FINDING-003: concurrent source processing |
 | OCP worker replicas | 1 | 2 | FINDING-031: worker scaling analysis |
 | Summary worker replicas | 1 | 2 | FINDING-031: worker scaling analysis |
 | Database CPU (req/lim) | 100m / 500m | 500m / 2000m | FINDING-027: CPU sweep at medium/large |
@@ -31,17 +28,10 @@ profile without any overrides.
 | HAProxy route timeout | 30s | 180s | FINDING-001: large upload timeouts |
 | Envoy ingress timeout | 30s | 180s | FINDING-001: large upload timeouts |
 | Envoy per-try timeout | 10s | 60s | FINDING-001: large upload timeouts |
-| Listener CPU (req/lim) | 150m / 300m | 150m / 300m (unchanged) | FINDING-035/VTC-001a: not the bottleneck |
 
 **Migration jobs** were also hardened with robust PostgreSQL readiness checks
 to prevent `BackoffLimitExceeded` failures during upgrades that change database
 resources.
-
-**Key insight (FINDING-035)**: Listener CPU at the chart default 300m is
-sufficient for all workloads through medium profile. The medium-scale bottleneck
-is the downstream pipeline (worker replicas, worker CPU/memory, ingress memory,
-upload limits), not the listener. See [CHART-FINDINGS.md](./CHART-FINDINGS.md#perf-finding-035)
-for the full VTC-001a characterization.
 
 ### COST-7618: Profile Values Overlays (2026-07-27)
 
@@ -102,33 +92,6 @@ experiment creation runs at ~8/min. At 1000m/2000m (xlarge), it reaches
 Always run Kruize as a **single replica** — scaling replicas increases DB
 contention and degrades throughput.
 
-### Koku Listener (Ingestion)
-
-| Profile | Replicas | CPU Request | CPU Limit | Memory Request | Memory Limit |
-|---------|----------|-------------|-----------|----------------|--------------|
-| Small | 2 | 150m | 300m | 300Mi | 600Mi |
-| Medium | 2 | 150m | 300m | 1Gi | 2Gi |
-| Large | 3 | 150m | 300m | 2Gi | 4Gi |
-| XLarge | 3 | 150m | 300m | 2Gi | 4Gi |
-
-**Key finding (PERF-FINDING-002, PERF-FINDING-035 VTC-001a)**: The listener
-runs at high CPU utilization during bulk ingestion (157% throttled at 300m).
-However, VTC-001a characterization proved that **listener CPU is not the
-medium-scale bottleneck** — the downstream pipeline (worker replicas, worker
-CPU/memory, ingress memory, upload limits) is what determines whether bulk
-workloads succeed or stall. All 28 medium-profile tests passed at the chart
-default 300m listener CPU when medium profile resources were applied.
-
-**Listener CPU sizing guidance**:
-- **All workloads through medium profile**: Chart default 300m is sufficient
-  when other resources are properly provisioned (see medium profile overrides)
-- **Performance optimization for large/xlarge**: Raise to 1000m+ for faster
-  ingestion throughput during bulk operations
-- **Perf testing**: Use `--listener-cpu max` to remove CPU as a variable
-
-Listener CPU is managed separately via the `--listener-cpu` flag and is not
-part of `apply_perf_profile_config()`.
-
 ### Celery Workers
 
 #### OCP Worker (Cost Processing)
@@ -159,8 +122,7 @@ processing.
 
 **Replica scaling (PERF-FINDING-031)**: Scaling beyond 2 replicas shows
 diminishing returns at medium workloads. PostgreSQL write throughput is the
-bottleneck, not worker compute. Listener work concentrates on a single pod
-due to Kafka partition assignment. OCP workers distribute load across replicas
+bottleneck, not worker compute.  OCP workers distribute load across replicas
 but total processing time is unchanged. Summary workers are consistently idle
 at medium scale.
 
@@ -177,24 +139,6 @@ validation pending.
 | Medium | 2 | 2Gi | 4Gi |
 | Large | 3 | 2Gi | 4Gi |
 | XLarge | 3 | 2Gi | 4Gi |
-
-### Ingress (Upload Service)
-
-| Profile | Max Upload Size | Max Upload Memory | App Memory Req/Lim |
-|---------|-----------------|-------------------|--------------------|
-| Small | 100 MB (default) | 32 MB (default) | 1Gi / 1Gi |
-| Medium | 200 MB | 64 MB | 1Gi / 2Gi |
-| Large | 500 MB | 128 MB | 2Gi / 4Gi |
-| XLarge | 500 MB | 128 MB | 2Gi / 4Gi |
-
-**Key finding (PERF-FINDING-022)**: The ingress pod shares the
-`resources.application` memory block with other services. Large/concurrent
-uploads cause OOM at the 1Gi default. Raising to 2Gi/4Gi for large profiles
-resolves this, but a dedicated `resources.ingress` block would be cleaner.
-
-**Key finding (PERF-FINDING-024)**: `insights-ingress-go` uses single-part
-S3 uploads which fail for payloads >150 MB. This is an upstream code limitation,
-not a resource constraint.
 
 ### Database (PostgreSQL)
 
@@ -362,12 +306,12 @@ worker CPU allocation (1000m/2000m).
 
 ### Concurrent Upload Scaling
 
-| Concurrent Sources | Replicas (listener/ocp/summary) | Profile | Result |
-|--------------------|--------------------------------|---------|--------|
-| 2 | 1/1/1 | baseline | PASS |
-| 5 | 2/2/2 | medium | PASS |
-| 10 | 2/2/2 | medium | PASS |
-| 10 | 3/3/3 | xlarge | PASS |
+| Concurrent Sources | Replicas (ocp/summary) | Profile | Result |
+|--------------------|------------------------|---------|--------|
+| 2 | 1/1 | baseline | PASS |
+| 5 | 2/2 | medium | PASS |
+| 10 | 2/2 | medium | PASS |
+| 10 | 3/3 | xlarge | PASS |
 
 ---
 
@@ -387,36 +331,7 @@ worker CPU allocation (1000m/2000m).
 | Component | Small | Medium | Large | XLarge |
 |-----------|-------|--------|-------|--------|
 | koku-bucket | 10 GB | 50 GB | 100 GB | 250 GB |
-| insights-upload-perma | 5 GB | 10 GB | 20 GB | 50 GB |
 | ros-data | 2 GB | 5 GB | 10 GB | 25 GB |
-
-### Kafka Storage
-
-| Profile | Retention Period | Recommended Storage |
-|---------|------------------|---------------------|
-| Small | 7 days | 10 GB |
-| Medium | 7 days | 10 GB |
-| Large | 7 days | 10 GB |
-| XLarge | 7 days | 10 GB |
-
-10 Gi per broker is sufficient for all validated profiles (through xlarge).
-The default 100 Gi is sized for sustained multi-day production ingestion.
-For perf testing clusters, 10 Gi saves 270 Gi of ODF PV capacity.
-
-### Kafka Broker Resources (COST-7638)
-
-| Tier | Brokers | CPU Req/Limit | Memory Req/Limit | Disk | Platform Partitions | Announce Partitions |
-|------|---------|---------------|-------------------|------|---------------------|---------------------|
-| Small | 1 | 250m/1 | 1Gi/2Gi | 20Gi | 1 | 1 |
-| Medium | 1 | 500m/2 | 2Gi/4Gi | 50Gi | 3 | 3 |
-| Large | 3 | 1/2 | 2Gi/4Gi | 100Gi | 6 | 6 |
-| XLarge | 3 | 2/4 | 4Gi/8Gi | 200Gi | 12 | 12 |
-
-> **Note**: Single-broker tiers (Small/Medium) are validated — PERF-KAF-001
-> confirmed zero consumer lag through 30 concurrent sources on a single broker
-> (FINDING-029). The multi-broker recommendations for Large/XLarge provide
-> availability, not throughput, and require a cluster with multiple Kafka replicas
-> to validate HA behavior.
 
 ---
 
@@ -446,7 +361,7 @@ helm upgrade --install cost-onprem ./cost-onprem \
 oc -n cost-onprem patch cmsc <name> --type merge -p '{"spec":{"profile":"medium"}}'
 ```
 
-**Small validated** with `--skip-profile-config --listener-cpu none` (pure
+**Small validated** with `--skip-profile-config` (pure
 chart defaults, no runtime overrides). Medium through xlarge validated via
 profile-config performance runs.
 
@@ -457,17 +372,8 @@ For current operator profile behavior and supported workloads, see
 
 ## Known Limitations
 
-- **Single-part S3 upload ceiling** (PERF-FINDING-024): Uploads >150 MB fail
-  against NooBaa/Ceph. Upstream `insights-ingress-go` enhancement needed.
 - **Gateway ConfigMap not hot-reloaded** (PERF-FINDING-020): `helm upgrade`
   timeout changes require gateway pod restart.
-- **Ingress shares `resources.application`** (PERF-FINDING-022): Cannot size
-  ingress memory independently from other services.
-- **Listener CPU is a throughput lever, not a correctness requirement**
-  (VTC-001a, FINDING-035): The chart default 300m listener CPU is sufficient
-  for all workloads through medium profile when other resources are properly
-  provisioned. Raising listener CPU improves bulk ingestion speed at large/xlarge
-  but is not required for the pipeline to complete.
 - **RBAC authorization sizing**: FINDING-037 measured the former insights-rbac
   service, not rbac-mini. Its 1-replica result is historical and should not be
   used to size rbac-mini.

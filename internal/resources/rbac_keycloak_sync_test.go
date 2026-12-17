@@ -115,7 +115,6 @@ func TestKeycloakSyncCronJobEnv(t *testing.T) {
 		{"KEYCLOAK_URL", "http://keycloak.keycloak.svc:8080"},
 		{"KEYCLOAK_REALM", "kubernetes"},
 		{"KEYCLOAK_CLIENT_ID", "rbac-sync-client"},
-		{"KEYCLOAK_TLS_VERIFY", "true"},
 		{"SYNC_ORG_GROUP_PREFIX", "org-"},
 		{"SYNC_ORG_ADMIN_SUBGROUP", "org-admin"},
 		{"SYNC_PRUNE_ORPHANS", "true"},
@@ -228,54 +227,6 @@ func TestKeycloakSyncCronJobDefaults(t *testing.T) {
 	}
 }
 
-func TestKeycloakSyncTLSVerifyFalse(t *testing.T) {
-	cfg := keycloakSyncCfg()
-	cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = true
-
-	cj := KeycloakSyncCronJob(cfg)
-	envMap := map[string]string{}
-	for _, e := range cj.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Env {
-		if e.Value != "" {
-			envMap[e.Name] = e.Value
-		}
-	}
-	if envMap["KEYCLOAK_TLS_VERIFY"] != "false" {
-		t.Errorf("TLS verify = %q, want false when insecureSkipVerify=true", envMap["KEYCLOAK_TLS_VERIFY"])
-	}
-}
-
-// The sync image relies on its system trust store and does not mount a
-// Django-specific CA file.
-func TestKeycloakSyncCronJobNoCAWhenUnused(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		url      string
-		insecure bool
-	}{
-		{name: "http URL", url: "http://keycloak.keycloak.svc:8080"},
-		{name: "https with insecureSkipVerify", url: "https://keycloak.keycloak.svc:8443", insecure: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := keycloakSyncCfg()
-			cfg.Spec.Auth.Keycloak.URL = tc.url
-			cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = tc.insecure
-			cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ingress-ca"
-			pod := KeycloakSyncCronJob(cfg).Spec.JobTemplate.Spec.Template.Spec
-
-			for _, v := range pod.Volumes {
-				if v.Name == "keycloak-ca" {
-					t.Fatalf("unexpected keycloak-ca volume: %+v", v.VolumeSource)
-				}
-			}
-			for _, e := range pod.Containers[0].Env {
-				if e.Name == "SSL_CERT_DIR" {
-					t.Fatalf("unexpected SSL_CERT_DIR=%q", e.Value)
-				}
-			}
-		})
-	}
-}
-
 func TestKeycloakSyncCronJobUsesMini(t *testing.T) {
 	old := OperatorImage
 	OperatorImage = "quay.io/project-koku/koku-service-operator:test"
@@ -309,38 +260,54 @@ func TestKeycloakSyncCronJobUsesMini(t *testing.T) {
 	}
 }
 
-func TestKeycloakSyncCronJobTrustsPrivateCA(t *testing.T) {
-	cfg := keycloakSyncCfg()
-	cfg.Spec.Auth.Keycloak.URL = "https://sso.example.com"
-	cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = "keycloak-ingress-ca"
-	pod := KeycloakSyncCronJob(cfg).Spec.JobTemplate.Spec.Template.Spec
-	if len(pod.Volumes) != 1 || pod.Volumes[0].Name != "keycloak-ca" {
-		t.Fatalf("expected Keycloak CA volume, got %+v", pod.Volumes)
-	}
-	secret := pod.Volumes[0].Secret
-	if secret == nil || secret.SecretName != "keycloak-ingress-ca" || len(secret.Items) != 1 || secret.Items[0].Key != "ca.crt" || secret.Items[0].Path != "ca.crt" {
-		t.Fatalf("unexpected Keycloak CA projection: %+v", secret)
-	}
-	container := pod.Containers[0]
-	if len(container.VolumeMounts) != 1 || container.VolumeMounts[0].Name != pod.Volumes[0].Name || container.VolumeMounts[0].MountPath != "/etc/keycloak-ca" || !container.VolumeMounts[0].ReadOnly {
-		t.Fatalf("unexpected Keycloak CA mount: %+v", container.VolumeMounts)
-	}
-	env := map[string]string{}
-	for _, entry := range container.Env {
-		env[entry.Name] = entry.Value
-	}
-	if env["KEYCLOAK_TLS_VERIFY"] != "true" || env["SSL_CERT_DIR"] != "/etc/ssl/certs:/etc/pki/tls/certs:/etc/keycloak-ca" {
-		t.Fatalf("unexpected sync trust configuration: TLS=%q SSL_CERT_DIR=%q", env["KEYCLOAK_TLS_VERIFY"], env["SSL_CERT_DIR"])
-	}
+func TestKeycloakSyncCronJobTrust(t *testing.T) {
+	const ca = "keycloak-ingress-ca"
+	const https = "https://sso.example.com"
+	for _, tc := range []struct {
+		name, url, secret string
+		skip, wantCA      bool
+	}{
+		{name: "system trust", url: https},
+		{name: "skip alone", url: https, skip: true},
+		{name: "HTTP", url: "http://keycloak.keycloak.svc:8080", secret: ca},
+		{name: "private CA", url: https, secret: ca, wantCA: true},
+		{name: "private CA with skip", url: https, secret: ca, skip: true, wantCA: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := keycloakSyncCfg()
+			cfg.Spec.Auth.Keycloak.URL = tc.url
+			cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = tc.secret
+			cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify = tc.skip
+			pod := KeycloakSyncCronJob(cfg).Spec.JobTemplate.Spec.Template.Spec
+			container := pod.Containers[0]
+			env := map[string]string{}
+			for _, entry := range container.Env {
+				env[entry.Name] = entry.Value
+			}
+			if _, ok := env["KEYCLOAK_TLS_VERIFY"]; ok {
+				t.Fatal("rbac-mini does not support KEYCLOAK_TLS_VERIFY")
+			}
+			dirs, configured := env["SSL_CERT_DIR"]
+			if !tc.wantCA {
+				if configured || len(pod.Volumes) != 0 || len(container.VolumeMounts) != 0 {
+					t.Fatal("expected default trust without CA mounts or SSL_CERT_DIR")
+				}
+				return
+			}
+			if dirs != "/etc/ssl/certs:/etc/pki/tls/certs:/etc/keycloak-ca" {
+				t.Fatalf("unexpected SSL_CERT_DIR=%q", dirs)
+			}
+			if len(pod.Volumes) != 1 || pod.Volumes[0].Name != "keycloak-ca" {
+				t.Fatalf("expected Keycloak CA volume, got %+v", pod.Volumes)
+			}
+			secret := pod.Volumes[0].Secret
+			if secret == nil || secret.SecretName != ca || len(secret.Items) != 1 || secret.Items[0].Key != "ca.crt" || secret.Items[0].Path != "ca.crt" {
+				t.Fatalf("unexpected Keycloak CA projection: %+v", secret)
+			}
 
-	cfg.Spec.Auth.Keycloak.TLS.CACertSecretName = ""
-	pod = KeycloakSyncCronJob(cfg).Spec.JobTemplate.Spec.Template.Spec
-	if len(pod.Volumes) != 0 || len(pod.Containers[0].VolumeMounts) != 0 {
-		t.Fatal("expected no CA mount with default trust")
-	}
-	for _, entry := range pod.Containers[0].Env {
-		if entry.Name == "SSL_CERT_DIR" {
-			t.Fatal("expected default root search without a configured CA")
-		}
+			if len(container.VolumeMounts) != 1 || container.VolumeMounts[0].Name != pod.Volumes[0].Name || container.VolumeMounts[0].MountPath != "/etc/keycloak-ca" || !container.VolumeMounts[0].ReadOnly {
+				t.Fatalf("unexpected Keycloak CA mount: %+v", container.VolumeMounts)
+			}
+		})
 	}
 }

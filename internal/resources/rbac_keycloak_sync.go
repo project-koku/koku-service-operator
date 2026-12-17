@@ -36,7 +36,6 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 		EnvVal("KEYCLOAK_REALM", KeycloakRealm(cfg)),
 		EnvVal("KEYCLOAK_CLIENT_ID", spec.ClientID),
 		EnvFromSecret("KEYCLOAK_CLIENT_SECRET", spec.ClientSecretRef.Name, clientSecretKey(spec.ClientSecretRef.Key)),
-		EnvVal("KEYCLOAK_TLS_VERIFY", keycloakTLSVerifyStr(cfg)),
 		EnvVal("SYNC_ORG_GROUP_PREFIX", orgGroupPrefix),
 		EnvVal("SYNC_ORG_ADMIN_SUBGROUP", orgAdminSubgroup),
 		EnvVal("SYNC_PRUNE_ORPHANS", boolEnvStr(costv1alpha1.BoolVal(spec.PruneOrphans, true))),
@@ -45,7 +44,7 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 	var volumes []corev1.Volume
 	var mounts []corev1.VolumeMount
 	if secret := cfg.Spec.Auth.Keycloak.TLS.CACertSecretName; secret != "" &&
-		strings.HasPrefix(KeycloakURL(cfg), "https://") && !cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify {
+		strings.HasPrefix(KeycloakURL(cfg), "https://") {
 		const volumeName = "keycloak-ca"
 		const mountPath = "/etc/keycloak-ca"
 		// Keep Go's standard Linux trust directories alongside the private CA.
@@ -107,13 +106,6 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 			},
 		},
 	}
-}
-
-func keycloakTLSVerifyStr(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify {
-		return "false"
-	}
-	return "true"
 }
 
 func boolEnvStr(b bool) string {

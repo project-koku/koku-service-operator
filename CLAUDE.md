@@ -200,5 +200,4 @@ Quick smoke (alternate path): [clusterbot.md](docs/development/clusterbot.md).
 - [docs/design/security-context-strategy.md](docs/design/security-context-strategy.md) — OpenShift SCC strategy
 - [docs/design/koku-django-log-handler-problem.md](docs/design/koku-django-log-handler-problem.md) — why readOnlyRootFilesystem is blocked on koku containers
 - [docs/jira/](docs/jira/) — JIRA ticket source (COST-7678–7700)
-- `../cost-onprem-chart/cost-onprem/` — Helm chart this operator replaces (reference for resource shapes, env vars, volumes)
 - [config/samples/byoi/README.md](config/samples/byoi/README.md) — BYOI dev fixture (PostgreSQL, Valkey, MinIO, optional Prometheus + Grafana)

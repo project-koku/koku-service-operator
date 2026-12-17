@@ -8,7 +8,7 @@
 #
 # Examples:
 #   ./download-ci-artifacts.sh 50 2014360404288868352
-#   ./download-ci-artifacts.sh --url "https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/50/pull-ci-insights-onprem-cost-onprem-chart-main-e2e/2014360404288868352/"
+#   ./download-ci-artifacts.sh --url "https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/50/pull-ci-project-koku-koku-service-operator-main-e2e-pytest/2014360404288868352/"
 #
 # Prerequisites:
 #   - gcloud CLI installed (https://cloud.google.com/sdk/docs/install)
@@ -37,7 +37,7 @@ Usage:
   ./download-ci-artifacts.sh --url <URL> [OUTPUT_DIR]
 
 Arguments:
-  PR_NUMBER     Pull request number (e.g., 50)
+  PR_NUMBER     Pull request number (e.g., 298)
   BUILD_ID      CI build ID (e.g., 2014360404288868352)
   OUTPUT_DIR    Output directory (default: ./ci-artifacts-pr<PR>-<BUILD_ID>)
 
@@ -46,18 +46,18 @@ Options:
   --help        Show this help message
 
 Supported URL formats:
-  - Prow:   https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/<PR>/<JOB>/<BUILD_ID>
-  - gcsweb: https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/<PR>/<JOB>/<BUILD_ID>/
+  - Prow:   https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/<PR>/<JOB>/<BUILD_ID>
+  - gcsweb: https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/<PR>/<JOB>/<BUILD_ID>/
 
 Examples:
   # Download all artifacts for PR #50
   ./download-ci-artifacts.sh 50 2014360404288868352
 
   # Download from Prow URL (copy from GitHub CI check "Details" link)
-  ./download-ci-artifacts.sh --url "https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/50/pull-ci-insights-onprem-cost-onprem-chart-main-e2e/2014360404288868352"
+  ./download-ci-artifacts.sh --url "https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/50/pull-ci-project-koku-koku-service-operator-main-e2e-pytest/2014360404288868352"
 
   # Download from gcsweb URL
-  ./download-ci-artifacts.sh --url "https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/50/pull-ci-insights-onprem-cost-onprem-chart-main-e2e/2014360404288868352/"
+  ./download-ci-artifacts.sh --url "https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/50/pull-ci-project-koku-koku-service-operator-main-e2e-pytest/2014360404288868352/"
 
   # Download to specific directory
   ./download-ci-artifacts.sh 50 2014360404288868352 ./my-artifacts
@@ -78,20 +78,20 @@ parse_url() {
     local url="$1"
     
     # Extract from URL like:
-    # Prow:   https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/50/pull-ci-insights-onprem-cost-onprem-chart-main-e2e/2014360404288868352
-    # gcsweb: https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/50/pull-ci-insights-onprem-cost-onprem-chart-main-e2e/2014360404288868352/
+    # Prow:   https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/50/pull-ci-project-koku-koku-service-operator-main-e2e-pytest/2014360404288868352
+    # gcsweb: https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/50/pull-ci-project-koku-koku-service-operator-main-e2e-pytest/2014360404288868352/
     
-    if [[ "$url" =~ insights-onprem_cost-onprem-chart/([0-9]+)/([^/]+)/([0-9]+) ]]; then
+    if [[ "$url" =~ project-koku_koku-service-operator/([0-9]+)/([^/]+)/([0-9]+) ]]; then
         PR_NUMBER="${BASH_REMATCH[1]}"
         JOB_NAME="${BASH_REMATCH[2]}"
         BUILD_ID="${BASH_REMATCH[3]}"
     else
         log_error "Could not parse URL: $url"
-        log_error "Expected format: .../insights-onprem_cost-onprem-chart/<PR>/<JOB>/<BUILD_ID>"
+        log_error "Expected format: .../project-koku_koku-service-operator/<PR>/<JOB>/<BUILD_ID>"
         log_error ""
         log_error "Supported URL formats:"
-        log_error "  Prow:   https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/<PR>/<JOB>/<BUILD_ID>"
-        log_error "  gcsweb: https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/<PR>/<JOB>/<BUILD_ID>/"
+        log_error "  Prow:   https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/<PR>/<JOB>/<BUILD_ID>"
+        log_error "  gcsweb: https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs/test-platform-results/pr-logs/pull/project-koku_koku-service-operator/<PR>/<JOB>/<BUILD_ID>/"
         exit 1
     fi
 }
@@ -101,9 +101,9 @@ download_artifacts() {
     local pr_number="$1"
     local build_id="$2"
     local output_dir="$3"
-    local job_name="${JOB_NAME:-pull-ci-insights-onprem-cost-onprem-chart-main-e2e}"
+    local job_name="${JOB_NAME:-pull-ci-project-koku-koku-service-operator-main-e2e-pytest}"
     
-    local gcs_path="gs://test-platform-results/pr-logs/pull/insights-onprem_cost-onprem-chart/${pr_number}/${job_name}/${build_id}/"
+    local gcs_path="gs://test-platform-results/pr-logs/pull/project-koku_koku-service-operator/${pr_number}/${job_name}/${build_id}/"
     
     echo ""
     echo "============================================================"
