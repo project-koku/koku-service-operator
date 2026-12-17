@@ -53,7 +53,7 @@ This test suite contains **TWO types of tests**:
          │ kubectl exec
          ▼
 ┌─────────────────┐
-│  Ingress Pod    │
+│ test-runner Pod │
 │  (curl client)  │
 └────────┬────────┘
          │ HTTP + X-Rh-Identity

@@ -43,7 +43,7 @@ Generates a self-contained HTML snapshot of one perf run with:
 - **Upload throughput** — MB/s per ingestion test
 - **Processing time** — minutes per ingestion test
 - **Concurrent upload scaling** — throughput vs. source count
-- **Time-series charts** — upload path CPU (koku-api; on the chart also the Listener and ingress), Celery queue depth (when metrics snapshots available)
+- **Time-series charts** — upload path CPU (koku-api), Celery queue depth (when metrics snapshots available)
 - **Full results table** — every test, status, duration, key metric, error message
 
 ```bash
