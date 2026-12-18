@@ -122,3 +122,15 @@ func TestCeleryWorkerDeploymentKeepsCeleryQueue(t *testing.T) {
 		t.Errorf("WORKER_QUEUES = %q, want cost_model (Celery queue must keep underscore)", queues)
 	}
 }
+
+func TestDatabaseAndCacheHostAreTrimmed(t *testing.T) {
+	cfg := &costv1alpha1.CostManagementServiceConfig{}
+	cfg.Spec.Database.Host = " db.example.com \t"
+	cfg.Spec.Cache.Host = "\tcache.example.com "
+	if got := DatabaseHost(cfg); got != "db.example.com" {
+		t.Fatalf("DatabaseHost = %q", got)
+	}
+	if got := CacheHost(cfg); got != "cache.example.com" {
+		t.Fatalf("CacheHost = %q", got)
+	}
+}
