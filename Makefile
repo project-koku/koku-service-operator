@@ -529,12 +529,19 @@ CATALOG_IMG ?= $(IMAGE_TAG_BASE)-catalog:v$(VERSION)
 CATALOG_DIR ?= catalog
 
 .PHONY: catalog-render
-catalog-render: opm ## Render bundle images into an FBC catalog directory.
+catalog-render: opm yq ## Render bundle images into an FBC catalog directory.
 	rm -rf $(CATALOG_DIR) $(CATALOG_DIR).Dockerfile
 	mkdir -p $(CATALOG_DIR)
-	$(OPM) init koku-service-operator --default-channel=$(DEFAULT_CHANNEL) -o yaml > $(CATALOG_DIR)/index.yaml
-	$(OPM) render $(BUNDLE_IMG) -o yaml >> $(CATALOG_DIR)/index.yaml
-	@BUNDLE_NAME=$$(grep -B 1 "^package:" $(CATALOG_DIR)/index.yaml | grep "^name:" | head -n 1 | awk '{print $$2}') ; \
+	# Use the CSV in the requested bundle image, even when it differs from the local checkout.
+	@set -eo pipefail; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	$(OPM) render "$(BUNDLE_IMG)" -o yaml > "$$tmp/bundle.yaml"; \
+	objects='.properties[] | select(.type == "olm.bundle.object") | .value.data | @base64d | from_json'; \
+	icon='select(.kind == "ClusterServiceVersion") | .spec.icon[0] | select(.mediatype == "image/svg+xml") | .base64data'; \
+	$(YQ) -er "$$objects | $$icon" "$$tmp/bundle.yaml" | base64 -d > "$$tmp/icon.svg" || \
+		{ echo "Cannot extract the SVG icon from the bundle CSV" >&2; exit 1; }; \
+	$(OPM) init koku-service-operator --default-channel=$(DEFAULT_CHANNEL) --icon "$$tmp/icon.svg" -o yaml > $(CATALOG_DIR)/index.yaml; \
+	cat "$$tmp/bundle.yaml" >> $(CATALOG_DIR)/index.yaml; \
+	BUNDLE_NAME=$$($(YQ) -er 'select(.schema == "olm.bundle") | .name' "$$tmp/bundle.yaml"); \
 	echo "Detected Bundle Entry: $$BUNDLE_NAME" ; \
 	echo "---"                                                        >> $(CATALOG_DIR)/index.yaml ; \
 	echo "schema: olm.channel"                                        >> $(CATALOG_DIR)/index.yaml ; \
