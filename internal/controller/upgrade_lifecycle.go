@@ -116,8 +116,9 @@ func (r *CostManagementServiceConfigReconciler) databaseEndpointHeld(cfg *cost.C
 		return false, "", nil
 	}
 	host := strings.TrimSpace(cfg.Spec.Database.Host)
-	if host == strings.TrimSpace(installed.Database.Host) &&
-		databaseAddress(host, cfg.Spec.Database.Port) == databaseAddress(host, installed.Database.Port) {
+	installedHost := strings.TrimSpace(installed.Database.Host)
+	if host == installedHost &&
+		databaseAddress(host, cfg.Spec.Database.Port) == databaseAddress(installedHost, installed.Database.Port) {
 		return false, "", nil
 	}
 	if host == "" {

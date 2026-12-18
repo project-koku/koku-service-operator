@@ -58,13 +58,15 @@ Each tier inherits the previous tier's values except for these changes:
 
 ## Non-resource settings
 
-| Profile | Max upload size | Envoy ingress timeout | Envoy per-try timeout | HAProxy route timeout |
+| Profile | Max upload size | Envoy upload timeout | Envoy per-try timeout | HAProxy route timeout |
 |---------|-----------------|-----------------------|-----------------------|------------------------|
 | Small | 100 MiB | 180s | 60s | 180s |
 | Medium | 200 MiB | 180s | 180s | 180s |
 | Large | 500 MiB | 600s | 300s | 600s |
 | Xlarge | 500 MiB | 600s | 300s | 600s |
 
-If the explicit Envoy ingress timeout exceeds the HAProxy route timeout, set
+Override the Envoy timeouts with `spec.auth.envoy.uploadTimeout` and
+`spec.auth.envoy.uploadPerTryTimeout`. If `uploadTimeout` exceeds the HAProxy
+route timeout, set
 `spec.gatewayRoute.annotations["haproxy.router.openshift.io/timeout"]` to at
 least the same value so the router does not cut uploads off first.

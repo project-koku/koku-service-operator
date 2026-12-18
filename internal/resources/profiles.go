@@ -30,10 +30,10 @@ func CeleryWorkload(queue string) Workload {
 
 // ProfileKnobs holds the non-resource settings that vary per profile.
 type ProfileKnobs struct {
-	MaxUploadSize             int64
-	EnvoyIngressTimeout       string
-	EnvoyIngressPerTryTimeout string
-	RouteTimeout              string
+	MaxUploadSize            int64
+	EnvoyUploadTimeout       string
+	EnvoyUploadPerTryTimeout string
+	RouteTimeout             string
 }
 
 type sizing struct {
@@ -67,10 +67,10 @@ func szNoReplicas(r corev1.ResourceRequirements) sizing {
 var profileTable = buildProfileTable()
 
 var profileKnobs = map[costv1alpha1.Profile]ProfileKnobs{
-	costv1alpha1.ProfileSmall:  {MaxUploadSize: 104857600, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "60s", RouteTimeout: "180s"},
-	costv1alpha1.ProfileMedium: {MaxUploadSize: 209715200, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "180s", RouteTimeout: "180s"},
-	costv1alpha1.ProfileLarge:  {MaxUploadSize: 524288000, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"},
-	costv1alpha1.ProfileXLarge: {MaxUploadSize: 524288000, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"},
+	costv1alpha1.ProfileSmall:  {MaxUploadSize: 104857600, EnvoyUploadTimeout: "180s", EnvoyUploadPerTryTimeout: "60s", RouteTimeout: "180s"},
+	costv1alpha1.ProfileMedium: {MaxUploadSize: 209715200, EnvoyUploadTimeout: "180s", EnvoyUploadPerTryTimeout: "180s", RouteTimeout: "180s"},
+	costv1alpha1.ProfileLarge:  {MaxUploadSize: 524288000, EnvoyUploadTimeout: "600s", EnvoyUploadPerTryTimeout: "300s", RouteTimeout: "600s"},
+	costv1alpha1.ProfileXLarge: {MaxUploadSize: 524288000, EnvoyUploadTimeout: "600s", EnvoyUploadPerTryTimeout: "300s", RouteTimeout: "600s"},
 }
 
 func buildProfileTable() map[costv1alpha1.Profile]map[Workload]sizing {

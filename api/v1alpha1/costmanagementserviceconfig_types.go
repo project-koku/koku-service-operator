@@ -248,25 +248,25 @@ type EnvoySpec struct {
 	// +kubebuilder:validation:Minimum=0
 	Replicas  *int32                      `json:"replicas,omitempty"`
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
-	// IngressTimeout overrides the Envoy route timeout for /api/ingress/
-	// (uploads). Go duration format, e.g. "180s" or "10m"; must be positive.
-	// Unset uses the sizing profile value.
+	// UploadTimeout sets the Envoy route timeout and maximum stream duration
+	// for Koku report uploads to /api/ingress/v1/upload. Use a positive Go
+	// duration, such as "180s" or "10m". The default is 180s for small and
+	// medium profiles and 600s for large and xlarge profiles.
 	//
-	// The OpenShift Route (HAProxy) timeout is separate: it comes from the
-	// profile (180s small/medium, 600s large/xlarge). If ingressTimeout exceeds
-	// it, also raise spec.gatewayRoute.annotations["haproxy.router.openshift.io/timeout"],
-	// otherwise HAProxy cuts the upload first.
+	// If uploadTimeout exceeds the OpenShift Route (HAProxy) timeout, also
+	// raise spec.gatewayRoute.annotations["haproxy.router.openshift.io/timeout"]
+	// to at least that duration so HAProxy does not cut uploads short.
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$`
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="must be a positive duration"
-	IngressTimeout string `json:"ingressTimeout,omitempty"`
-	// IngressPerTryTimeout overrides the Envoy per-try (retry) timeout for
-	// /api/ingress/. Go duration format; must be positive. Unset uses the sizing
-	// profile value.
+	UploadTimeout string `json:"uploadTimeout,omitempty"`
+	// UploadPerTryTimeout sets the Envoy timeout for each attempt to send a
+	// report to Koku at /api/ingress/v1/upload. Use a positive Go duration.
+	// The default comes from the sizing profile.
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$`
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="must be a positive duration"
-	IngressPerTryTimeout string `json:"ingressPerTryTimeout,omitempty"`
+	UploadPerTryTimeout string `json:"uploadPerTryTimeout,omitempty"`
 }
 
 // +kubebuilder:validation:XValidation:rule="!has(self.issuerURL) || size(self.issuerURL) == 0 || self.issuerURL.startsWith('https://')",message="issuerURL must use https when set"
