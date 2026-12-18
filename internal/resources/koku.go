@@ -41,6 +41,7 @@ func KokuAPIDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.De
 	)
 	env = append(env, kokuUploadEnv(cfg)...)
 	env = MergeEnv(env, spec.Env)
+	env = enforceCostEventsAuthTokenEnv(cfg, env)
 
 	d := deploymentWithContainerName(cfg, NameKokuAPI(cfg), "cost-management-api", containerName,
 		image, replicas, ProfileResources(cfg, WorkloadKokuAPI, spec.Resources),
@@ -105,6 +106,7 @@ func MasuDeployment(cfg *costv1alpha1.CostManagementServiceConfig) *appsv1.Deplo
 	// MASU_ADMIN_TOKEN in spec.costManagement.masu.env cannot replace (or empty)
 	// the secretKeyRef. Tokens belong in Secrets, not the CR.
 	env = SetEnv(env, EnvFromSecret("MASU_ADMIN_TOKEN", NameMasuAdminSecret(cfg), "token"))
+	env = enforceCostEventsAuthTokenEnv(cfg, env)
 
 	d := deploymentWithContainerName(cfg, NameMasu(cfg), "cost-processor", containerName,
 		image, replicas, ProfileResources(cfg, WorkloadMasu, spec.Resources),
