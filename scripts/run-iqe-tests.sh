@@ -899,11 +899,17 @@ spec:
       fi
       if [ -s /etc/iqe-ca/ca-bundle.crt ]; then
         echo "" >> /tmp/ca-bundle.crt
-        cat /etc/iqe-ca/ca-bundle.crt >> /tmp/ca-bundle.crt
+        if ! cat /etc/iqe-ca/ca-bundle.crt >> /tmp/ca-bundle.crt; then
+          echo "ERROR: failed to append cluster CAs to combined bundle; failing fast."
+          exit 1
+        fi
       else
         echo "WARNING: iqe-ca-bundle ConfigMap not mounted; only public roots are trusted"
       fi
-      cp /tmp/ca-bundle.crt /tmp/router-ca.crt
+      if ! cp /tmp/ca-bundle.crt /tmp/router-ca.crt; then
+        echo "ERROR: failed to stage nise CA bundle at /tmp/router-ca.crt; failing fast."
+        exit 1
+      fi
 
       echo "Running IQE tests with marker: ${IQE_MARKER}"
       # --force-default-user is required because the cost_onprem config's Jinja templates
