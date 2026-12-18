@@ -41,7 +41,6 @@ func TestKokuAPIDeployment_ServesDirectUploads(t *testing.T) {
 			cfg.Spec.Profile = tc.profile
 			cfg.Spec.Ingress.MaxUploadSize = tc.limit
 			cfg.Spec.CostManagement.API.Replicas = tc.replicas
-			cfg.Spec.Auth.Envoy.IngressTimeout = "10m30.25s"
 			if tc.want == 0 {
 				tc.want = ProfileReplicas(cfg, WorkloadKokuAPI, nil) + 1
 			}
@@ -55,16 +54,12 @@ func TestKokuAPIDeployment_ServesDirectUploads(t *testing.T) {
 			for name, want := range map[string]string{
 				"ONPREM_DIRECT_UPLOAD":    "true",
 				"ONPREM_UPLOAD_MAX_BYTES": strconv.FormatInt(tc.bytes, 10),
-				"GRACEFUL_TIMEOUT":        "641",
 				"GUNICORN_THREADS":        "4",
 				"MASU":                    "false",
 			} {
 				if got := env[name]; got != want {
 					t.Errorf("%s = %q, want %q", name, got, want)
 				}
-			}
-			if *pod.TerminationGracePeriodSeconds != 651 {
-				t.Errorf("pod shutdown grace = %d, want 651", *pod.TerminationGracePeriodSeconds)
 			}
 			if c.StartupProbe == nil || c.StartupProbe.Exec == nil {
 				t.Fatal("missing startup capability check")
@@ -76,6 +71,38 @@ func TestKokuAPIDeployment_ServesDirectUploads(t *testing.T) {
 			}
 			if c.ReadinessProbe.HTTPGet.Path != "/readyz" || c.ReadinessProbe.HTTPGet.Port.IntVal != 9000 {
 				t.Fatal("readiness should use the probe server")
+			}
+		})
+	}
+}
+
+func TestKokuAPIDeployment_UploadTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		profile         cost.Profile
+		timeout, perTry string
+		wantGraceful    string
+		wantGrace       int64
+	}{
+		{"small", cost.ProfileSmall, "", "", "190", 200},
+		{"large", cost.ProfileLarge, "", "", "610", 620},
+		{"per try only", cost.ProfileSmall, "", "30s", "190", 200},
+		{"override rounded up", cost.ProfileSmall, "10m30.25s", "1m", "641", 651},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testCfg()
+			cfg.Spec.Profile = tc.profile
+			cfg.Spec.Auth.Envoy.UploadTimeout = tc.timeout
+			cfg.Spec.Auth.Envoy.UploadPerTryTimeout = tc.perTry
+			pod := KokuAPIDeployment(cfg).Spec.Template.Spec
+			if got := envMap(pod.Containers[0])["GRACEFUL_TIMEOUT"]; got != tc.wantGraceful {
+				t.Errorf("GRACEFUL_TIMEOUT = %q, want %q", got, tc.wantGraceful)
+			}
+			if pod.TerminationGracePeriodSeconds == nil {
+				t.Fatal("missing pod termination grace period")
+			}
+			if got := *pod.TerminationGracePeriodSeconds; got != tc.wantGrace {
+				t.Errorf("pod shutdown grace = %d, want %d", got, tc.wantGrace)
 			}
 		})
 	}

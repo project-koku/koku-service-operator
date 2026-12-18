@@ -68,7 +68,7 @@ func GatewayAPIRoute(cfg *costv1alpha1.CostManagementServiceConfig) *unstructure
 	route.SetLabels(Labels(cfg, envoyComponent))
 
 	// Default timeout comes from the sizing profile and matches the Envoy
-	// ingress route. CR annotations overlay this map; omitting the timeout
+	// upload route. CR annotations overlay this map; omitting the timeout
 	// key keeps the profile value.
 	annotations := map[string]string{
 		gatewayRouteTimeoutAnnotation: ProfileKnobsFor(cfg).RouteTimeout,

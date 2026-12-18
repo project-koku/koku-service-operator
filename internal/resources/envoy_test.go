@@ -624,7 +624,7 @@ func envoyHCM(t *testing.T, cfg *costv1alpha1.CostManagementServiceConfig) map[s
 	return hcm
 }
 
-func ingressRoute(t *testing.T, hcm map[string]any) map[string]any {
+func uploadRoute(t *testing.T, hcm map[string]any) map[string]any {
 	t.Helper()
 	routes, _ := yamlWalk(hcm, "route_config", "virtual_hosts", 0, "routes").([]any)
 	for _, r := range routes {
@@ -632,11 +632,11 @@ func ingressRoute(t *testing.T, hcm map[string]any) map[string]any {
 			return yamlWalk(r, "route").(map[string]any)
 		}
 	}
-	t.Fatal("ingress route not found")
+	t.Fatal("upload route not found")
 	return nil
 }
 
-func TestEnvoyYAML_IngressRouteProfileTimeouts(t *testing.T) {
+func TestEnvoyYAML_UploadRouteProfileTimeouts(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		profile         costv1alpha1.Profile
@@ -646,17 +646,24 @@ func TestEnvoyYAML_IngressRouteProfileTimeouts(t *testing.T) {
 		{"small", costv1alpha1.ProfileSmall, "", "", "180s", "60s"},
 		{"medium", costv1alpha1.ProfileMedium, "", "", "180s", "180s"},
 		{"large", costv1alpha1.ProfileLarge, "", "", "600s", "300s"},
+		{"xlarge", costv1alpha1.ProfileXLarge, "", "", "600s", "300s"},
+		{"total only", costv1alpha1.ProfileSmall, "5m", "", "300s", "60s"},
+		{"per try only", costv1alpha1.ProfileLarge, "", "2m", "600s", "120s"},
 		{"explicit", costv1alpha1.ProfileSmall, "900s", "400s", "900s", "400s"},
 		{"go duration normalized", costv1alpha1.ProfileSmall, "10m", "1m30s", "600s", "90s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := testCfg()
 			cfg.Spec.Profile = tc.profile
-			cfg.Spec.Auth.Envoy.IngressTimeout = tc.timeout
-			cfg.Spec.Auth.Envoy.IngressPerTryTimeout = tc.perTry
-			route := ingressRoute(t, envoyHCM(t, cfg))
+			cfg.Spec.Auth.Envoy.UploadTimeout = tc.timeout
+			cfg.Spec.Auth.Envoy.UploadPerTryTimeout = tc.perTry
+			route := uploadRoute(t, envoyHCM(t, cfg))
 			if got := route["timeout"]; got != tc.wantT {
 				t.Errorf("timeout = %v, want %s", got, tc.wantT)
+			}
+			// Only the stream duration includes time spent receiving the request body.
+			if got := yamlWalk(route, "max_stream_duration", "max_stream_duration"); got != tc.wantT {
+				t.Errorf("max_stream_duration = %v, want %s", got, tc.wantT)
 			}
 			if got := yamlWalk(route, "retry_policy", "per_try_timeout"); got != tc.wantP {
 				t.Errorf("per_try_timeout = %v, want %s", got, tc.wantP)
@@ -727,14 +734,6 @@ func TestEnvoyYAML_KokuUploadRoutes(t *testing.T) {
 			}
 			if got := yamlWalk(route, "route", "cluster"); got != "koku-api-backend" {
 				t.Errorf("upload cluster = %v, want the Koku API", got)
-			}
-			if got := yamlWalk(route, "route", "timeout"); got != envoyDuration("", ProfileKnobsFor(cfg).EnvoyIngressTimeout) {
-				t.Errorf("upload timeout = %v, want the Ingress upload timeout", got)
-			}
-			// The route timeout starts after the request body arrives, so only the
-			// stream duration bounds a slow upload's total time on the shared API.
-			if got := yamlWalk(route, "route", "max_stream_duration", "max_stream_duration"); got != envoyDuration("", ProfileKnobsFor(cfg).EnvoyIngressTimeout) {
-				t.Errorf("upload max stream duration = %v, want the Ingress upload timeout", got)
 			}
 		case "/api/ingress/ready":
 			ready = i

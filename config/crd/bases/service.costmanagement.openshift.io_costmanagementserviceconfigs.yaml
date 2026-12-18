@@ -79,33 +79,6 @@ spec:
                         required:
                         - repository
                         type: object
-                      ingressPerTryTimeout:
-                        description: |-
-                          IngressPerTryTimeout overrides the Envoy per-try (retry) timeout for
-                          /api/ingress/. Go duration format; must be positive. Unset uses the sizing
-                          profile value.
-                        maxLength: 64
-                        pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
-                        type: string
-                        x-kubernetes-validations:
-                        - message: must be a positive duration
-                          rule: duration(self) > duration('0s')
-                      ingressTimeout:
-                        description: |-
-                          IngressTimeout overrides the Envoy route timeout for /api/ingress/
-                          (uploads). Go duration format, e.g. "180s" or "10m"; must be positive.
-                          Unset uses the sizing profile value.
-
-                          The OpenShift Route (HAProxy) timeout is separate: it comes from the
-                          profile (180s small/medium, 600s large/xlarge). If ingressTimeout exceeds
-                          it, also raise spec.gatewayRoute.annotations["haproxy.router.openshift.io/timeout"],
-                          otherwise HAProxy cuts the upload first.
-                        maxLength: 64
-                        pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
-                        type: string
-                        x-kubernetes-validations:
-                        - message: must be a positive duration
-                          rule: duration(self) > duration('0s')
                       replicas:
                         format: int32
                         minimum: 0
@@ -170,6 +143,33 @@ spec:
                               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                             type: object
                         type: object
+                      uploadPerTryTimeout:
+                        description: |-
+                          UploadPerTryTimeout sets the Envoy timeout for each attempt to send a
+                          report to Koku at /api/ingress/v1/upload. Use a positive Go duration.
+                          The default comes from the sizing profile.
+                        maxLength: 64
+                        pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must be a positive duration
+                          rule: duration(self) > duration('0s')
+                      uploadTimeout:
+                        description: |-
+                          UploadTimeout sets the Envoy route timeout and maximum stream duration
+                          for Koku report uploads to /api/ingress/v1/upload. Use a positive Go
+                          duration, such as "180s" or "10m". The default is 180s for small and
+                          medium profiles and 600s for large and xlarge profiles.
+
+                          If uploadTimeout exceeds the OpenShift Route (HAProxy) timeout, also
+                          raise spec.gatewayRoute.annotations["haproxy.router.openshift.io/timeout"]
+                          to at least that duration so HAProxy does not cut uploads short.
+                        maxLength: 64
+                        pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must be a positive duration
+                          rule: duration(self) > duration('0s')
                     type: object
                   keycloak:
                     properties:
