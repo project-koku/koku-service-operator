@@ -118,7 +118,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 		if port == 0 {
 			port = 6379
 		}
-		addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+		addr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", port))
 		if err := r.probeTCP(addr, validationTimeout); err != nil {
 			msg := fmt.Sprintf("TCP probe %s: %v", addr, err)
 			r.emitDependencyFailed(cfg, costv1alpha1.ConditionCacheReady, msg)
@@ -166,6 +166,7 @@ func (r *CostManagementServiceConfigReconciler) reconcileValidation(ctx context.
 // to 5432). The upgrade planner's reachability gate uses it too, so both agree on
 // what "the requested database endpoint" is.
 func databaseAddress(host string, port int32) string {
+	host = strings.TrimSpace(host)
 	if port == 0 {
 		port = 5432
 	}
