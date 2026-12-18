@@ -411,6 +411,24 @@ fi
 # Envoy ConfigMap is built from spec at Ready. Fail here, not as pytest 401s.
 require_cmsc_issuer "$KEYCLOAK_ISSUER"
 
+# rbac-mini knows only the principals the Keycloak sync creates, and the sample
+# CR leaves spec.rbac.keycloakSync disabled. Without a sync, the realm users
+# (admin) have no principal, and Koku (ENHANCED_ORG_ADMIN=False) answers 403 on
+# every RBAC-checked endpoint, such as /sources. Enable the sync with the
+# Secret deploy-rhbk.sh mirrored into this namespace and run it once now rather
+# than waiting for the CronJob's first run. Before the Prow smoke step: it
+# never touches the CR.
+# shellcheck source=../lib/demo-preprod.bash
+source "${ROOT}/scripts/lib/demo-preprod.bash"
+enable_result="$(ensure_live_keycloak_sync "$KUBECTL" "$NAMESPACE" "$CR_NAME")" || exit 1
+echo "Keycloak principal sync: ${enable_result}"
+sync_result="$(run_keycloak_sync_once "$KUBECTL" "$NAMESPACE" "$CR_NAME" "${KEYCLOAK_SYNC_TIMEOUT:-300}")" || exit 1
+echo "Keycloak principal sync: ${sync_result}"
+if [[ "$sync_result" != completed* ]]; then
+  echo "error: no Keycloak principal sync ran (${sync_result}); RBAC-checked tests would get 403" >&2
+  exit 1
+fi
+
 if [[ "$SKIP_PYTEST" == "1" ]]; then
   echo "[4/4] Skipping pytest (SKIP_PYTEST=1)"
   exit 0

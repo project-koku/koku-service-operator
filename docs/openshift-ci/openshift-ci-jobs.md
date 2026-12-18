@@ -229,7 +229,10 @@ export IQE_TEST_RUN=True
 
 The IQE image `quay.io/cloudservices/iqe-tests:cost-management` is **private**. The step mounts `insights-qe-secrets` from the `test-credentials` namespace at `/tmp/secrets/ci` and creates docker-registry secret `iqe-pull-secret` in `cost-onprem`. If those creds are missing, the log warns and the pod typically `ImagePullBackOff`.
 
-Prow’s `export IQE_TEST_RUN=True` is on the CI pod. The env koku honors for masu test-only routes (`/enabled_tags/`) is already on the BYOI sample (`spec.costManagement.masu.env.IQE_TEST_RUN`).
+Prow’s `export IQE_TEST_RUN=True` is on the CI pod. Koku reads its own `IQE_TEST_RUN` in two places, and the BYOI sample sets both:
+
+- `spec.costManagement.masu.env.IQE_TEST_RUN` registers the masu test-only routes (`/enabled_tags/`).
+- `spec.costManagement.api.env.IQE_TEST_RUN` turns on constant-currency report conversion in koku-api, which on-prem is otherwise off. Without it, reports convert with dynamic rates and ignore the static exchange rates that IQE currency tests lock, so tests such as `test_api_ocp_source_raw_advanced_rates` fail on cost totals.
 
 #### Pre-pod harness
 

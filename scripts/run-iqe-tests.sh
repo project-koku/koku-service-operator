@@ -824,20 +824,88 @@ fi
 # IQE authenticates via client_credentials as ${KEYCLOAK_CLIENT_ID}. The realm
 # from deploy-rhbk.sh adds the rh_service_account mapper to that client, so
 # the gateway forwards a ServiceAccount identity named
-# service-account-${KEYCLOAK_CLIENT_ID}, never an org admin. Without explicit
-# RBAC it cannot create sources. rbac-mini bootstrap binds Sources
-# administrator to that service-account principal; Keycloak sync does not
-# prune service accounts. Idempotent. The older Django RBAC bootstrap also granted
-# Cost Administrator; verify whether any IQE cases still require that role.
+# service-account-${KEYCLOAK_CLIENT_ID}, never an org admin. rbac-mini
+# bootstrap puts that service-account principal in the operator's reporting
+# group (Sources administrator only). List only the service account: bootstrap
+# stores every listed name as type service-account, so listing the realm admin
+# would turn its synced user principal into one and deny its User identity.
 echo ""
-IQE_RBAC_USERS="service-account-${KEYCLOAK_CLIENT_ID},admin"
+IQE_SA_PRINCIPAL="service-account-${KEYCLOAK_CLIENT_ID}"
 if kubectl exec --request-timeout=120s -n "${NAMESPACE}" "deploy/${HELM_RELEASE_NAME}-rbac-api" -c rbac-api -- \
-        /usr/local/bin/rbac-mini bootstrap --org "${ORG_ID}" --account "${ACCOUNT_NUMBER}" --users "${IQE_RBAC_USERS}"; then
-    echo "✓ rbac-mini bootstrapped Sources administrator for IQE principals"
+        /usr/local/bin/rbac-mini bootstrap --org "${ORG_ID}" --account "${ACCOUNT_NUMBER}" --users "${IQE_SA_PRINCIPAL}"; then
+    echo "✓ rbac-mini bootstrapped Sources administrator for ${IQE_SA_PRINCIPAL}"
 else
     echo "⚠ ERROR: rbac-mini bootstrap failed. Source-create tests will fail; aborting."
     exit 1
 fi
+
+# -----------------------------------------------------------------------------
+# Grant the IQE identities their test roles.
+# -----------------------------------------------------------------------------
+# IQE also needs Cost Administrator (cost models, settings such as
+# /account-settings/data-retention/) and RBAC Administrator. The reporting
+# group is a system group whose roles the RBAC API refuses to change, so the
+# roles go on a regular group instead, as IQE's own
+# onprem_setup/onprem_grant_rbac_roles.sh does: the realm admin creates it
+# through the gateway and adds the IQE service account and itself. The realm
+# admin must already be an RBAC principal (Keycloak principal sync).
+# Idempotent. REALM_ADMIN_USERNAME / REALM_ADMIN_PASSWORD override the
+# credentials; the password defaults to Secret ${HELM_RELEASE_NAME}-realm-admin
+# (demo-preprod.sh) or deploy-rhbk.sh's default "admin".
+IQE_GROUP_NAME="${IQE_GROUP_NAME:-IQE test administrators}"
+IQE_GROUP_ROLES='["Cost Administrator","Sources administrator","RBAC Administrator"]'
+REALM_ADMIN_USERNAME="${REALM_ADMIN_USERNAME:-admin}"
+if [ -z "${REALM_ADMIN_PASSWORD:-}" ]; then
+    REALM_ADMIN_PASSWORD=$(kubectl get secret "${HELM_RELEASE_NAME}-realm-admin" -n "${NAMESPACE}" \
+        -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null || true)
+    REALM_ADMIN_PASSWORD="${REALM_ADMIN_PASSWORD:-admin}"
+fi
+UI_CLIENT_SECRET=$(kubectl get secret keycloak-client-secret-cost-management-ui -n "${KEYCLOAK_SECRET_NS}" \
+    -o jsonpath='{.data.CLIENT_SECRET}' 2>/dev/null | base64 -d 2>/dev/null || true)
+REALM_ADMIN_TOKEN=$(curl -sk "${OAUTH_URL}/token" \
+    -d grant_type=password --data-urlencode client_id=cost-management-ui \
+    --data-urlencode "client_secret=${UI_CLIENT_SECRET}" \
+    --data-urlencode "username=${REALM_ADMIN_USERNAME}" --data-urlencode "password=${REALM_ADMIN_PASSWORD}" \
+    -d "scope=openid api.console" 2>/dev/null | jq -r '.access_token // empty')
+if [ -z "${REALM_ADMIN_TOKEN}" ]; then
+    echo "⚠ ERROR: could not get a token for realm user ${REALM_ADMIN_USERNAME}; cannot grant IQE roles. Aborting."
+    exit 1
+fi
+RBAC_API_URL="https://${KOKU_ROUTE_HOST}/api/rbac/v1"
+rbac_api() {
+    local method=$1 path=$2; shift 2
+    curl -sk -X "$method" "${RBAC_API_URL}${path}" -H "Authorization: Bearer ${REALM_ADMIN_TOKEN}" \
+        -H 'Content-Type: application/json' -w '\n%{http_code}' "$@"
+}
+rbac_must() {
+    local resp=$1 what=$2 status
+    status=$(tail -n1 <<<"$resp")
+    if [[ ! "$status" =~ ^2 ]]; then
+        echo "⚠ ERROR: ${what}: HTTP ${status} $(sed '$d' <<<"$resp" | head -c 300)" >&2
+        return 1
+    fi
+    sed '$d' <<<"$resp"
+}
+groups_json=$(rbac_must "$(rbac_api GET "/groups/?limit=1000")" "list RBAC groups") || exit 1
+IQE_GROUP_UUID=$(jq -r --arg n "$IQE_GROUP_NAME" '.data[] | select(.name == $n) | .uuid' <<<"$groups_json" | head -1)
+if [ -z "$IQE_GROUP_UUID" ]; then
+    created=$(rbac_must "$(rbac_api POST /groups/ \
+        -d "$(jq -n --arg n "$IQE_GROUP_NAME" '{name: $n, description: "IQE on-prem test identities"}')")" \
+        "create group '${IQE_GROUP_NAME}'") || exit 1
+    IQE_GROUP_UUID=$(jq -r .uuid <<<"$created")
+fi
+roles_json=$(rbac_must "$(rbac_api GET "/roles/?limit=100")" "list RBAC roles") || exit 1
+role_uuids=$(jq -c --argjson want "$IQE_GROUP_ROLES" '[.data[] | select(.name as $n | $want | index($n)) | .uuid]' <<<"$roles_json")
+if [ "$(jq length <<<"$role_uuids")" != "$(jq length <<<"$IQE_GROUP_ROLES")" ]; then
+    echo "⚠ ERROR: expected roles ${IQE_GROUP_ROLES}, found $(jq length <<<"$role_uuids"). Aborting."
+    exit 1
+fi
+rbac_must "$(rbac_api POST "/groups/${IQE_GROUP_UUID}/roles/" -d "{\"roles\": ${role_uuids}}")" "add roles" >/dev/null || exit 1
+rbac_must "$(rbac_api POST "/groups/${IQE_GROUP_UUID}/principals/?principal_type=service-account" \
+    -d "$(jq -n --arg u "$IQE_SA_PRINCIPAL" '{usernames: [$u]}')")" "add ${IQE_SA_PRINCIPAL}" >/dev/null || exit 1
+rbac_must "$(rbac_api POST "/groups/${IQE_GROUP_UUID}/principals/" \
+    -d "$(jq -n --arg u "$REALM_ADMIN_USERNAME" '{principals: [{username: $u}]}')")" "add ${REALM_ADMIN_USERNAME}" >/dev/null || exit 1
+echo "✓ RBAC group '${IQE_GROUP_NAME}': Cost, Sources and RBAC administrator for ${IQE_SA_PRINCIPAL} and ${REALM_ADMIN_USERNAME}"
 
 echo ""
 echo "Creating IQE test pod..."
@@ -948,6 +1016,12 @@ spec:
     # IQE Framework Configuration
     - name: ENV_FOR_DYNACONF
       value: "cost_onprem"
+    # The plugin's on-prem switches (is_onprem_run) read ONPREM, not the Dynaconf
+    # env. Without it the COST-8059 fixture skips the Masu admin Bearer, the masu
+    # client sends the session JWT, and Masu answers 401 ("Masu admin token
+    # rejected"), which errors every test that enables tags through Masu.
+    - name: ONPREM
+      value: "True"
     - name: IQE_PLUGINS
       value: "cost-management"
     - name: IQE_FILTER
