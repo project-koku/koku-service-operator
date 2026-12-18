@@ -26,7 +26,7 @@ profile without any overrides.
 | Database CPU (req/lim) | 100m / 500m | 500m / 2000m | FINDING-027: CPU sweep at medium/large |
 | Database memory (req/lim) | 256Mi / 512Mi | 1Gi / 4Gi | FINDING-028: memory sweep at medium/large |
 | HAProxy route timeout | 30s | 180s | FINDING-001: large upload timeouts |
-| Envoy ingress timeout | 30s | 180s | FINDING-001: large upload timeouts |
+| Envoy upload timeout | 30s | 180s | FINDING-001: large upload timeouts |
 | Envoy per-try timeout | 10s | 60s | FINDING-001: large upload timeouts |
 
 **Migration jobs** were also hardened with robust PostgreSQL readiness checks
@@ -253,17 +253,18 @@ Large/xlarge profiles should increase to 600s for bulk uploads.
 | Large | 600s | 600s | 300s |
 | XLarge | 600s | 600s | 300s |
 
-**Configuration** (see large/xlarge overlays for full context):
+The operator applies these defaults through `spec.profile`. To override them
+in a `CostManagementServiceConfig`, use the following fields.
 
 ```yaml
-jwtAuth:
-  envoy:
-    ingressTimeout: "600s"
-    ingressPerTryTimeout: "300s"
-
-gatewayRoute:
-  annotations:
-    haproxy.router.openshift.io/timeout: "600s"
+spec:
+  auth:
+    envoy:
+      uploadTimeout: "600s"
+      uploadPerTryTimeout: "300s"
+  gatewayRoute:
+    annotations:
+      haproxy.router.openshift.io/timeout: "600s"
 ```
 
 **Key finding (PERF-FINDING-001, PERF-FINDING-020)**: After `helm upgrade`,

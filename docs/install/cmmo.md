@@ -231,6 +231,18 @@ still disables certificate validation for its self-signed lab setup.
 
 ## Upload timing
 
+On each reporting cluster with a CMMO version that supports
+`spec.upload.upload_timeout`, set it in **whole seconds**. The default of 30
+seconds can expire while Koku is still handling a report. Use `180` for a
+`small` or `medium` KSO profile and `600` for `large` or `xlarge`.
+
+If you override `spec.auth.envoy.uploadTimeout` on the receiving cluster,
+allow at least that long for CMMO, rounding up to whole seconds. Keep the
+client timeout at or below the [OpenShift Route timeout](production.md#sizing-profile).
+For example, use `upload_timeout: 300` for `uploadTimeout: 5m` and a Route
+timeout of at least `300s`. Check `status.upload.upload_timeout` for the
+effective value.
+
 `spec.upload.upload_cycle` is in **minutes**. The example above uses `360`
 (six hours), the CMMO default. CMMO clamps values below **60** minutes up to
 60. For lab testing only, you may lower `upload_cycle` to `60` — keep

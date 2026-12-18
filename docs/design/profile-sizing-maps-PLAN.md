@@ -32,7 +32,7 @@
 2. **Explicit `replicas: 0`** on a profile-driven workload (e.g. koku API) → 0 replicas, not the profile value and not 1. Test: `TestKokuAPIDeployment_ExplicitZeroReplicas` (Task 2).
 3. **Switching `spec.profile` on a live CR** → next render returns the new tier's values (no values frozen into the CR). Test: `TestProfileSwitchRerenders` (Task 3).
 4. **Shared table mutation** — a builder mutating returned `ResourceRequirements` must not alter later renders. Test: `TestProfileResources_ReturnsDeepCopy` (Task 1).
-5. **Large upload through the gateway** — rendered Envoy HCM has no `request_timeout`, and the ingress route carries the profile timeouts. Test: `TestEnvoyYAML_HCMParityWithChart` (Task 4).
+5. **Large upload through the gateway** — rendered Envoy HCM has no `request_timeout`, and the upload route carries the profile timeouts. Test: `TestEnvoyYAML_HCMParityWithChart` (Task 4).
 
 ---
 
@@ -112,7 +112,7 @@ Newest last. Each entry: date · decision · why · source.
   - `func EffectiveProfile(cfg *costv1alpha1.CostManagementServiceConfig) costv1alpha1.Profile` — empty/unknown → `ProfileSmall`
   - `func ProfileResources(cfg *costv1alpha1.CostManagementServiceConfig, w Workload, explicit corev1.ResourceRequirements) corev1.ResourceRequirements` — explicit non-empty → explicit; workload not in table → explicit; else deep copy of table entry
   - `func ProfileReplicas(cfg *costv1alpha1.CostManagementServiceConfig, w Workload, explicit *int32) int32` — non-nil → `*explicit`; else table; workload with no replica entry → 1
-  - `type ProfileKnobs struct { MaxUploadSize int64; MaxMemory int64; EnvoyIngressTimeout string; EnvoyIngressPerTryTimeout string; RouteTimeout string }` and `func ProfileKnobsFor(cfg *costv1alpha1.CostManagementServiceConfig) ProfileKnobs`
+  - `type ProfileKnobs struct { MaxUploadSize int64; MaxMemory int64; EnvoyUploadTimeout string; EnvoyUploadPerTryTimeout string; RouteTimeout string }` and `func ProfileKnobsFor(cfg *costv1alpha1.CostManagementServiceConfig) ProfileKnobs`
 
 - [ ] **Step 1: Create branch**
 
@@ -274,7 +274,7 @@ git commit -am "[COST-8095] Apply profile resource defaults in all workload buil
 ### Task 4: Ingress / gateway knobs + Envoy HCM parity
 
 **Files:**
-- Modify: `api/v1alpha1/costmanagementserviceconfig_types.go` — `IngressConfig.MaxUploadSize` → `*int64` no default `Minimum=1`; new `IngressConfig.MaxMemory *int64` `Minimum=1`; new `EnvoySpec.IngressTimeout string`, `EnvoySpec.IngressPerTryTimeout string` (`json:"ingressTimeout,omitempty"` / `ingressPerTryTimeout`) with duration validation
+- Modify: `api/v1alpha1/costmanagementserviceconfig_types.go` — `IngressConfig.MaxUploadSize` → `*int64` no default `Minimum=1`; new `IngressConfig.MaxMemory *int64` `Minimum=1`; new `EnvoySpec.UploadTimeout string`, `EnvoySpec.UploadPerTryTimeout string` (`json:"uploadTimeout,omitempty"` / `uploadPerTryTimeout`) with duration validation
 - Modify: `internal/resources/ingress.go:69-84`, `internal/resources/route.go:14-15` and its default-annotation logic, `internal/resources/envoy.go:438-440,480,484`
 - Test: `internal/resources/ingress_test.go`, `route_test.go:87-118`, `envoy_test.go`
 
@@ -287,7 +287,7 @@ git commit -am "[COST-8095] Apply profile resource defaults in all workload buil
 func TestIngressEnv_ProfileUploadLimits(t *testing.T)        // small: INGRESS_DEFAULTMAXSIZE=104857600, INGRESS_MAXUPLOADMEM=33554432; large: 524288000 / 134217728
 func TestIngressEnv_ExplicitUploadLimitsWin(t *testing.T)    // MaxUploadSize=ptr 1000, MaxMemory=ptr 2000 → env "1000"/"2000"
 func TestGatewayAPIRouteProfileTimeout(t *testing.T)         // small → annotation "180s"; large → "600s"; explicit annotation "42s" → "42s"
-func TestEnvoyYAML_IngressRouteProfileTimeouts(t *testing.T) // yaml.Unmarshal rendered config; ingress route timeout/per_try_timeout: small 180s/60s, medium 180s/180s, large 600s/300s; explicit "900s"/"400s" wins
+func TestEnvoyYAML_UploadRouteProfileTimeouts(t *testing.T) // yaml.Unmarshal rendered config; upload route timeout/per_try_timeout: small 180s/60s, medium 180s/180s, large 600s/300s; explicit "900s"/"400s" wins
 func TestEnvoyYAML_HCMParityWithChart(t *testing.T)          // yaml.Unmarshal; HCM has no request_timeout; stream_idle_timeout 300s; common_http_protocol_options.idle_timeout 300s, max_connection_duration 600s
 func TestEnvoyConfigHashChangesWithProfile(t *testing.T)     // small vs large → different envoyConfigHash
 ```
@@ -301,7 +301,7 @@ Expected: FAIL / compile errors.
 
 - [ ] **Step 3: API changes**, then `make generate && make manifests`.
 
-- [ ] **Step 4: Wire builders** — ingress env from explicit-or-knob; route default annotation from `ProfileKnobsFor(cfg).RouteTimeout` (delete `gatewayRouteTimeoutDefault` const); Envoy template takes the two ingress timeouts as template values; HCM edited per spec §3.6.
+- [ ] **Step 4: Wire builders** — ingress env from explicit-or-knob; route default annotation from `ProfileKnobsFor(cfg).RouteTimeout` (delete `gatewayRouteTimeoutDefault` const); Envoy template takes the two upload timeouts as template values; HCM edited per spec §3.6.
 
 - [ ] **Step 5: Run tests**
 
@@ -414,7 +414,7 @@ fallback. Record every check's command and observed output in this task's notes.
 
 - [ ] **Step 1:** User provides the Cluster Bot kubeconfig; confirm `oc whoami`, 3 worker nodes Ready. Build + push the branch image (`quay.io/<user>/koku-service-operator:cost-8095-<sha>`), deploy with `IMG=… ./scripts/deploy-incluster.sh cost-onprem`, deploy BYOI infra per the runbook.
 - [ ] **Step 2:** Deploy operator from this branch; apply a CR **without** `spec.profile`. Expect `status.profile: small`, `oc get cmsc` shows `Profile` column; every managed pod has requests+limits per spec §5.1; celery `ocp`/`summary` 2 replicas, `download`/`refresh` 0, listener 2, envoy 2.
-- [ ] **Step 3:** Patch `spec.profile: large`. Expect listener/ocp/summary roll to 3 and all pods schedule (ROS processor 3 only if ROS enabled), listener mem 2Gi/4Gi, ingress mem 2Gi/4Gi, ingress env `INGRESS_DEFAULTMAXSIZE=524288000` / `INGRESS_MAXUPLOADMEM=134217728`, route annotation `haproxy.router.openshift.io/timeout: 600s`, Envoy config ingress route `600s`/`300s`, HCM without `request_timeout`, Envoy pod rolled (config-hash changed). If pods can't schedule, record node allocatable vs requests and verify rendered Deployment specs instead.
+- [ ] **Step 3:** Patch `spec.profile: large`. Expect listener/ocp/summary roll to 3 and all pods schedule (ROS processor 3 only if ROS enabled), listener mem 2Gi/4Gi, ingress mem 2Gi/4Gi, ingress env `INGRESS_DEFAULTMAXSIZE=524288000` / `INGRESS_MAXUPLOADMEM=134217728`, route annotation `haproxy.router.openshift.io/timeout: 600s`, Envoy config upload route `600s`/`300s`, HCM without `request_timeout`, Envoy pod rolled (config-hash changed). If pods can't schedule, record node allocatable vs requests and verify rendered Deployment specs instead.
 - [ ] **Step 4:** Set explicit `spec.costManagement.listener.resources`; switch profile `large → medium`; explicit block survives unchanged, other workloads move to medium.
 - [ ] **Step 5:** `oc scale deploy/<celery-worker-ocp> --replicas=5`; within one reconcile / ≤5 min drift requeue it returns to the profile value.
 - [ ] **Step 6:** Run the pytest suite against the operator stack (`NAMESPACE=cost-onprem ./scripts/run-pytest.sh --no-ui`) at `small`, then the ingestion subset at `large`; record pass/fail counts. Optionally run `PERF_PROFILE=large` through the updated perf harness (Task 7) to confirm it no longer fights the operator.
