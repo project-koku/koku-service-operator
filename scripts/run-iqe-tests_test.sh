@@ -89,5 +89,10 @@ grep -q -- '--users "${IQE_SA_PRINCIPAL}"' "$SCRIPT" && pass "bootstrap lists on
   || bad "bootstrap --users is not the service account alone"
 grep -q 'IQE_RBAC_USERS=.*,admin' "$SCRIPT" && bad "bootstrap still lists admin" || pass "admin not bootstrapped"
 
+# The IQE pod marks the run as on-prem: the plugin's is_onprem_run() reads
+# ONPREM, and without it the masu client never gets the Masu admin Bearer.
+grep -A1 -E '^    - name: ONPREM$' "$SCRIPT" | grep -q 'value: "True"' \
+  && pass "IQE pod sets ONPREM=True" || bad "IQE pod does not set ONPREM=True"
+
 if [[ "$fail" -ne 0 ]]; then echo "scripts/run-iqe-tests_test.sh: FAILED" >&2; exit 1; fi
 echo "scripts/run-iqe-tests_test.sh: ok"

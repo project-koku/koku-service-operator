@@ -992,6 +992,12 @@ spec:
     # IQE Framework Configuration
     - name: ENV_FOR_DYNACONF
       value: "cost_onprem"
+    # The plugin's on-prem switches (is_onprem_run) read ONPREM, not the Dynaconf
+    # env. Without it the COST-8059 fixture skips the Masu admin Bearer, the masu
+    # client sends the session JWT, and Masu answers 401 ("Masu admin token
+    # rejected"), which errors every test that enables tags through Masu.
+    - name: ONPREM
+      value: "True"
     - name: IQE_PLUGINS
       value: "cost-management"
     - name: IQE_FILTER
