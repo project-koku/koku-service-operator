@@ -183,7 +183,7 @@ With the FLPATH-4302 CPU increase (1000m/2000m), Kruize throughput jumped to **3
 **Jira**: [FLPATH-4429](https://redhat.atlassian.net/browse/FLPATH-4429)
 
 **Problem**:
-Envoy reads its config file at startup only — it does not watch for changes. When `helm upgrade` modifies the gateway ConfigMap (e.g. increasing `ingressTimeout` from 30s to 600s), the running gateway pod continues using the old values. This rendered all timeout overrides from `apply_perf_profile_config()` ineffective, causing HTTP 504 failures on medium/large profile uploads despite correct values in the ConfigMap.
+Envoy reads its config file at startup only — it does not watch for changes. When `helm upgrade` modifies the gateway ConfigMap (e.g. increasing the upload timeout from 30s to 600s), the running gateway pod continues using the old values. This rendered all timeout overrides from `apply_perf_profile_config()` ineffective, causing HTTP 504 failures on medium/large profile uploads despite correct values in the ConfigMap.
 
 **Evidence**: Envoy ConfigMap showed 600s timeouts, but uploads failed at ~30s (the old default). All ING-001[medium/large], ING-002, ING-003[10], ING-004 tests failed with instant 504/500 errors.
 
@@ -708,7 +708,7 @@ the old defaults:
 | Database CPU | 100m/500m | 500m/2000m |
 | Database memory | 256Mi/512Mi | 1Gi/4Gi |
 | HAProxy timeout | 30s | 180s |
-| Envoy ingress timeout | 30s | 180s |
+| Envoy upload timeout | 30s | 180s |
 | Envoy per-try timeout | 10s | 60s |
 | Listener CPU | 150m/300m | 150m/300m (unchanged — see VTC-001a) |
 

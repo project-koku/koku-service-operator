@@ -27,17 +27,18 @@ as the template. It demonstrates:
 `spec.profile` is one of `small` (default), `medium`, `large`, or `xlarge`.
 It sizes the Cost workloads the operator runs: CPU/memory requests and limits, replica counts,
 the upload size limit (`spec.ingress.maxUploadSize`),
-Envoy ingress timeouts (`spec.auth.envoy.ingressTimeout`,
-`spec.auth.envoy.ingressPerTryTimeout`), and the HAProxy route timeout. The
+Envoy upload timeouts (`spec.auth.envoy.uploadTimeout`,
+`spec.auth.envoy.uploadPerTryTimeout`), and the HAProxy route timeout. The
 tier whose sized workloads were applied is reported in `status.profile`. BYOI infrastructure, migration Jobs, and SaaS Celery queues are outside
 profiles. The exact set is in
 [design §5](../design/profile-sizing-maps.md).
 
 The HAProxy route timeout comes from the profile (180s for `small`/`medium`,
-600s for `large`/`xlarge`) and is separate from `spec.auth.envoy.ingressTimeout`.
-If you raise `ingressTimeout` above the route timeout, also set
+600s for `large`/`xlarge`) and is separate from `spec.auth.envoy.uploadTimeout`.
+If you raise `uploadTimeout` above the route timeout, also set
 `spec.gatewayRoute.annotations["haproxy.router.openshift.io/timeout"]` to a
-value at least as large, otherwise HAProxy cuts uploads off first.
+value at least as large. Otherwise HAProxy can cut uploads off first.
+Match the [CMMO upload timeout](cmmo.md#upload-timing) on each reporting cluster.
 
 Any field you set explicitly in the CR overrides the profile value for that
 field only (for example, an explicit `resources` block replaces the profile's

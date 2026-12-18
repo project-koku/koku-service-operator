@@ -7,6 +7,20 @@ Users install via OLM, apply a single `CostManagementServiceConfig` CR, and the
 operator deploys and manages the full Cost Management stack against their
 existing external infrastructure (PostgreSQL, cache, S3, OIDC).
 
+## Beta release notes
+
+**Upload timeout overrides (COST-8749).** Before upgrading, save any timeout
+overrides under `spec.auth.envoy` in your `CostManagementServiceConfig`.
+Replace the `ingress` prefix on those two keys with `upload`, keeping the
+same durations. Apply the updated manifest once the new CRD is installed.
+The operator uses the [profile defaults](docs/design/profile-sizing-maps.md#non-resource-settings)
+until you reapply the overrides. There is no automatic conversion.
+
+- `uploadTimeout` controls the full report upload.
+- `uploadPerTryTimeout` controls each upstream attempt.
+
+If you use the profile defaults, no action is required.
+
 ## Documentation
 
 | Document | Description |

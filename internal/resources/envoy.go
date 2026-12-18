@@ -393,8 +393,8 @@ func EnvoyYAML(cfg *costv1alpha1.CostManagementServiceConfig) string {
 	}
 
 	knobs := ProfileKnobsFor(cfg)
-	timeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout)
-	perTryTimeout := envoyDuration(cfg.Spec.Auth.Envoy.IngressPerTryTimeout, knobs.EnvoyIngressPerTryTimeout)
+	timeout := envoyDuration(cfg.Spec.Auth.Envoy.UploadTimeout, knobs.EnvoyUploadTimeout)
+	perTryTimeout := envoyDuration(cfg.Spec.Auth.Envoy.UploadPerTryTimeout, knobs.EnvoyUploadPerTryTimeout)
 	// Uploads use the Koku API cluster with the upload timeouts. The readiness
 	// path reaches the API's probe server.
 	uploadRoute := fmt.Sprintf(kokuUploadEnvoyRoute, kokuUploadPath, timeout, perTryTimeout)
