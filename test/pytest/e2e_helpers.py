@@ -749,6 +749,38 @@ def wait_for_provider(
     return wait_for_condition(check_provider, timeout=timeout, interval=interval)
 
 
+def wait_for_source_provider_linked(
+    session,
+    koku_api_url: str,
+    source_id,
+    timeout: int = 300,
+    interval: int = 5,
+) -> bool:
+    """Wait until Koku reports ``provider_linked`` for a source.
+
+    On-prem Koku (koku#6285) creates the provider in a Celery task, so
+    ``POST /sources`` answers 201 before it exists. The first source of a new
+    org also builds the tenant schema, which takes minutes. Until the provider
+    is linked, uploads for the cluster get 409 "No ready source" and
+    ``GET /sources/{id}`` reports ``paused=False`` whatever was PATCHed.
+
+    Uses the Sources API, so it works without access to the database pod.
+    Returns True once linked, False on timeout.
+    """
+    url = f"{koku_api_url.rstrip('/')}/sources/{source_id}/"
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            response = session.get(url, timeout=30)
+            if response.status_code == 200 and response.json().get("provider_linked") is True:
+                return True
+        except (requests.RequestException, ValueError):
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(interval)
+
+
 def wait_for_processing_complete(
     namespace: str,
     db_pod: str,
