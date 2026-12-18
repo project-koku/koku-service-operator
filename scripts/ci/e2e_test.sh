@@ -66,6 +66,14 @@ fi
 assert_contains "$e2e" 'ensure_live_keycloak_sync "$KUBECTL" "$NAMESPACE" "$CR_NAME"' "sync is enabled on the live CR"
 assert_contains "$e2e" 'if [[ "$sync_result" != completed* ]]; then' "a skipped sync fails the stack"
 
+# Koku turns on constant-currency report conversion on-prem only when the
+# serving process has IQE_TEST_RUN. Without it on koku-api, reports convert
+# with dynamic rates and the IQE tests that lock a static exchange rate fail.
+api_env="$(awk '/^    api:$/{f=1;next} /^    [a-z][A-Za-z]*:$/{f=0} f' "$SAMPLE")"
+assert_contains "$api_env" 'IQE_TEST_RUN: "True"' "sample koku-api env sets IQE_TEST_RUN"
+masu_env="$(awk '/^    masu:$/{f=1;next} /^    [a-z][A-Za-z]*:$/{f=0} f' "$SAMPLE")"
+assert_contains "$masu_env" 'IQE_TEST_RUN: "True"' "sample masu env sets IQE_TEST_RUN"
+
 if [[ "$fail" -ne 0 ]]; then
   echo "scripts/ci/e2e_test.sh: FAILED" >&2
   exit 1

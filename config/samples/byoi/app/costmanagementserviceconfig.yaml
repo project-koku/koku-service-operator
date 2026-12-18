@@ -45,10 +45,13 @@ spec:
         repository: quay.io/project-koku/koku-onprem
         tag: "v0.0.2"
       replicas: 1
-      # Live exchange rates for IQE smoke (applied to all koku containers).
-      # Leave unset for airgapped on-prem.
+      # Lab/CI only. CURRENCY_URL: live exchange rates for IQE smoke (also
+      # passed to the Celery workers); leave unset for airgapped on-prem.
+      # IQE_TEST_RUN: turns on constant-currency report conversion, which
+      # applies the static exchange rates that IQE currency tests lock.
       env:
         CURRENCY_URL: "https://open.er-api.com/v6/latest/USD"
+        IQE_TEST_RUN: "True"
     masu:
       image:
         repository: quay.io/project-koku/koku-onprem
