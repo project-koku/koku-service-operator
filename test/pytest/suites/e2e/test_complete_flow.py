@@ -58,6 +58,7 @@ from e2e_helpers import (
     ensure_nise_available,
     upload_with_retry,
     wait_for_provider,
+    wait_for_source_provider_linked,
     cleanup_database_records,
 )
 
@@ -600,7 +601,15 @@ class TestCompleteDataFlow:
                     "application_type_id": cost_mgmt_app_id,
                 },
             )
-        
+
+        # On-prem Koku creates the provider asynchronously (koku#6285). Uploads
+        # before it exists get 409 "No ready source", and the teardown DELETE
+        # waits behind the creation.
+        print("  ⏳ Waiting for Koku to link a provider to the source...")
+        if not wait_for_source_provider_linked(e2e_pod_session, koku_api_url, source_id):
+            pytest.fail(f"Koku did not link a provider to source {source_id} within 300s")
+        print("     ✅ Provider linked")
+
         yield {
             "source_id": source_id,
             "source_name": source_name,
