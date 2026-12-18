@@ -1,6 +1,8 @@
 package resources
 
 import (
+	"strings"
+
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,11 +36,28 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 		EnvVal("KEYCLOAK_REALM", KeycloakRealm(cfg)),
 		EnvVal("KEYCLOAK_CLIENT_ID", spec.ClientID),
 		EnvFromSecret("KEYCLOAK_CLIENT_SECRET", spec.ClientSecretRef.Name, clientSecretKey(spec.ClientSecretRef.Key)),
-		EnvVal("KEYCLOAK_TLS_VERIFY", keycloakTLSVerifyStr(cfg)),
 		EnvVal("SYNC_ORG_GROUP_PREFIX", orgGroupPrefix),
 		EnvVal("SYNC_ORG_ADMIN_SUBGROUP", orgAdminSubgroup),
 		EnvVal("SYNC_PRUNE_ORPHANS", boolEnvStr(costv1alpha1.BoolVal(spec.PruneOrphans, true))),
 	)
+
+	var volumes []corev1.Volume
+	var mounts []corev1.VolumeMount
+	if secret := cfg.Spec.Auth.Keycloak.TLS.CACertSecretName; secret != "" &&
+		strings.HasPrefix(KeycloakURL(cfg), "https://") {
+		const volumeName = "keycloak-ca"
+		const mountPath = "/etc/keycloak-ca"
+		// Keep Go's standard Linux trust directories alongside the private CA.
+		env = append(env, EnvVal("SSL_CERT_DIR", "/etc/ssl/certs:/etc/pki/tls/certs:"+mountPath))
+		volumes = append(volumes, corev1.Volume{
+			Name: volumeName,
+			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+				SecretName: secret,
+				Items:      []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
+			}},
+		})
+		mounts = append(mounts, corev1.VolumeMount{Name: volumeName, MountPath: mountPath, ReadOnly: true})
+	}
 
 	return &batchv1.CronJob{
 		TypeMeta: metav1.TypeMeta{APIVersion: "batch/v1", Kind: "CronJob"},
@@ -67,6 +86,7 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 							AutomountServiceAccountToken: &falseVal,
 							SecurityContext:              nonRootPodSC(),
 							ImagePullSecrets:             imagePullSecrets(cfg),
+							Volumes:                      volumes,
 							InitContainers: []corev1.Container{
 								waitForRBACDB(cfg),
 							},
@@ -76,6 +96,7 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 								ImagePullPolicy: pullPolicy(cfg),
 								Command:         []string{"/usr/local/bin/rbac-mini", "sync"},
 								Env:             env,
+								VolumeMounts:    mounts,
 								Resources:       ProfileResources(cfg, WorkloadKeycloakSync, spec.Resources),
 								SecurityContext: rbacAppContainerSC(),
 							}},
@@ -85,13 +106,6 @@ func KeycloakSyncCronJob(cfg *costv1alpha1.CostManagementServiceConfig) *batchv1
 			},
 		},
 	}
-}
-
-func keycloakTLSVerifyStr(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	if cfg.Spec.Auth.Keycloak.TLS.InsecureSkipVerify {
-		return "false"
-	}
-	return "true"
 }
 
 func boolEnvStr(b bool) string {

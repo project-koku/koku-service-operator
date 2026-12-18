@@ -6,7 +6,7 @@
 package: costmanagement-service-operator
 # Konflux operator build; nudge PRs bump this digest after each operator push,
 # so the bundle ships the operator from the same snapshot.
-operator: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/costmanagement-service-operator@sha256:a36f95c6004d49e3da45d208adac8ab02f9df3de5bf8a5cc7df31d0d9afc6c71
+operator: quay.io/redhat-user-workloads/cost-mgmt-dev-tenant/costmanagement-service-operator@sha256:d6cb25db31648577b485acd151ada528767abd12d21ea2293185b811f9f759e3
 # Release repository for the operator (RPA mapping); the CSV references this
 # repository at the digest above, and the image name label must match it.
 operatorRepository: registry.redhat.io/costmanagement/costmanagement-service-rhel9-operator

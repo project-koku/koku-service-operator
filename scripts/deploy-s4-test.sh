@@ -33,8 +33,17 @@ echo_error() {
 # Configuration
 NAMESPACE=${1:-"s4-test"}
 ACTION=${2:-"deploy"}
-S4_RELEASE_TAG="${S4_RELEASE_TAG:-v0.2.2}"
+# Chart release (git tag) and container image are pinned together. The chart
+# defaults to image.tag=latest with pullPolicy=Always, so an unpinned install
+# floats to whatever `latest` is on quay.io. S4 <= 0.4.1 published amd64 only
+# (ImagePullBackOff on arm64 / Apple Silicon CRC); S4 >= 0.4.2 is multi-arch.
+# Image tags carry no "v" prefix: release v0.4.2 -> image 0.4.2.
+S4_RELEASE_TAG="${S4_RELEASE_TAG:-v0.4.2}"
 S4_REPO="${S4_REPO:-rh-aiservices-bu/s4}"
+if [ -z "${S4_IMAGE_TAG:-}" ] && [[ "$S4_RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+    S4_IMAGE_TAG="${BASH_REMATCH[1]}"
+fi
+S4_IMAGE_TAG="${S4_IMAGE_TAG:-}"  # empty: keep the chart's own image tag
 STORAGE_SIZE=${STORAGE_SIZE:-"10Gi"}
 
 # Handle cleanup subcommand
@@ -60,6 +69,7 @@ echo "════════════════════════�
 echo ""
 echo "Namespace:      $NAMESPACE"
 echo "S4 Release:     $S4_REPO @ $S4_RELEASE_TAG"
+echo "S4 Image Tag:   ${S4_IMAGE_TAG:-<chart default>}"
 echo "Storage Size:   $STORAGE_SIZE"
 echo ""
 
@@ -127,7 +137,8 @@ if ! helm upgrade --install s4 "$S4_TMPDIR/charts/s4" \
     --set auth.enabled=false \
     --set route.enabled=false \
     --set storage.data.size="$STORAGE_SIZE" \
-    ${STORAGE_CLASS:+--set storage.data.storageClassName="$STORAGE_CLASS"} \
+    ${S4_IMAGE_TAG:+--set image.tag="$S4_IMAGE_TAG"} \
+    ${STORAGE_CLASS:+--set storage.data.storageClass="$STORAGE_CLASS"} \
     --wait --timeout 300s; then
     echo_error "Failed to deploy S4"
     echo_info "Check pod status: kubectl get pods -n $NAMESPACE"

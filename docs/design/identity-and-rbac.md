@@ -192,7 +192,12 @@ admins to bind to groups.
 | `spec.rbac.keycloakSync.orgAdminSubgroup` (default `org-admin`) | `SYNC_ORG_ADMIN_SUBGROUP` (the realm role name) | sync |
 | `spec.rbac.keycloakSync.pruneOrphans` (default `true`) | `SYNC_PRUNE_ORPHANS` | sync |
 | `spec.rbac.keycloakSync.schedule`, `.resources` | CronJob schedule and resources | sync |
-| `spec.auth.keycloak.tls.insecureSkipVerify` | `KEYCLOAK_TLS_VERIFY` (see Known gaps) | sync |
+| `spec.auth.keycloak.tls.caCertSecretName` | Read-only `ca.crt` under `/etc/keycloak-ca`, added to `SSL_CERT_DIR` for HTTPS | sync |
+
+The sync always verifies Keycloak HTTPS connections using Go's system roots
+and any configured CA. The JWKS probe and Envoy honor `insecureSkipVerify`
+only when no CA Secret is configured. A successful probe does not establish
+that the scheduled sync can connect. See [Keycloak TLS](../install/keycloak.md#tls-when-issuerurl-is-a-public-route).
 
 Koku finds rbac-mini through `RBAC_SERVICE_HOST`, `RBAC_SERVICE_PORT=8080`,
 `RBAC_SERVICE_PATH=/api/rbac/v1/access/` and `RBAC_SERVICE_PROTOCOL=http`
@@ -230,7 +235,6 @@ so the API won't change its members.
 
 | Gap | Effect | Where |
 |---|---|---|
-| rbac-mini ignores `KEYCLOAK_TLS_VERIFY`, and the sync CronJob doesn't mount the `spec.auth.keycloak.tls.caCertSecretName` bundle the gateway uses | With Keycloak behind a private CA, users can sign in but the sync can't reach Keycloak, so no principals are created | `rbac_keycloak_sync.go`, rbac-mini `internal/keycloak` |
 | The sync skips `org-` groups without an `org_id` attribute without logging it | Users in such a group never get a principal | rbac-mini `internal/keycloak` |
 | Removing a user from an `org-` group reaches rbac-mini only at the next sync (`*/15 * * * *` by default). With `pruneOrphans: true` that sync deletes the principal, unless the user was the group's last usable member: rbac-mini prunes only when the pass saw at least one. With `pruneOrphans: false`, the principal keeps its `is_org_admin` flag and group bindings | A removed user can keep access for up to 15 minutes, or indefinitely after a last-member removal or with pruning off | rbac-mini `internal/keycloak` (`applyOrg`), `spec.rbac.keycloakSync` |
 | A role or group change in rbac-mini reaches Koku after its grant cache expires (`RBAC_CACHE_TTL`, default 30 s; the operator doesn't set it). `RBAC_CACHE_TIMEOUT=300`, which the operator sets, is only the cache alias default and doesn't apply to grants. Disabling a Keycloak client stops new tokens; issued tokens stay valid until they expire | Revocation is delayed | Koku `koku/rbac.py`, `koku/middleware.py` |
