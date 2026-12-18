@@ -659,16 +659,28 @@ fi
 echo ""
 echo "Creating CA certificate bundle for SSL verification..."
 
-# Extract ingress CA (used by routes like Keycloak)
+# Cluster CAs only. Public roots (Let's Encrypt ISRG X1/X2, etc.) live in the
+# IQE image's system store; the pod concatenates them with this ConfigMap so
+# we never replace the image trust store (ROSA Routes serve publicly issued
+# certs). Same pattern as internal/resources/configmaps.go.
 INGRESS_CA=$(kubectl get secret router-ca -n openshift-ingress-operator -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d || echo "")
-
-# Extract service CA (used by internal services)
 SERVICE_CA=$(kubectl get configmap openshift-service-ca.crt -n openshift-config-managed -o jsonpath='{.data.service-ca\.crt}' 2>/dev/null || echo "")
+# Private default-ingress CAs are published here; the secret tls.crt often
+# omits the root. Harmless extra on ROSA (Let's Encrypt).
+DEFAULT_INGRESS_CA=$(kubectl get configmap default-ingress-cert -n openshift-config-managed \
+    -o jsonpath='{.data.ca-bundle\.crt}' 2>/dev/null || echo "")
 
-# Combine CAs into a bundle
 CA_BUNDLE=""
 if [ -n "$INGRESS_CA" ]; then
     CA_BUNDLE="${INGRESS_CA}"
+fi
+if [ -n "$DEFAULT_INGRESS_CA" ]; then
+    if [ -n "$CA_BUNDLE" ]; then
+        CA_BUNDLE="${CA_BUNDLE}
+${DEFAULT_INGRESS_CA}"
+    else
+        CA_BUNDLE="${DEFAULT_INGRESS_CA}"
+    fi
 fi
 if [ -n "$SERVICE_CA" ]; then
     if [ -n "$CA_BUNDLE" ]; then
@@ -876,14 +888,26 @@ spec:
       echo "DYNACONF_ONPREM_OAUTH_URL: \${DYNACONF_ONPREM_OAUTH_URL}"
       echo ""
 
-      # nise uploads payloads over HTTPS and verifies TLS against a hardcoded
-      # /tmp/router-ca.crt (it ignores REQUESTS_CA_BUNDLE).  Stage the cluster's
-      # CA bundle there; without it every ingest test fails TLS verification and
-      # polls "No stats" until the step timeout — fail fast instead.
-      if ! cp /etc/pki/tls/certs/ca-bundle.crt /tmp/router-ca.crt; then
-        echo "ERROR: could not stage /tmp/router-ca.crt from the mounted CA bundle"
-        echo "       (/etc/pki/tls/certs/ca-bundle.crt missing or unreadable)."
-        echo "       nise HTTPS uploads would fail TLS verification; failing fast."
+      # Trust = the image's public roots + the cluster CAs from iqe-ca-bundle.
+      # Never replace the system roots: Routes may serve publicly issued
+      # certificates (Let's Encrypt on ROSA).
+      # nise verifies TLS against a hardcoded /tmp/router-ca.crt (it ignores
+      # REQUESTS_CA_BUNDLE); copy the combined bundle there too.
+      if ! cat /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem > /tmp/ca-bundle.crt; then
+        echo "ERROR: image system CA bundle missing; failing fast."
+        exit 1
+      fi
+      if [ -s /etc/iqe-ca/ca-bundle.crt ]; then
+        echo "" >> /tmp/ca-bundle.crt
+        if ! cat /etc/iqe-ca/ca-bundle.crt >> /tmp/ca-bundle.crt; then
+          echo "ERROR: failed to append cluster CAs to combined bundle; failing fast."
+          exit 1
+        fi
+      else
+        echo "WARNING: iqe-ca-bundle ConfigMap not mounted; only public roots are trusted"
+      fi
+      if ! cp /tmp/ca-bundle.crt /tmp/router-ca.crt; then
+        echo "ERROR: failed to stage nise CA bundle at /tmp/router-ca.crt; failing fast."
         exit 1
       fi
 
@@ -1025,11 +1049,11 @@ spec:
 
     # SSL CA bundle for cluster certificates
     - name: REQUESTS_CA_BUNDLE
-      value: "/etc/pki/tls/certs/ca-bundle.crt"
+      value: "/tmp/ca-bundle.crt"
     - name: SSL_CERT_FILE
-      value: "/etc/pki/tls/certs/ca-bundle.crt"
+      value: "/tmp/ca-bundle.crt"
     - name: CURL_CA_BUNDLE
-      value: "/etc/pki/tls/certs/ca-bundle.crt"
+      value: "/tmp/ca-bundle.crt"
 
     # S3 Configuration (for IQE fixtures)
     - name: S3_ENDPOINT
@@ -1065,8 +1089,7 @@ ${NISE_VERSION_ENV}
     - name: results
       mountPath: /results
     - name: ca-bundle
-      mountPath: /etc/pki/tls/certs/ca-bundle.crt
-      subPath: ca-bundle.crt
+      mountPath: /etc/iqe-ca
       readOnly: true
   volumes:
   - name: results
