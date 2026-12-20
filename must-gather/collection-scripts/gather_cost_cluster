@@ -3,7 +3,7 @@
 # shellcheck source=gather_cost_common
 source "$(dirname "$(readlink -f "$0")")/gather_cost_common"
 
-dir="${BASE_COLLECTION_PATH}/cluster"
+dir="${COLLECTION_PATH}/cluster"
 mkdir -p "${dir}"
 
 "${OC}" get clusterversion version -o yaml >"${dir}/clusterversion.yaml" 2>>"${DEBUG_LOG}" ||

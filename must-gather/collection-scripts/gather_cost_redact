@@ -2,9 +2,12 @@
 """Redact credential-shaped strings in every text file under a directory.
 
 oc adm inspect elides Secret values, but pod logs, ConfigMaps, CR specs and
-status payloads are copied verbatim. The patterns match redact_filter in
-scripts/ci/e2e.sh, plus prefixed key names. Binary files are left alone. Exit status is non-zero if
-any file could not be processed, so the caller can withhold the output.
+status payloads are copied verbatim. Covers JWTs, bearer tokens, AWS access
+keys, credentials in URLs, and the values of credential keys (also prefixed,
+such as DATABASE_PASSWORD) whether unquoted, single- or double-quoted, JSON
+with escapes, JSON embedded in a string, or a YAML block scalar. Binary
+files are left alone. Exit status is non-zero if any file could not be
+processed, so the caller can withhold the output.
 """
 import os
 import re
@@ -14,21 +17,80 @@ KEYS = (
     r"password|passwd|client_secret|secret_key|access_key|access-key|"
     r"secret-key|access_token|refresh_token"
 )
+# \w* also catches prefixed names such as DATABASE_PASSWORD or db_password.
+KEY = r"\b\w*(?:" + KEYS + r")\b"
+
+# key: | or key: >- followed by more-indented lines (YAML block scalar).
+BLOCK_KEY = re.compile(
+    r"^(?P<prefix>[ \t]*(?:-[ \t]+)?)[\"']?" + KEY + r"[\"']?[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*(?:#.*)?$",
+    re.IGNORECASE,
+)
+
+# Cheap check for lines that can match a KEY pattern; KEY_PATTERNS run only
+# on those lines (none of them spans a line), which keeps large logs fast.
+KEY_WORD = re.compile(r"(?:" + KEYS + r")", re.IGNORECASE)
+
 PATTERNS = (
     (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "<redacted-jwt>"),
     (re.compile(r"AKIA[0-9A-Z]{16}"), "<redacted-aws-access-key>"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+"), r"\1<redacted-token>"),
     (re.compile(r"(://[^:/?#\s]+):([^@/?#\s]+)@"), r"\1:<redacted>@"),
-    # \w* also catches prefixed names such as DATABASE_PASSWORD or db_password.
-    (re.compile(r"(?i)\b(\w*(?:" + KEYS + r"))\b(\s*[=:]\s*)([^\s&\"'<>]+)"), r"\1\2<redacted>"),
-    (re.compile(r'(?i)("\w*(?:' + KEYS + r')"\s*:\s*")[^"]*(")'), r"\1<redacted>\2"),
+)
+
+KEY_PATTERNS = (
+    # JSON inside a string: \"password\":\"value\"
+    (re.compile(r'(?i)(' + KEY + r'\\"\s*:\s*\\")((?:(?!\\").)*)(\\")'), r"\1<redacted>\3"),
+    # Double-quoted value (JSON, YAML, env): "password": "va\"lue", password="value"
+    (re.compile(r'(?i)(' + KEY + r'["\']?\s*[=:]\s*")((?:\\.|[^"\\\n])*)(")'), r"\1<redacted>\3"),
+    # Single-quoted YAML value: password: 'it''s'
+    (re.compile(r"(?i)(" + KEY + r"[\"']?\s*[=:]\s*')((?:''|[^'\n])*)(')"), r"\1<redacted>\3"),
+    # Unquoted value; not a quote (handled above) or a block scalar marker.
+    (re.compile(r"(?i)(" + KEY + r"[\"']?)(\s*[=:]\s*)([^\s&\"'<>|][^\s&\"'<>]*)"), r"\1\2<redacted>"),
 )
 
 
+def indent_of(line):
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def redact_blocks(text):
+    """Replace the body of block scalars under credential keys."""
+    lines = text.split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        match = BLOCK_KEY.match(line)
+        if not match:
+            continue
+        key_column = len(match.group("prefix"))
+        body_end = i
+        j = i
+        while j < len(lines) and (not lines[j].strip() or indent_of(lines[j]) > key_column):
+            if lines[j].strip():
+                body_end = j + 1
+            j += 1
+        if body_end > i:
+            out.append(" " * (key_column + 2) + "<redacted>")
+            i = body_end
+    return "\n".join(out)
+
+
+def redact_key_values(line):
+    if not KEY_WORD.search(line):
+        return line
+    for pattern, replacement in KEY_PATTERNS:
+        line = pattern.sub(replacement, line)
+    return line
+
+
 def redact(text):
+    text = redact_blocks(text)
     for pattern, replacement in PATTERNS:
         text = pattern.sub(replacement, text)
-    return text
+    return "\n".join(redact_key_values(line) for line in text.split("\n"))
 
 
 def redact_file(path):

@@ -1,20 +1,37 @@
 #!/bin/bash
 # Entry point for: oc adm must-gather --image=<Cost Management must-gather image>
 # Collects the on-prem Cost Management stack deployed by koku-service-operator.
-# Every collector is best effort; the gather always exits 0 so oc copies what
-# was collected. Output is redacted before oc copies it off the cluster.
+#
+# Collectors write to a staging directory outside the exported path. oc copies
+# the exported path even when it kills the gather (volume watchdog, timeout),
+# so only redacted output is ever moved there. Every collector is best effort
+# and the gather always exits 0 so oc copies what was published.
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
-export BASE_COLLECTION_PATH="${BASE_COLLECTION_PATH:-/must-gather}"
-mkdir -p "${BASE_COLLECTION_PATH}"
+OUTPUT_PATH="${BASE_COLLECTION_PATH:-/must-gather}"
+mkdir -p "${OUTPUT_PATH}"
+PROGRESS_LOG="${OUTPUT_PATH}/gather-progress.log"
+
+progress() {
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"${PROGRESS_LOG}"
+}
+
+{
+  echo "cost-management/must-gather"
+  echo "${COST_MUST_GATHER_VERSION:-0.0.0-unknown}"
+} >"${OUTPUT_PATH}/version"
+
+COLLECTION_PATH="$(mktemp -d "${TMPDIR:-/tmp}/cost-must-gather.XXXXXX")" || {
+  progress "cannot create a staging directory; nothing collected"
+  exit 0
+}
+export COLLECTION_PATH
+trap 'rm -rf "${COLLECTION_PATH}"' EXIT
 # shellcheck source=gather_cost_common
 source "${SCRIPT_DIR}/gather_cost_common"
 
 start=$(date +%s)
+progress "collection started"
 log "collection started"
-{
-  echo "cost-management/must-gather"
-  echo "${COST_MUST_GATHER_VERSION:-0.0.0-unknown}"
-} >"${BASE_COLLECTION_PATH}/version"
 
 pids=()
 for collector in gather_cost_cluster gather_cost_operator gather_cost_service gather_cost_metrics; do
@@ -22,14 +39,18 @@ for collector in gather_cost_cluster gather_cost_operator gather_cost_service ga
   pids+=($!)
 done
 wait "${pids[@]}"
+progress "collectors finished in $(($(date +%s) - start))s"
 
-# Never ship unredacted output: if redaction fails, keep only the debug log.
-if ! "${SCRIPT_DIR}/gather_cost_redact" "${BASE_COLLECTION_PATH}" >>"${DEBUG_LOG}" 2>&1; then
-  log "redaction failed; removing collected data"
-  find "${BASE_COLLECTION_PATH}" -mindepth 1 ! -name "$(basename "${DEBUG_LOG}")" ! -name version -delete
+if ! "${SCRIPT_DIR}/gather_cost_redact" "${COLLECTION_PATH}" >>"${DEBUG_LOG}" 2>&1; then
+  progress "redaction failed; nothing published"
+  exit 0
 fi
 
-find "${BASE_COLLECTION_PATH}" -empty -delete
-log "collection finished in $(($(date +%s) - start))s"
+find "${COLLECTION_PATH}" -empty -delete
+shopt -s dotglob nullglob
+for entry in "${COLLECTION_PATH}"/*; do
+  mv "${entry}" "${OUTPUT_PATH}/"
+done
+progress "redacted output published in $(($(date +%s) - start))s"
 sync
 exit 0

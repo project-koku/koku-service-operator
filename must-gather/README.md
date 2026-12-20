@@ -20,17 +20,24 @@ The image is not released yet. Until it is, build it from this repository
 | Output path | Content |
 |---|---|
 | `version` | Image name and version (`COST_MUST_GATHER_VERSION`) |
-| `gather-debug.log` | What ran, what failed, timings |
+| `gather-progress.log` | Start, collector completion, publication or the reason nothing was published |
+| `gather-debug.log` | What ran, what failed, `oc` errors |
 | `cluster/` | ClusterVersion, nodes, Cost Management OLM objects (CSV, Subscription, InstallPlan), operator ConsoleLinks |
 | `cluster-scoped-resources/` | `CostManagementServiceConfig` and `CostManagementMetricsConfig` CRDs |
-| `namespaces/<operator ns>/` | koku-service-operator Deployment and pods, with logs (pods labelled `app.kubernetes.io/name=koku-service-operator`) |
+| `namespaces/<operator ns>/` | koku-service-operator Deployment and pods (labelled `app.kubernetes.io/name=koku-service-operator`) |
+| `operator/<ns>/<pod>/<container>/` | Operator logs: `current.log`, and `previous.log` after a restart. `oc adm inspect` collects logs only for whole namespaces, so they are fetched with `oc logs`. |
 | `namespaces/<CR ns>/` | `oc adm inspect` of every namespace that has a `CostManagementServiceConfig`: workloads, pods and their logs (current and previous), events, ConfigMaps, Services, Routes, NetworkPolicies, Jobs, the CR itself |
 | `cost-management/<ns>/<name>/conditions.txt` | One line per CR status condition |
-| `cost-management/<ns>/<name>/masu-status.json` | Masu `status/` report: Celery workers and connection counts per database |
+| `cost-management/<ns>/<name>/masu-status.json` | Masu `status/` report: Celery workers and connection counts per database. Kept only if the request succeeds and returns valid JSON. |
 | `namespaces/<ns>/costmanagement-metrics-cfg.openshift.io/` | `CostManagementMetricsConfig` CRs (Metrics Operator upload and source status) |
 
 `--since` and `--since-time` limit the pod logs. Each collector is best
 effort: a failure is logged in `gather-debug.log` and the gather goes on.
+
+Collectors write to a staging directory under `$TMPDIR` (default `/tmp`),
+not to `/must-gather`. `oc adm must-gather` copies `/must-gather` even when it
+kills the gather (volume watchdog, `--timeout`), so data reaches it only after
+redaction. A killed gather leaves just `version` and `gather-progress.log`.
 
 ## What is not collected
 
@@ -38,8 +45,10 @@ effort: a failure is logged in `gather-debug.log` and the gather goes on.
   (certificates are kept). A second pass, `gather_cost_redact`, then rewrites
   credential-shaped strings in every collected file: JWTs, bearer tokens,
   AWS access keys, credentials in URLs, and values of keys such as
-  `password`, `client_secret` or `access_key`. If that pass fails, the gather
-  deletes everything except `gather-debug.log` and `version`.
+  `password`, `client_secret` or `access_key` (also prefixed, such as
+  `DATABASE_PASSWORD`), whether unquoted, quoted, escaped JSON, JSON inside
+  a string, or a YAML block scalar. If that pass fails, nothing is published
+  except `version` and `gather-progress.log`.
 - **Database content.** No dumps, no queries against tenant data. The
   database is external (BYOI), so its server logs are not collected either.
 - **External infrastructure** (PostgreSQL, Valkey, object storage, Keycloak)
@@ -51,10 +60,10 @@ effort: a failure is logged in `gather-debug.log` and the gather goes on.
 
 | Path | Role |
 |---|---|
-| `collection-scripts/gather` | Entry point: runs the collectors in parallel, then redaction |
+| `collection-scripts/gather` | Entry point: staging directory, collectors in parallel, redaction, publication |
 | `collection-scripts/gather_cost_common` | Shared names, `inspect` wrapper, `--since` handling |
 | `collection-scripts/gather_cost_cluster` | Cluster-scoped context |
-| `collection-scripts/gather_cost_operator` | Operator deployment and pods |
+| `collection-scripts/gather_cost_operator` | Operator deployment, pods and logs |
 | `collection-scripts/gather_cost_service` | Per-CR namespace, conditions, Masu status |
 | `collection-scripts/gather_cost_metrics` | Metrics Operator CRs |
 | `collection-scripts/gather_cost_redact` | Redaction pass (Python, stdlib only) |

@@ -26,7 +26,7 @@ while read -r ns name; do
   fi
   inspect -n "${ns}" "${CMSC_RESOURCE}/${name}"
 
-  dir="${BASE_COLLECTION_PATH}/cost-management/${ns}/${name}"
+  dir="${COLLECTION_PATH}/cost-management/${ns}/${name}"
   mkdir -p "${dir}"
   "${OC}" get "${CMSC_RESOURCE}" "${name}" -n "${ns}" \
     -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}): {.message}{"\n"}{end}' \
@@ -38,9 +38,17 @@ while read -r ns name; do
     -l "app.kubernetes.io/instance=${name},app.kubernetes.io/component=${MASU_COMPONENT}" \
     --field-selector=status.phase=Running -o name 2>>"${DEBUG_LOG}" | head -n 1)"
   if [[ -n "${masu}" ]]; then
-    timeout 60 "${OC}" exec -n "${ns}" "${masu}" -- \
-      curl -s -m 50 http://localhost:8000/api/cost-management/v1/status/ \
-      >"${dir}/masu-status.json" 2>>"${DEBUG_LOG}" || log "masu status failed for ${ns}/${name}"
+    # -f: an HTTP error is a failure, not a saved error page. Keep the
+    # report only if it is complete, valid JSON.
+    if timeout 60 "${OC}" exec -n "${ns}" "${masu}" -- \
+      curl -fsS -m 50 http://localhost:8000/api/cost-management/v1/status/ \
+      >"${dir}/masu-status.json.partial" 2>>"${DEBUG_LOG}" &&
+      python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "${dir}/masu-status.json.partial" 2>>"${DEBUG_LOG}"; then
+      mv "${dir}/masu-status.json.partial" "${dir}/masu-status.json"
+    else
+      rm -f "${dir}/masu-status.json.partial"
+      log "masu status failed for ${ns}/${name}"
+    fi
   else
     log "no running Masu pod for ${ns}/${name}"
   fi
