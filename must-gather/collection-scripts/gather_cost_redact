@@ -44,6 +44,9 @@ KEY_PATTERNS = (
     (re.compile(r'(?i)(' + KEY + r'["\']?\s*[=:]\s*")((?:\\.|[^"\\\n])*)(")'), r"\1<redacted>\3"),
     # Single-quoted YAML value: password: 'it''s'
     (re.compile(r"(?i)(" + KEY + r"[\"']?\s*[=:]\s*')((?:''|[^'\n])*)(')"), r"\1<redacted>\3"),
+    # Unquoted JSON value (number, true, false, null): "password": 123,
+    # Becomes a JSON string; the delimiter after the value is kept.
+    (re.compile(r'(?i)("\w*(?:' + KEYS + r')"\s*:\s*)([^\s",}\]]+)'), r'\1"<redacted>"'),
     # Unquoted value; not a quote (handled above) or a block scalar marker.
     (re.compile(r"(?i)(" + KEY + r"[\"']?)(\s*[=:]\s*)([^\s&\"'<>|][^\s&\"'<>]*)"), r"\1\2<redacted>"),
 )
@@ -67,13 +70,18 @@ def redact_blocks(text):
             continue
         key_column = len(match.group("prefix"))
         body_end = i
+        body_indent = None
         j = i
         while j < len(lines) and (not lines[j].strip() or indent_of(lines[j]) > key_column):
             if lines[j].strip():
                 body_end = j + 1
+                if body_indent is None:
+                    body_indent = indent_of(lines[j])
             j += 1
         if body_end > i:
-            out.append(" " * (key_column + 2) + "<redacted>")
+            # Same indentation as the original body, so an explicit
+            # indentation indicator in the header (|4) stays valid.
+            out.append(" " * body_indent + "<redacted>")
             i = body_end
     return "\n".join(out)
 

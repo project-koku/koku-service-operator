@@ -219,6 +219,9 @@ db:
 env: DATABASE_PASSWORD=env-secret
 YAML
 printf '%s\n' '{"access_token": "json-esc\"aped-secret", "user": "keep-json-user"}' >"${RED}/values.json"
+printf '%s\n' '{"password":987654321,"user":"keep-json-user"}' >"${RED}/number.json"
+printf '%s\n' '{"secret_key": true, "client_secret":null}' >"${RED}/literals.json"
+printf 'top:\n  db_password: |4\n      indented-secret\n  user: keep\n' >"${RED}/explicit-indent.yaml"
 printf '%s\n' 'msg="{\"refresh_token\":\"embedded-secret\"}" done' >"${RED}/embedded.log"
 python3 "${SCRIPTS}/gather_cost_redact" "${RED}" >/dev/null
 for secret in yaml-double-secret "yaml-sin''gle-secret" block-secret-line folded-secret env-secret json-esc aped-secret embedded-secret; do
@@ -226,6 +229,10 @@ for secret in yaml-double-secret "yaml-sin''gle-secret" block-secret-line folded
 done
 assert "block scalar sibling key kept" grep -qx "  user: keep-this-user" "${RED}/values.yaml"
 assert "redacted JSON stays valid" python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['user']=='keep-json-user'" "${RED}/values.json"
+assert "numeric JSON value redacted, JSON stays valid" python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d=={'password':'<redacted>','user':'keep-json-user'}, d" "${RED}/number.json"
+assert "boolean and null JSON values redacted, JSON stays valid" python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d=={'secret_key':'<redacted>','client_secret':'<redacted>'}, d" "${RED}/literals.json"
+refute "explicitly indented block secret redacted" grep -qF indented-secret "${RED}/explicit-indent.yaml"
+assert "explicit indentation indicator kept valid" test "$(cat "${RED}/explicit-indent.yaml")" = "$(printf 'top:\n  db_password: |4\n      <redacted>\n  user: keep')"
 assert "embedded JSON tail kept" grep -qF '\"}" done' "${RED}/embedded.log"
 
 if [[ "${fail}" -ne 0 ]]; then
