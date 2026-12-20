@@ -129,6 +129,7 @@ test-scripts: yq ## Run no-cluster script tests (pre-prod demos, deploy-test-ope
 	./scripts/deploy-rhbk_test.sh
 	./scripts/deploy-s4-test_test.sh
 	./scripts/perf-testing_test.sh
+	./scripts/must-gather_test.sh
 
 # Statement coverage across internal/controller + internal/resources (coverpkg),
 # not make test's per-package cover.out. Override: make coverage-gate COVERAGE_MIN=84.0

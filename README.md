@@ -42,6 +42,7 @@ If you use the profile defaults, no action is required.
 | [docs/design/design-vs-jira.md](docs/design/design-vs-jira.md) | Design decisions and Kubernetes best-practice analysis |
 | [docs/design/identity-and-rbac.md](docs/design/identity-and-rbac.md) | Identity and RBAC: Keycloak, Envoy, Koku and rbac-mini flows, CR fields and default access |
 | [docs/design/report-upload.md](docs/design/report-upload.md) | Report upload: CMMO → Envoy → Koku API → object storage → OCP worker, CR fields, `IngressReady`, troubleshooting |
+| [must-gather/README.md](must-gather/README.md) | Must-gather image: `oc adm must-gather` usage, what is collected and redacted, lab build |
 | [docs/jira/](docs/jira/) | JIRA ticket source (COST-7678–7700) |
 
 ## Quick start

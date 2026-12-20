@@ -1,0 +1,47 @@
+#!/bin/bash
+# Every CostManagementServiceConfig: the CR, its namespace (workloads, pod
+# logs, events, ConfigMaps, Routes, NetworkPolicies) and Masu's status report.
+# shellcheck source=gather_cost_common
+source "$(dirname "$(readlink -f "$0")")/gather_cost_common"
+
+if ! resource_exists "${CMSC_RESOURCE}"; then
+  log "CRD ${CMSC_RESOURCE} not installed"
+  exit 0
+fi
+
+crs="$("${OC}" get "${CMSC_RESOURCE}" -A \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' 2>>"${DEBUG_LOG}")"
+if [[ -z "${crs}" ]]; then
+  log "no CostManagementServiceConfig found"
+  exit 0
+fi
+
+inspected=" "
+while read -r ns name; do
+  [[ -n "${ns}" ]] || continue
+  log "CostManagementServiceConfig ${ns}/${name}"
+  if [[ "${inspected}" != *" ${ns} "* ]]; then
+    inspect "ns/${ns}"
+    inspected+="${ns} "
+  fi
+  inspect -n "${ns}" "${CMSC_RESOURCE}/${name}"
+
+  dir="${BASE_COLLECTION_PATH}/cost-management/${ns}/${name}"
+  mkdir -p "${dir}"
+  "${OC}" get "${CMSC_RESOURCE}" "${name}" -n "${ns}" \
+    -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}): {.message}{"\n"}{end}' \
+    >"${dir}/conditions.txt" 2>>"${DEBUG_LOG}" || log "conditions not available for ${ns}/${name}"
+
+  # Masu status: Celery workers and connection counts per database. It is the
+  # one Masu endpoint that needs no identity; no data leaves the database.
+  masu="$("${OC}" get pods -n "${ns}" \
+    -l "app.kubernetes.io/instance=${name},app.kubernetes.io/component=${MASU_COMPONENT}" \
+    --field-selector=status.phase=Running -o name 2>>"${DEBUG_LOG}" | head -n 1)"
+  if [[ -n "${masu}" ]]; then
+    timeout 60 "${OC}" exec -n "${ns}" "${masu}" -- \
+      curl -s -m 50 http://localhost:8000/api/cost-management/v1/status/ \
+      >"${dir}/masu-status.json" 2>>"${DEBUG_LOG}" || log "masu status failed for ${ns}/${name}"
+  else
+    log "no running Masu pod for ${ns}/${name}"
+  fi
+done <<<"${crs}"

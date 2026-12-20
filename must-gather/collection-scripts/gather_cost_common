@@ -1,0 +1,43 @@
+#!/bin/bash
+# Shared settings and helpers for the Cost Management must-gather scripts.
+# Sourced by gather and the gather_cost_* collectors; not run directly.
+# shellcheck disable=SC2034 # the variables are used by the sourcing scripts
+
+BASE_COLLECTION_PATH="${BASE_COLLECTION_PATH:-/must-gather}"
+OC="${OC:-oc}"
+CMSC_RESOURCE="costmanagementserviceconfigs.service.costmanagement.openshift.io"
+CMMO_RESOURCE="costmanagementmetricsconfigs.costmanagement-metrics-cfg.openshift.io"
+OPERATOR_SELECTOR="app.kubernetes.io/name=koku-service-operator"
+MASU_COMPONENT="cost-processor"
+DEBUG_LOG="${BASE_COLLECTION_PATH}/gather-debug.log"
+
+log() {
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"${DEBUG_LOG}"
+}
+
+# Log window requested with oc adm must-gather --since / --since-time.
+# oc validates both values before it starts the gather pod.
+log_collection_args() {
+  if [[ -n "${MUST_GATHER_SINCE_TIME:-}" ]]; then
+    echo "--since-time=${MUST_GATHER_SINCE_TIME}"
+  elif [[ -n "${MUST_GATHER_SINCE:-}" ]]; then
+    echo "--since=${MUST_GATHER_SINCE}"
+  fi
+}
+
+# oc adm inspect into the collection root. Secret values are elided by oc;
+# everything else (logs, ConfigMaps, CR specs) is redacted later by
+# gather_cost_redact. A failure is logged and never stops the gather.
+inspect() {
+  local since
+  since="$(log_collection_args)"
+  # shellcheck disable=SC2086 # since is empty or one flag
+  if ! "${OC}" adm inspect --dest-dir="${BASE_COLLECTION_PATH}" ${since} "$@" >>"${DEBUG_LOG}" 2>&1; then
+    log "inspect failed: $*"
+  fi
+}
+
+# True when the API server serves the given resource (CRD installed).
+resource_exists() {
+  "${OC}" get crd "$1" >/dev/null 2>&1
+}

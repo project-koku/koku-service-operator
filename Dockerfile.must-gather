@@ -1,0 +1,27 @@
+# Cost Management on-prem must-gather image:
+#   oc adm must-gather --image=<this image>
+# Scripts live in must-gather/collection-scripts; see must-gather/README.md.
+# The base provides oc, python3, rsync and the OpenShift gather conventions.
+# Override MUST_GATHER_BASE only for lab builds on clusters without
+# registry.redhat.io credentials (e.g. the release payload must-gather image).
+ARG MUST_GATHER_BASE=registry.redhat.io/openshift4/ose-must-gather-rhel9:v4.20@sha256:197f31e3816494fad9473eb948f01fed8484406348c05d69577af09a38c307ba
+FROM ${MUST_GATHER_BASE}
+
+ARG COST_MUST_GATHER_VERSION=0.0.0-dev
+ENV COST_MUST_GATHER_VERSION=${COST_MUST_GATHER_VERSION}
+
+# gather replaces the base image's cluster-wide entry point; the base
+# gather_* scripts stay unused. Our collectors use the gather_cost_ prefix.
+COPY must-gather/collection-scripts/ /usr/bin/
+COPY LICENSE /licenses/LICENSE
+
+LABEL name="costmanagement/costmanagement-must-gather-rhel9" \
+      com.redhat.component="costmanagement-must-gather-container" \
+      summary="Cost Management on-prem must-gather" \
+      description="Collects diagnostics for the on-prem Cost Management stack deployed by koku-service-operator." \
+      io.k8s.display-name="Cost Management must-gather" \
+      io.k8s.description="Collects diagnostics for the on-prem Cost Management stack deployed by koku-service-operator." \
+      io.openshift.tags="cost-management,must-gather" \
+      version="${COST_MUST_GATHER_VERSION}"
+
+ENTRYPOINT ["/usr/bin/gather"]

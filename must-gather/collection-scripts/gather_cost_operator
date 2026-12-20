@@ -1,0 +1,22 @@
+#!/bin/bash
+# The koku-service-operator controller: deployment, pods and their logs,
+# wherever it runs (OLM namespace or a manual install).
+# shellcheck source=gather_cost_common
+source "$(dirname "$(readlink -f "$0")")/gather_cost_common"
+
+deployments="$("${OC}" get deployment -A -l "${OPERATOR_SELECTOR}" \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' 2>>"${DEBUG_LOG}")"
+if [[ -z "${deployments}" ]]; then
+  log "no operator deployment with label ${OPERATOR_SELECTOR}"
+  exit 0
+fi
+
+while read -r ns name; do
+  [[ -n "${ns}" ]] || continue
+  log "operator deployment ${ns}/${name}"
+  inspect -n "${ns}" "deployment/${name}"
+  pods="$("${OC}" get pods -n "${ns}" -l "${OPERATOR_SELECTOR}" -o name 2>>"${DEBUG_LOG}")"
+  for pod in ${pods}; do
+    inspect -n "${ns}" "${pod}"
+  done
+done <<<"${deployments}"

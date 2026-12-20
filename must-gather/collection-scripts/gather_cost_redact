@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Redact credential-shaped strings in every text file under a directory.
+
+oc adm inspect elides Secret values, but pod logs, ConfigMaps, CR specs and
+status payloads are copied verbatim. The patterns match redact_filter in
+scripts/ci/e2e.sh, plus prefixed key names. Binary files are left alone. Exit status is non-zero if
+any file could not be processed, so the caller can withhold the output.
+"""
+import os
+import re
+import sys
+
+KEYS = (
+    r"password|passwd|client_secret|secret_key|access_key|access-key|"
+    r"secret-key|access_token|refresh_token"
+)
+PATTERNS = (
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "<redacted-jwt>"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "<redacted-aws-access-key>"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+"), r"\1<redacted-token>"),
+    (re.compile(r"(://[^:/?#\s]+):([^@/?#\s]+)@"), r"\1:<redacted>@"),
+    # \w* also catches prefixed names such as DATABASE_PASSWORD or db_password.
+    (re.compile(r"(?i)\b(\w*(?:" + KEYS + r"))\b(\s*[=:]\s*)([^\s&\"'<>]+)"), r"\1\2<redacted>"),
+    (re.compile(r'(?i)("\w*(?:' + KEYS + r')"\s*:\s*")[^"]*(")'), r"\1<redacted>\2"),
+)
+
+
+def redact(text):
+    for pattern, replacement in PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def redact_file(path):
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if b"\0" in raw:
+        return False
+    encoding = "utf-8"
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError:
+        encoding = "latin-1"
+        text = raw.decode(encoding)
+    cleaned = redact(text)
+    if cleaned == text:
+        return False
+    with open(path, "w", encoding=encoding) as handle:
+        handle.write(cleaned)
+    return True
+
+
+def main(root):
+    changed = failed = 0
+    for directory, _, files in os.walk(root):
+        for name in files:
+            path = os.path.join(directory, name)
+            if os.path.islink(path):
+                continue
+            try:
+                changed += redact_file(path)
+            except OSError as err:
+                failed += 1
+                print(f"redaction failed: {path}: {err}", file=sys.stderr)
+    print(f"redacted {changed} file(s), {failed} failure(s)")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: gather_cost_redact <directory>")
+    sys.exit(main(sys.argv[1]))
