@@ -38,6 +38,8 @@ Collectors write to a staging directory under `$TMPDIR` (default `/tmp`),
 not to `/must-gather`. `oc adm must-gather` copies `/must-gather` even when it
 kills the gather (volume watchdog, `--timeout`), so data reaches it only after
 redaction. A killed gather leaves just `version` and `gather-progress.log`.
+If moving a redacted entry into `/must-gather` fails, `gather-progress.log`
+says `publication incomplete` and names the entries that are missing.
 
 ## What is not collected
 
@@ -47,8 +49,10 @@ redaction. A killed gather leaves just `version` and `gather-progress.log`.
   AWS access keys, credentials in URLs, and values of keys such as
   `password`, `client_secret` or `access_key` (also prefixed, such as
   `DATABASE_PASSWORD`), whether unquoted, quoted, escaped JSON, JSON inside
-  a string, or a YAML block scalar. If that pass fails, nothing is published
-  except `version` and `gather-progress.log`.
+  a string, or a YAML block scalar. JSON documents are parsed and redacted
+  structurally, including nested objects and arrays under a credential key,
+  so they stay valid JSON. If that pass fails, nothing is published except
+  `version` and `gather-progress.log`.
 - **Database content.** No dumps, no queries against tenant data. The
   database is external (BYOI), so its server logs are not collected either.
 - **External infrastructure** (PostgreSQL, Valkey, object storage, Keycloak)

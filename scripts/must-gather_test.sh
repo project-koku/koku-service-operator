@@ -202,7 +202,25 @@ CMSC_CRD_MISSING=1 run_gather "${SCRIPTS}" "${OUT3}" || status=$?
 assert "gather exits 0 without CRDs" test "${status}" -eq 0
 assert "missing CMSC CRD logged" grep -q "${CMSC} not installed" "${OUT3}/gather-debug.log"
 
-# --- redaction of serialized values --------------------------------------------
+# --- publication failure is reported, not hidden --------------------------------
+# A file named like a collected directory makes that move fail.
+OUT4="${TMP}/out-publish-fail"
+mkdir -p "${OUT4}"
+: >"${OUT4}/operator"
+status=0
+run_gather "${SCRIPTS}" "${OUT4}" || status=$?
+assert "gather exits 0 when a move fails" test "${status}" -eq 0
+assert "incomplete publication recorded" grep -q "publication incomplete; not published: operator$" "${OUT4}/gather-progress.log"
+refute "no success claimed" grep -q "redacted output published" "${OUT4}/gather-progress.log"
+assert "other output still published" test -s "${OUT4}/cluster/olm.txt"
+
+# --- redaction keeps JSON and YAML valid ---------------------------------------
+# Every fixture is parsed before and after redaction (yq for YAML).
+YQ="${YQ:-yq}"
+if ! command -v "${YQ}" >/dev/null 2>&1; then
+  echo "FAIL: yq is required (set YQ=/path/to/yq or run make test-scripts)" >&2
+  exit 1
+fi
 RED="${TMP}/redact"
 mkdir -p "${RED}"
 cat >"${RED}/values.yaml" <<'YAML'
@@ -214,25 +232,48 @@ db:
     block-secret-line-2
 
   user: keep-this-user
-- secret_key: >-
-    folded-secret
+  "access_token": |
+    quoted-key-block-secret
+  db_password: |4
+        explicit-indent-secret
+items:
+  - secret_key: >-
+      folded-secret
+  - name: keep-item
 env: DATABASE_PASSWORD=env-secret
 YAML
-printf '%s\n' '{"access_token": "json-esc\"aped-secret", "user": "keep-json-user"}' >"${RED}/values.json"
-printf '%s\n' '{"password":987654321,"user":"keep-json-user"}' >"${RED}/number.json"
-printf '%s\n' '{"secret_key": true, "client_secret":null}' >"${RED}/literals.json"
-printf 'top:\n  db_password: |4\n      indented-secret\n  user: keep\n' >"${RED}/explicit-indent.yaml"
+cat >"${RED}/values.json" <<'JSON'
+{
+  "access_token": "json-esc\"aped-secret",
+  "password": {"value": "nested-object-secret"},
+  "client_secret": ["array-secret", 12345678],
+  "items": [{"secret_key": 98765432, "name": "keep-item"}],
+  "passwd": null,
+  "refresh_token": true,
+  "url": "https://user:url-secret@host/path",
+  "user": "keep-json-user"
+}
+JSON
+printf '%s\n' '{"password":987654321,"user":"keep-json-user"}' >"${RED}/compact.json"
 printf '%s\n' 'msg="{\"refresh_token\":\"embedded-secret\"}" done' >"${RED}/embedded.log"
+assert "YAML fixture is valid YAML" "${YQ}" -e '.' "${RED}/values.yaml" >/dev/null
 python3 "${SCRIPTS}/gather_cost_redact" "${RED}" >/dev/null
-for secret in yaml-double-secret "yaml-sin''gle-secret" block-secret-line folded-secret env-secret json-esc aped-secret embedded-secret; do
-  refute "serialized secret '${secret}' redacted" grep -rqF -- "${secret}" "${RED}"
+for secret in yaml-double-secret "yaml-sin''gle-secret" block-secret-line quoted-key-block-secret \
+  explicit-indent-secret folded-secret env-secret json-esc aped-secret nested-object-secret \
+  array-secret 12345678 98765432 987654321 url-secret embedded-secret; do
+  refute "secret '${secret}' redacted" grep -rqF -- "${secret}" "${RED}"
 done
-assert "block scalar sibling key kept" grep -qx "  user: keep-this-user" "${RED}/values.yaml"
-assert "redacted JSON stays valid" python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['user']=='keep-json-user'" "${RED}/values.json"
-assert "numeric JSON value redacted, JSON stays valid" python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d=={'password':'<redacted>','user':'keep-json-user'}, d" "${RED}/number.json"
-assert "boolean and null JSON values redacted, JSON stays valid" python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d=={'secret_key':'<redacted>','client_secret':'<redacted>'}, d" "${RED}/literals.json"
-refute "explicitly indented block secret redacted" grep -qF indented-secret "${RED}/explicit-indent.yaml"
-assert "explicit indentation indicator kept valid" test "$(cat "${RED}/explicit-indent.yaml")" = "$(printf 'top:\n  db_password: |4\n      <redacted>\n  user: keep')"
+assert "redacted YAML parses" "${YQ}" -e '.' "${RED}/values.yaml" >/dev/null
+assert "YAML siblings kept" test "$("${YQ}" '.db.user + " " + .items[1].name' "${RED}/values.yaml")" = "keep-this-user keep-item"
+assert "YAML block values redacted" test "$("${YQ}" -o=json -I=0 '[.db.client_secret, .db.access_token, .db.db_password, .items[0].secret_key]' "${RED}/values.yaml")" = '["<redacted>\n","<redacted>\n","<redacted>\n","<redacted>"]'
+assert "redacted JSON parses with siblings kept" python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['user'] == 'keep-json-user' and d['items'][0]['name'] == 'keep-item', d
+assert d['password'] == {'value': '<redacted>'} and d['client_secret'] == ['<redacted>', '<redacted>'], d
+assert d['passwd'] == d['refresh_token'] == d['items'][0]['secret_key'] == '<redacted>', d
+" "${RED}/values.json"
+assert "compact JSON parses" python3 -c "import json,sys; assert json.load(open(sys.argv[1]))=={'password':'<redacted>','user':'keep-json-user'}" "${RED}/compact.json"
 assert "embedded JSON tail kept" grep -qF '\"}" done' "${RED}/embedded.log"
 
 if [[ "${fail}" -ne 0 ]]; then

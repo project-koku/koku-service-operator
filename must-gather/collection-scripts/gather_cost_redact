@@ -5,10 +5,13 @@ oc adm inspect elides Secret values, but pod logs, ConfigMaps, CR specs and
 status payloads are copied verbatim. Covers JWTs, bearer tokens, AWS access
 keys, credentials in URLs, and the values of credential keys (also prefixed,
 such as DATABASE_PASSWORD) whether unquoted, single- or double-quoted, JSON
-with escapes, JSON embedded in a string, or a YAML block scalar. Binary
+with escapes, JSON embedded in a string, or a YAML block scalar. JSON
+documents are parsed and redacted structurally (also nested objects and
+arrays under a credential key), so they stay valid JSON. Binary
 files are left alone. Exit status is non-zero if any file could not be
 processed, so the caller can withhold the output.
 """
+import json
 import os
 import re
 import sys
@@ -22,7 +25,7 @@ KEY = r"\b\w*(?:" + KEYS + r")\b"
 
 # key: | or key: >- followed by more-indented lines (YAML block scalar).
 BLOCK_KEY = re.compile(
-    r"^(?P<prefix>[ \t]*(?:-[ \t]+)?)[\"']?" + KEY + r"[\"']?[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*(?:#.*)?$",
+    r"^(?P<prefix>[ \t]*(?:-[ \t]+)?)[\"']?" + KEY + r"[\"']?[ \t]*:[ \t]*[|>][-+]?(?P<indent>[1-9])?[-+]?[ \t]*(?:#.*)?$",
     re.IGNORECASE,
 )
 
@@ -46,9 +49,12 @@ KEY_PATTERNS = (
     (re.compile(r"(?i)(" + KEY + r"[\"']?\s*[=:]\s*')((?:''|[^'\n])*)(')"), r"\1<redacted>\3"),
     # Unquoted JSON value (number, true, false, null): "password": 123,
     # Becomes a JSON string; the delimiter after the value is kept.
-    (re.compile(r'(?i)("\w*(?:' + KEYS + r')"\s*:\s*)([^\s",}\]]+)'), r'\1"<redacted>"'),
-    # Unquoted value; not a quote (handled above) or a block scalar marker.
-    (re.compile(r"(?i)(" + KEY + r"[\"']?)(\s*[=:]\s*)([^\s&\"'<>|][^\s&\"'<>]*)"), r"\1\2<redacted>"),
+    # Objects, arrays and block scalar headers (|, >) are left alone.
+    (re.compile(r'(?i)("\w*(?:' + KEYS + r')"\s*:\s*)(-?\d[\w.+-]*|true|false|null)(?=\s*(?:[,}\]]|$))'),
+     r'\1"<redacted>"'),
+    # Unquoted value.
+    # Not a quote (handled above), a block scalar header or a flow collection.
+    (re.compile(r"(?i)(" + KEY + r"[\"']?)(\s*[=:]\s*)([^\s&\"'<>|{\[][^\s&\"'<>]*)"), r"\1\2<redacted>"),
 )
 
 
@@ -79,8 +85,10 @@ def redact_blocks(text):
                     body_indent = indent_of(lines[j])
             j += 1
         if body_end > i:
-            # Same indentation as the original body, so an explicit
-            # indentation indicator in the header (|4) stays valid.
+            # An explicit indentation indicator (|4) fixes the content column
+            # at key column + indicator; otherwise keep the body's indentation.
+            if match.group("indent"):
+                body_indent = key_column + int(match.group("indent"))
             out.append(" " * body_indent + "<redacted>")
             i = body_end
     return "\n".join(out)
@@ -101,6 +109,40 @@ def redact(text):
     return "\n".join(redact_key_values(line) for line in text.split("\n"))
 
 
+# Whole-key match for structured (parsed JSON) redaction, e.g. redis-password.
+KEY_NAME = re.compile(r"[\w.-]*(?:" + KEYS + r")", re.IGNORECASE)
+
+
+def redact_json(value, sensitive=False):
+    """Redact a parsed JSON document. Every scalar under a credential key
+    becomes "<redacted>"; other strings go through the text patterns."""
+    if isinstance(value, dict):
+        return {key: redact_json(item, sensitive or bool(KEY_NAME.fullmatch(key))) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_json(item, sensitive) for item in value]
+    if sensitive:
+        return "<redacted>"
+    if isinstance(value, str):
+        return redact(value)
+    return value
+
+
+def redact_document(text):
+    """Structured redaction for JSON documents (always valid JSON out);
+    text patterns for everything else."""
+    stripped = text.strip()
+    if stripped[:1] in ("{", "["):
+        try:
+            document = json.loads(stripped)
+        except ValueError:
+            pass
+        else:
+            indent = 2 if "\n" in stripped else None
+            trailing = "\n" if text.endswith("\n") else ""
+            return json.dumps(redact_json(document), indent=indent, ensure_ascii=False) + trailing
+    return redact(text)
+
+
 def redact_file(path):
     with open(path, "rb") as handle:
         raw = handle.read()
@@ -112,7 +154,7 @@ def redact_file(path):
     except UnicodeDecodeError:
         encoding = "latin-1"
         text = raw.decode(encoding)
-    cleaned = redact(text)
+    cleaned = redact_document(text)
     if cleaned == text:
         return False
     with open(path, "w", encoding=encoding) as handle:

@@ -48,9 +48,16 @@ fi
 
 find "${COLLECTION_PATH}" -empty -delete
 shopt -s dotglob nullglob
+unpublished=()
 for entry in "${COLLECTION_PATH}"/*; do
-  mv "${entry}" "${OUTPUT_PATH}/"
+  if ! mv "${entry}" "${OUTPUT_PATH}/" 2>>"${PROGRESS_LOG}"; then
+    unpublished+=("${entry##*/}")
+  fi
 done
-progress "redacted output published in $(($(date +%s) - start))s"
+if [[ ${#unpublished[@]} -gt 0 ]]; then
+  progress "publication incomplete; not published: ${unpublished[*]}"
+else
+  progress "redacted output published in $(($(date +%s) - start))s"
+fi
 sync
 exit 0
