@@ -765,7 +765,9 @@ def wait_for_source_provider_linked(
     ``GET /sources/{id}`` reports ``paused=False`` whatever was PATCHed.
 
     Uses the Sources API, so it works without access to the database pod.
-    Returns True once linked, False on timeout.
+    Returns True once linked, False on timeout. A failed poll (request error,
+    bad JSON, or a pod session's curl hitting its own subprocess timeout) is
+    retried until the deadline.
     """
     url = f"{koku_api_url.rstrip('/')}/sources/{source_id}/"
     deadline = time.monotonic() + timeout
@@ -774,7 +776,7 @@ def wait_for_source_provider_linked(
             response = session.get(url, timeout=30)
             if response.status_code == 200 and response.json().get("provider_linked") is True:
                 return True
-        except (requests.RequestException, ValueError):
+        except (requests.RequestException, ValueError, subprocess.TimeoutExpired):
             pass
         if time.monotonic() >= deadline:
             return False

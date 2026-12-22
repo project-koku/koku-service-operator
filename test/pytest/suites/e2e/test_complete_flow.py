@@ -293,6 +293,9 @@ def generate_simple_ocp_data(cluster_id: str) -> dict:
 @pytest.mark.e2e
 @pytest.mark.integration
 @pytest.mark.slow
+# The class-scoped registered_source fixture (source create plus up to 300s for
+# the provider) runs inside test_01's budget; keep it above the 300s default.
+@pytest.mark.timeout(600)
 class TestCompleteDataFlow:
     """
     End-to-end test of the complete data flow.
@@ -602,53 +605,56 @@ class TestCompleteDataFlow:
                 },
             )
 
-        # On-prem Koku creates the provider asynchronously (koku#6285). Uploads
-        # before it exists get 409 "No ready source", and the teardown DELETE
-        # waits behind the creation.
-        print("  ⏳ Waiting for Koku to link a provider to the source...")
-        if not wait_for_source_provider_linked(e2e_pod_session, koku_api_url, source_id):
-            pytest.fail(f"Koku did not link a provider to source {source_id} within 300s")
-        print("     ✅ Provider linked")
+        # Register cleanup before the readiness wait: a failed wait must still
+        # delete the source, or Koku can link a provider after the job failed.
+        try:
+            # On-prem Koku creates the provider asynchronously (koku#6285). Uploads
+            # before it exists get 409 "No ready source", and the teardown DELETE
+            # waits behind the creation.
+            print("  ⏳ Waiting for Koku to link a provider to the source...")
+            if not wait_for_source_provider_linked(e2e_pod_session, koku_api_url, source_id):
+                pytest.fail(f"Koku did not link a provider to source {source_id} within 300s")
+            print("     ✅ Provider linked")
 
-        yield {
-            "source_id": source_id,
-            "source_name": source_name,
-            "cluster_id": e2e_cluster_id,
-            "org_id": org_id,
-            "koku_api_url": koku_api_url,
-            "e2e_pod_session": e2e_pod_session,
-            "db_pod": db_pod,
-            "s3_config_dict": s3_config_dict,
-        }
-        
-        # Post-test cleanup (only if enabled)
-        if cleanup_after:
-            print("\n" + "=" * 60)
-            print("POST-TEST CLEANUP")
-            print("=" * 60)
+            yield {
+                "source_id": source_id,
+                "source_name": source_name,
+                "cluster_id": e2e_cluster_id,
+                "org_id": org_id,
+                "koku_api_url": koku_api_url,
+                "e2e_pod_session": e2e_pod_session,
+                "db_pod": db_pod,
+                "s3_config_dict": s3_config_dict,
+            }
+        finally:
+            # Post-test cleanup (only if enabled)
+            if cleanup_after:
+                print("\n" + "=" * 60)
+                print("POST-TEST CLEANUP")
+                print("=" * 60)
             
-            # Delete the source via Koku API
-            print("  🗑️  Deleting test source...")
-            e2e_pod_session.delete(f"{koku_api_url}/sources/{source_id}")
-            print(f"     ✅ Deleted source {source_id}")
+                # Delete the source via Koku API
+                print("  🗑️  Deleting test source...")
+                e2e_pod_session.delete(f"{koku_api_url}/sources/{source_id}")
+                print(f"     ✅ Deleted source {source_id}")
             
-            # Full cleanup
-            if db_pod:
-                full_cleanup(
-                    namespace=cluster_config.namespace,
-                    db_pod=db_pod,
-                    org_id=org_id,
-                    s3_config=s3_config_dict,
-                    cluster_id=e2e_cluster_id,  # Only clean this test's cluster
-                    restart_services=False,  # Don't restart services after tests
-                    verbose=True,
-                )
-        else:
-            print("\n" + "=" * 60)
-            print("POST-TEST CLEANUP SKIPPED (E2E_CLEANUP_AFTER=false)")
-            print("=" * 60)
-            print(f"  Data preserved for cluster: {e2e_cluster_id}")
-            print(f"  Source ID: {source_id}")
+                # Full cleanup
+                if db_pod:
+                    full_cleanup(
+                        namespace=cluster_config.namespace,
+                        db_pod=db_pod,
+                        org_id=org_id,
+                        s3_config=s3_config_dict,
+                        cluster_id=e2e_cluster_id,  # Only clean this test's cluster
+                        restart_services=False,  # Don't restart services after tests
+                        verbose=True,
+                    )
+            else:
+                print("\n" + "=" * 60)
+                print("POST-TEST CLEANUP SKIPPED (E2E_CLEANUP_AFTER=false)")
+                print("=" * 60)
+                print(f"  Data preserved for cluster: {e2e_cluster_id}")
+                print(f"  Source ID: {source_id}")
 
     # =========================================================================
     # Test Steps - Ordered to validate the complete pipeline

@@ -12,7 +12,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 import rbac_keycloak_users as kc
+
+pytestmark = pytest.mark.unit
 
 BASE = "https://keycloak.example.test"
 REALM = "kubernetes"

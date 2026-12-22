@@ -804,6 +804,9 @@ class TestSourceStatus:
 class TestSourcesPauseResume:
     """External API tests for source pause/resume via gateway (FLPATH-3486)."""
 
+    # Create, up to 300s for the provider, pause/resume and the cleanup DELETE
+    # must fit; keep the budget above the 300s default.
+    @pytest.mark.timeout(600)
     def test_pause_and_resume_source(
         self, gateway_url: str, authenticated_session: requests.Session
     ):
