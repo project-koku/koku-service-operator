@@ -123,6 +123,18 @@ Environment Variables:
                          {name}-masu-admin-token resolves (COST-8059).
     KEYCLOAK_SECRET_NS   Namespace containing Keycloak secret (default: keycloak)
     NISE_VERSION         NISE version to use
+    REALM_ADMIN_USERNAME Realm org admin that grants the IQE roles (default: admin)
+    REALM_ADMIN_PASSWORD Its password (default: Secret {name}-realm-admin, else
+                         "admin", the deploy-rhbk.sh default)
+    IQE_GROUP_NAME       RBAC group that gets Cost, Sources and RBAC
+                         administrator (default: IQE test administrators)
+
+Prerequisites:
+    The Keycloak principal sync must have completed, so the realm admin is an
+    rbac-mini principal: enable spec.rbac.keycloakSync and run one sync, e.g.
+      kubectl create job --from=cronjob/{name}-rbac-keycloak-sync {name}-sync-now
+    The Prow stack step (scripts/ci/e2e.sh) does this. Without it the IQE role
+    grant fails with 403 and the script aborts before starting IQE.
 
 Examples:
     # Quick smoke tests for PR validation (~17 min)
