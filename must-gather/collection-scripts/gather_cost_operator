@@ -1,0 +1,44 @@
+#!/bin/bash
+# The koku-service-operator controller: deployment, pods and their logs,
+# wherever it runs (OLM namespace or a manual install). oc adm inspect
+# collects pod logs only for whole namespaces, so the logs are fetched here
+# into operator/<namespace>/<pod>/<container>/{current,previous}.log.
+# shellcheck source=gather_cost_common
+source "$(dirname "$(readlink -f "$0")")/gather_cost_common"
+
+# oc logs with the --since / --since-time window of oc adm must-gather.
+container_logs() {
+  local ns="$1" pod="$2" container="$3"
+  shift 3
+  local since
+  since="$(log_collection_args)"
+  # shellcheck disable=SC2086 # since is empty or one flag
+  "${OC}" logs -n "${ns}" "${pod}" -c "${container}" ${since} "$@" 2>>"${DEBUG_LOG}"
+}
+
+deployments="$("${OC}" get deployment -A -l "${OPERATOR_SELECTOR}" \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' 2>>"${DEBUG_LOG}")"
+if [[ -z "${deployments}" ]]; then
+  log "no operator deployment with label ${OPERATOR_SELECTOR}"
+  exit 0
+fi
+
+while read -r ns name; do
+  [[ -n "${ns}" ]] || continue
+  log "operator deployment ${ns}/${name}"
+  inspect -n "${ns}" "deployment/${name}"
+  pods="$("${OC}" get pods -n "${ns}" -l "${OPERATOR_SELECTOR}" -o name 2>>"${DEBUG_LOG}")"
+  for pod in ${pods}; do
+    inspect -n "${ns}" "${pod}"
+    containers="$("${OC}" get -n "${ns}" "${pod}" -o jsonpath='{.spec.containers[*].name}' 2>>"${DEBUG_LOG}")"
+    for container in ${containers}; do
+      dir="${COLLECTION_PATH}/operator/${ns}/${pod#pod/}/${container}"
+      mkdir -p "${dir}"
+      container_logs "${ns}" "${pod}" "${container}" >"${dir}/current.log" ||
+        log "logs failed: ${ns}/${pod} ${container}"
+      # Fails when the container never restarted; that is not an error.
+      container_logs "${ns}" "${pod}" "${container}" --previous >"${dir}/previous.log" ||
+        log "no previous logs: ${ns}/${pod} ${container}"
+    done
+  done
+done <<<"${deployments}"

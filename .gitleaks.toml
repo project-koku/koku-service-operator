@@ -31,6 +31,9 @@ regexes = [
   # the credential-hygiene assertions (safe_curl moves real credentials out
   # of argv); the curl-auth-header rule matches the literal test header.
   '''super-secret-token''',
+  # must-gather_test.sh fixture: an unsigned, made-up JWT ({"sub":"test-user"})
+  # that the redaction assertions must see replaced by <redacted-jwt>.
+  '''eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ0ZXN0LXVzZXIifQ\.c2lnbmF0dXJlLXZhbHVlLXg''',
 ]
 
 # Recorded registry API responses live in scripts/testdata/registry/ (see the

@@ -1,0 +1,63 @@
+#!/bin/bash
+# Entry point for: oc adm must-gather --image=<Cost Management must-gather image>
+# Collects the on-prem Cost Management stack deployed by koku-service-operator.
+#
+# Collectors write to a staging directory outside the exported path. oc copies
+# the exported path even when it kills the gather (volume watchdog, timeout),
+# so only redacted output is ever moved there. Every collector is best effort
+# and the gather always exits 0 so oc copies what was published.
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+OUTPUT_PATH="${BASE_COLLECTION_PATH:-/must-gather}"
+mkdir -p "${OUTPUT_PATH}"
+PROGRESS_LOG="${OUTPUT_PATH}/gather-progress.log"
+
+progress() {
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"${PROGRESS_LOG}"
+}
+
+{
+  echo "cost-management/must-gather"
+  echo "${COST_MUST_GATHER_VERSION:-0.0.0-unknown}"
+} >"${OUTPUT_PATH}/version"
+
+COLLECTION_PATH="$(mktemp -d "${TMPDIR:-/tmp}/cost-must-gather.XXXXXX")" || {
+  progress "cannot create a staging directory; nothing collected"
+  exit 0
+}
+export COLLECTION_PATH
+trap 'rm -rf "${COLLECTION_PATH}"' EXIT
+# shellcheck source=gather_cost_common
+source "${SCRIPT_DIR}/gather_cost_common"
+
+start=$(date +%s)
+progress "collection started"
+log "collection started"
+
+pids=()
+for collector in gather_cost_cluster gather_cost_operator gather_cost_service gather_cost_metrics; do
+  "${SCRIPT_DIR}/${collector}" &
+  pids+=($!)
+done
+wait "${pids[@]}"
+progress "collectors finished in $(($(date +%s) - start))s"
+
+if ! "${SCRIPT_DIR}/gather_cost_redact" "${COLLECTION_PATH}" >>"${DEBUG_LOG}" 2>&1; then
+  progress "redaction failed; nothing published"
+  exit 0
+fi
+
+find "${COLLECTION_PATH}" -empty -delete
+shopt -s dotglob nullglob
+unpublished=()
+for entry in "${COLLECTION_PATH}"/*; do
+  if ! mv "${entry}" "${OUTPUT_PATH}/" 2>>"${PROGRESS_LOG}"; then
+    unpublished+=("${entry##*/}")
+  fi
+done
+if [[ ${#unpublished[@]} -gt 0 ]]; then
+  progress "publication incomplete; not published: ${unpublished[*]}"
+else
+  progress "redacted output published in $(($(date +%s) - start))s"
+fi
+sync
+exit 0

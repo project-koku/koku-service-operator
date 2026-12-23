@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Redact credential-shaped strings in every text file under a directory.
+
+oc adm inspect elides Secret values, but pod logs, ConfigMaps, CR specs and
+status payloads are copied verbatim. Covers JWTs, bearer tokens, AWS access
+keys, credentials in URLs, and the values of credential keys (also prefixed,
+such as DATABASE_PASSWORD) whether unquoted, single- or double-quoted, JSON
+with escapes, JSON embedded in a string, or a YAML block scalar. JSON
+documents are parsed and redacted structurally (also nested objects and
+arrays under a credential key), so they stay valid JSON. Binary
+files are left alone. Exit status is non-zero if any file could not be
+processed, so the caller can withhold the output.
+"""
+import json
+import os
+import re
+import sys
+
+KEYS = (
+    r"password|passwd|client_secret|secret_key|access_key|access-key|"
+    r"secret-key|access_token|refresh_token"
+)
+# \w* also catches prefixed names such as DATABASE_PASSWORD or db_password.
+KEY = r"\b\w*(?:" + KEYS + r")\b"
+
+# key: | or key: >- followed by more-indented lines (YAML block scalar).
+BLOCK_KEY = re.compile(
+    r"^(?P<prefix>[ \t]*(?:-[ \t]+)?)[\"']?" + KEY + r"[\"']?[ \t]*:[ \t]*[|>][-+]?(?P<indent>[1-9])?[-+]?[ \t]*(?:#.*)?$",
+    re.IGNORECASE,
+)
+
+# Cheap check for lines that can match a KEY pattern; KEY_PATTERNS run only
+# on those lines (none of them spans a line), which keeps large logs fast.
+KEY_WORD = re.compile(r"(?:" + KEYS + r")", re.IGNORECASE)
+
+PATTERNS = (
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "<redacted-jwt>"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "<redacted-aws-access-key>"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+"), r"\1<redacted-token>"),
+    (re.compile(r"(://[^:/?#\s]+):([^@/?#\s]+)@"), r"\1:<redacted>@"),
+)
+
+KEY_PATTERNS = (
+    # JSON inside a string: \"password\":\"value\"
+    (re.compile(r'(?i)(' + KEY + r'\\"\s*:\s*\\")((?:(?!\\").)*)(\\")'), r"\1<redacted>\3"),
+    # Double-quoted value (JSON, YAML, env): "password": "va\"lue", password="value"
+    (re.compile(r'(?i)(' + KEY + r'["\']?\s*[=:]\s*")((?:\\.|[^"\\\n])*)(")'), r"\1<redacted>\3"),
+    # Single-quoted YAML value: password: 'it''s'
+    (re.compile(r"(?i)(" + KEY + r"[\"']?\s*[=:]\s*')((?:''|[^'\n])*)(')"), r"\1<redacted>\3"),
+    # Unquoted JSON value (number, true, false, null): "password": 123,
+    # Becomes a JSON string; the delimiter after the value is kept.
+    # Objects, arrays and block scalar headers (|, >) are left alone.
+    (re.compile(r'(?i)("\w*(?:' + KEYS + r')"\s*:\s*)(-?\d[\w.+-]*|true|false|null)(?=\s*(?:[,}\]]|$))'),
+     r'\1"<redacted>"'),
+    # Unquoted value.
+    # Not a quote (handled above), a block scalar header or a flow collection.
+    (re.compile(r"(?i)(" + KEY + r"[\"']?)(\s*[=:]\s*)([^\s&\"'<>|{\[][^\s&\"'<>]*)"), r"\1\2<redacted>"),
+)
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def redact_blocks(text):
+    """Replace the body of block scalars under credential keys."""
+    lines = text.split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        match = BLOCK_KEY.match(line)
+        if not match:
+            continue
+        key_column = len(match.group("prefix"))
+        body_end = i
+        body_indent = None
+        j = i
+        while j < len(lines) and (not lines[j].strip() or indent_of(lines[j]) > key_column):
+            if lines[j].strip():
+                body_end = j + 1
+                if body_indent is None:
+                    body_indent = indent_of(lines[j])
+            j += 1
+        if body_end > i:
+            # An explicit indentation indicator (|4) fixes the content column
+            # at key column + indicator; otherwise keep the body's indentation.
+            if match.group("indent"):
+                body_indent = key_column + int(match.group("indent"))
+            out.append(" " * body_indent + "<redacted>")
+            i = body_end
+    return "\n".join(out)
+
+
+def redact_key_values(line):
+    if not KEY_WORD.search(line):
+        return line
+    for pattern, replacement in KEY_PATTERNS:
+        line = pattern.sub(replacement, line)
+    return line
+
+
+def redact(text):
+    text = redact_blocks(text)
+    for pattern, replacement in PATTERNS:
+        text = pattern.sub(replacement, text)
+    return "\n".join(redact_key_values(line) for line in text.split("\n"))
+
+
+# Whole-key match for structured (parsed JSON) redaction, e.g. redis-password.
+KEY_NAME = re.compile(r"[\w.-]*(?:" + KEYS + r")", re.IGNORECASE)
+
+
+def redact_json(value, sensitive=False):
+    """Redact a parsed JSON document. Every scalar under a credential key
+    becomes "<redacted>"; other strings go through the text patterns."""
+    if isinstance(value, dict):
+        return {key: redact_json(item, sensitive or bool(KEY_NAME.fullmatch(key))) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_json(item, sensitive) for item in value]
+    if sensitive:
+        return "<redacted>"
+    if isinstance(value, str):
+        return redact(value)
+    return value
+
+
+def redact_document(text):
+    """Structured redaction for JSON documents (always valid JSON out);
+    text patterns for everything else."""
+    stripped = text.strip()
+    if stripped[:1] in ("{", "["):
+        try:
+            document = json.loads(stripped)
+        except ValueError:
+            pass
+        else:
+            indent = 2 if "\n" in stripped else None
+            trailing = "\n" if text.endswith("\n") else ""
+            return json.dumps(redact_json(document), indent=indent, ensure_ascii=False) + trailing
+    return redact(text)
+
+
+def redact_file(path):
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if b"\0" in raw:
+        return False
+    encoding = "utf-8"
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError:
+        encoding = "latin-1"
+        text = raw.decode(encoding)
+    cleaned = redact_document(text)
+    if cleaned == text:
+        return False
+    with open(path, "w", encoding=encoding) as handle:
+        handle.write(cleaned)
+    return True
+
+
+def main(root):
+    changed = failed = 0
+    for directory, _, files in os.walk(root):
+        for name in files:
+            path = os.path.join(directory, name)
+            if os.path.islink(path):
+                continue
+            try:
+                changed += redact_file(path)
+            except OSError as err:
+                failed += 1
+                print(f"redaction failed: {path}: {err}", file=sys.stderr)
+    print(f"redacted {changed} file(s), {failed} failure(s)")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: gather_cost_redact <directory>")
+    sys.exit(main(sys.argv[1]))
