@@ -225,15 +225,22 @@ export IQE_TEST_RUN=True
 ./scripts/run-iqe-tests.sh --profile smoke
 ```
 
+Prerequisite: the Keycloak principal sync has run, so the realm admin is an rbac-mini principal. In Prow the `stack` step does this (`scripts/ci/e2e.sh`); standalone callers must too (see the [pre-pod harness](#pre-pod-harness)).
+
 #### Prow step (before the script)
 
 The IQE image `quay.io/cloudservices/iqe-tests:cost-management` is **private**. The step mounts `insights-qe-secrets` from the `test-credentials` namespace at `/tmp/secrets/ci` and creates docker-registry secret `iqe-pull-secret` in `cost-onprem`. If those creds are missing, the log warns and the pod typically `ImagePullBackOff`.
 
-Prow’s `export IQE_TEST_RUN=True` is on the CI pod. The env koku honors for masu test-only routes (`/enabled_tags/`) is already on the BYOI sample (`spec.costManagement.masu.env.IQE_TEST_RUN`).
+Prow’s `export IQE_TEST_RUN=True` is on the CI pod. Koku reads its own `IQE_TEST_RUN` in two places, and the BYOI sample sets both:
+
+- `spec.costManagement.masu.env.IQE_TEST_RUN` registers the masu test-only routes (`/enabled_tags/`).
+- `spec.costManagement.api.env.IQE_TEST_RUN` turns on constant-currency report conversion in koku-api, which on-prem is otherwise off. Without it, reports convert with dynamic rates and ignore the static exchange rates that IQE currency tests lock, so tests such as `test_api_ocp_source_raw_advanced_rates` fail on cost totals.
 
 #### Pre-pod harness
 
-[`scripts/run-iqe-tests.sh`](../../scripts/run-iqe-tests.sh) does a long harness before `kubectl apply` of `iqe-cost-tests`. Tenant schema and RBAC bootstrap **hard-fail** here, so there is usually **no** `junit_iqe.xml` yet — do not treat a missing or empty JUnit as “IQE found 0 tests”.
+[`scripts/run-iqe-tests.sh`](../../scripts/run-iqe-tests.sh) does a long harness before `kubectl apply` of `iqe-cost-tests`. The tenant schema, the rbac-mini bootstrap and the IQE role grant **hard-fail** here, so there is usually **no** `junit_iqe.xml` yet — do not treat a missing or empty JUnit as “IQE found 0 tests”.
+
+**Prerequisite (before the script):** rbac-mini knows only the principals the Keycloak sync creates. The `stack` step in [`scripts/ci/e2e.sh`](../../scripts/ci/e2e.sh) enables `spec.rbac.keycloakSync` and runs one sync Job before IQE (`ensure_live_keycloak_sync` and `run_keycloak_sync_once` in [`scripts/lib/demo-preprod.bash`](../../scripts/lib/demo-preprod.bash)). Standalone or Cluster Bot runs must do the same, for example `kubectl create job --from=cronjob/<cr-name>-rbac-keycloak-sync`, once the sync is enabled. Without it, the role grant below fails with 403.
 
 | Step | Why | Fail vs warn |
 |------|------|--------------|
@@ -244,8 +251,9 @@ Prow’s `export IQE_TEST_RUN=True` is on the CI pod. The env koku honors for ma
 | Seed exchange rates via `kubectl exec` to masu **localhost:8000** | Operator Masu NetworkPolicy denies off-pod callers on :8000; currency-filtered tests need rates | **Warn** if this fails |
 | Apply additive NetworkPolicy `{release}-masu-iqe` | Lets the IQE pod reach masu:8000 for `/enabled_tags/` (gated by `IQE_TEST_RUN`) without changing the operator policy | **Hard-fail** (`kubectl apply` under `set -e`) |
 | Pre-provision koku tenant schema `org{org_id}` | IQE session fixtures GET first (data-retention); without the schema that view 503s the whole run | **Hard-fail** |
-| `rbac-mini bootstrap --org --account --users` | Grants Sources administrator to the IQE gateway principals. Verify whether cost-model IQE cases also need a least-privilege Cost Management role; the old Django setup granted Cost Administrator too. | **Hard-fail** |
-| Create pod `iqe-cost-tests` | `ENV_FOR_DYNACONF=cost_onprem`, `--force-default-user cost_onprem_user`, marker `cost_ocp_on_prem`, `-k` from the smoke profile | Image pull / Ready wait (5m) |
+| `rbac-mini bootstrap --org --account --users service-account-<client>` | Lists **only** the IQE service account (`service-account-${KEYCLOAK_CLIENT_ID}`), which joins the operator's reporting group (Sources administrator). Bootstrap stores every listed name as a service account, so listing the realm admin would break its synced user principal. | **Hard-fail** |
+| Grant the IQE roles through the gateway | The realm admin (`REALM_ADMIN_USERNAME`, default `admin`; password from Secret `<cr-name>-realm-admin`, else `admin`) gets a token and creates or reuses the regular group `IQE test administrators` (`IQE_GROUP_NAME`) with Cost Administrator, Sources administrator and RBAC Administrator, then adds the IQE service account and itself. The reporting group is a system group whose roles the RBAC API refuses to change. | **Hard-fail**. 403: the realm admin is not an RBAC principal, so the Keycloak sync did not run |
+| Create pod `iqe-cost-tests` | `ENV_FOR_DYNACONF=cost_onprem`, `ONPREM=True` (the plugin's on-prem switch; without it Masu admin calls send the session JWT and get 401), `--force-default-user cost_onprem_user`, marker `cost_ocp_on_prem`, `-k` from the smoke profile | Image pull / Ready wait (5m) |
 
 `--profile smoke` ([`scripts/lib/iqe-filters.sh`](../../scripts/lib/iqe-filters.sh)):
 
@@ -326,7 +334,7 @@ Prow also collects JUnit from `${ARTIFACT_DIR}/junit*.xml` for the job’s test 
 5. If **install** failed: that step’s `csv-status.txt`, `catalog.log`, `operator.log`. Typical issues: catalog image not serving, CSV install-mode / SCC, substituted operator image not pullable.
 6. If **stack** failed before Ready: that step’s `e2e.sh` dump (`cmsc-conditions.txt`, `cmsc-cost-onprem.json`, `operator.log`) — not install’s `cmsc-status.txt`. Typical issues: RHBK timeouts, missing `issuerURL` (Envoy 401s later), S3/MinIO preflight.
 7. If **pytest** failed: `junit_smoke.xml` / `junit_e2e.xml` and HTML if present. Reproduce with [clusterbot-operator-pytest.md](../development/clusterbot-operator-pytest.md) using the same `NAMESPACE` / `CR_NAME` / `--no-ui` flags.
-8. If **iqe** failed: `junit_iqe.xml` first. `ImagePullBackOff` → `insights-qe-secrets` / `iqe-pull-secret`. Little or no JUnit → the [pre-pod harness](#pre-pod-harness) failed (tenant schema and RBAC bootstrap hard-fail; image pull never started tests). Do not treat that as “IQE found 0 tests”.
+8. If **iqe** failed: `junit_iqe.xml` first. `ImagePullBackOff` → `insights-qe-secrets` / `iqe-pull-secret`. Little or no JUnit → the [pre-pod harness](#pre-pod-harness) failed (tenant schema, rbac-mini bootstrap and the IQE role grant hard-fail; a 403 on the grant means the Keycloak sync did not run; image pull never started tests). Do not treat that as “IQE found 0 tests”.
 9. Remember: hosts, URLs, tokens, and RFC1918 addresses in logs are **redacted**. You will see `[internal-host redacted]` / `[URL redacted]` rather than the Hive API URL.
 
 ---
