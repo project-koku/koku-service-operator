@@ -159,6 +159,12 @@ def ensure_realm_user_with_password(
             f"{pr.status_code} {pr.text[:300]}"
         )
 
+    # RHBK's default user profile drops the user attributes above, so the JWT
+    # gets org_id / account_number only from the org group. Without it the
+    # gateway answers 401 "Missing org_id" before RBAC is consulted.
+    org_group_id = _ensure_org_group(base, realm, admin_token, org_id, account_number)
+    _add_user_to_group(base, realm, admin_token, user_id, org_group_id)
+
 
 def ensure_rbac_gateway_persona_users(
     keycloak_base_url: str,
@@ -619,6 +625,3 @@ def ensure_password_grant_lab_users_with_org_admin(
     org_admin_role = _get_or_create_realm_role(base, realm, token, "org-admin")
     _set_user_has_realm_role(base, realm, token, admin_uid, org_admin_role, want=True)
     _set_user_has_realm_role(base, realm, token, viewer_uid, org_admin_role, want=False)
-
-    org_group_id = _ensure_org_group(base, realm, token, org_id, account_number)
-    _add_user_to_group(base, realm, token, viewer_uid, org_group_id)
