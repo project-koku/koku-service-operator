@@ -33,7 +33,7 @@ func ingressUploadMaxBytes(cfg *cost.CostManagementServiceConfig) int64 {
 // kokuUploadTimeoutSeconds is the gateway's upload timeout, rounded up.
 func kokuUploadTimeoutSeconds(cfg *cost.CostManagementServiceConfig) int64 {
 	knobs := ProfileKnobsFor(cfg)
-	timeout, _ := time.ParseDuration(envoyDuration(cfg.Spec.Auth.Envoy.IngressTimeout, knobs.EnvoyIngressTimeout))
+	timeout, _ := time.ParseDuration(envoyDuration(cfg.Spec.Auth.Envoy.UploadTimeout, knobs.EnvoyUploadTimeout))
 	return int64(math.Ceil(timeout.Seconds()))
 }
 

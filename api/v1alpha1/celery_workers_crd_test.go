@@ -262,7 +262,7 @@ func TestCRDReplicaFieldsHaveNoDefault(t *testing.T) {
 	}
 }
 
-// TestCRDEnvoyTimeoutValidation checks both new Envoy ingress timeout fields
+// TestCRDEnvoyTimeoutValidation checks both Envoy upload timeout fields
 // carry a duration pattern in the config and OLM bundle CRDs.
 func TestCRDEnvoyTimeoutValidation(t *testing.T) {
 	t.Parallel()
@@ -281,7 +281,7 @@ func TestCRDEnvoyTimeoutValidation(t *testing.T) {
 			}
 			envoy := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.
 				Properties["spec"].Properties["auth"].Properties["envoy"]
-			for _, f := range []string{"ingressTimeout", "ingressPerTryTimeout"} {
+			for _, f := range []string{"uploadTimeout", "uploadPerTryTimeout"} {
 				p, ok := envoy.Properties[f]
 				if !ok {
 					t.Fatalf("%s missing from CRD", f)

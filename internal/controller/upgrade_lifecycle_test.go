@@ -1693,6 +1693,33 @@ func TestReachableDatabaseEndpointChangePlansQuiescedMigration(t *testing.T) {
 	}
 }
 
+// COST-8548: whitespace around spec.database.host is not an endpoint change. The
+// reachability gate and the migration identity must agree on that: the gate
+// already ignored it, but a raw host in the identity planned a quiesced migration
+// (koku-api drained) against "host " and left the stack down.
+func TestDatabaseHostWhitespaceDoesNotPlanOperation(t *testing.T) {
+	r, cfg, c := readyStack(t)
+	stampJobReceipts(t, c, cfg.Namespace)
+	cfg.Spec.Database.Host += " \t"
+	cfg.Generation++
+	if _, err := r.reconcile(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if op := cfg.Status.Upgrade.Operation; op != nil {
+		t.Fatalf("whitespace around the database host planned an operation: %+v", op)
+	}
+	api := &appsv1.Deployment{}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: cfg.Namespace, Name: resources.NameKokuAPI(cfg)}, api); err != nil {
+		t.Fatal(err)
+	}
+	if api.Spec.Replicas != nil && *api.Spec.Replicas == 0 {
+		t.Fatal("koku-api was drained by a whitespace-only host change")
+	}
+	if got := jobEnvValue(getMigrationJob(t, c, cfg.Namespace, resources.NameKokuMigration(cfg)), "DATABASE_SERVICE_HOST"); got != strings.TrimSpace(cfg.Spec.Database.Host) {
+		t.Fatalf("Koku migration Job host = %q, want the trimmed host", got)
+	}
+}
+
 // COST-8548: a mistyped endpoint is held by the gate; once the host is corrected to
 // the real (reachable) replacement database, the migration is planned, and only then.
 func TestMistypedDatabaseEndpointThenReachablePlansMigrationOnlyOnceReachable(t *testing.T) {

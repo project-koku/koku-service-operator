@@ -11,9 +11,9 @@ import (
 	costv1alpha1 "github.com/project-koku/koku-service-operator/api/v1alpha1"
 )
 
-// CEL and pattern rules on spec.auth.envoy.ingress*Timeout can only be proven
+// CEL and pattern rules on spec.auth.envoy.upload*Timeout can only be proven
 // against a real API server (envtest), using server-side dry-run creates.
-var _ = Describe("Envoy ingress timeout CRD validation", func() {
+var _ = Describe("Envoy upload timeout CRD validation", func() {
 	newCR := func(timeout, perTry string) *costv1alpha1.CostManagementServiceConfig {
 		return &costv1alpha1.CostManagementServiceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "envoy-duration-probe", Namespace: "default"},
@@ -23,15 +23,15 @@ var _ = Describe("Envoy ingress timeout CRD validation", func() {
 				Auth: costv1alpha1.AuthConfig{
 					Keycloak: costv1alpha1.KeycloakSpec{URL: "http://keycloak.example.svc:8080"},
 					Envoy: costv1alpha1.EnvoySpec{
-						IngressTimeout:       timeout,
-						IngressPerTryTimeout: perTry,
+						UploadTimeout:       timeout,
+						UploadPerTryTimeout: perTry,
 					},
 				},
 			},
 		}
 	}
 
-	DescribeTable("ingressTimeout",
+	DescribeTable("uploadTimeout",
 		func(value string, valid bool) {
 			err := k8sClient.Create(ctx, newCR(value, ""), client.DryRunAll)
 			if valid {
@@ -49,7 +49,7 @@ var _ = Describe("Envoy ingress timeout CRD validation", func() {
 		Entry("rejects overflowing value", "99999999999999999h", false),
 	)
 
-	DescribeTable("ingressPerTryTimeout",
+	DescribeTable("uploadPerTryTimeout",
 		func(value string, valid bool) {
 			err := k8sClient.Create(ctx, newCR("", value), client.DryRunAll)
 			if valid {

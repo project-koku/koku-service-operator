@@ -93,12 +93,12 @@ func DNS1123Label(s string) string {
 
 // DatabaseHost returns the hostname of the database that all services should connect to.
 func DatabaseHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Spec.Database.Host
+	return strings.TrimSpace(cfg.Spec.Database.Host)
 }
 
 // CacheHost returns the hostname of the Valkey/Redis instance.
 func CacheHost(cfg *costv1alpha1.CostManagementServiceConfig) string {
-	return cfg.Spec.Cache.Host
+	return strings.TrimSpace(cfg.Spec.Cache.Host)
 }
 
 // S3Endpoint returns the S3 endpoint URL including protocol.

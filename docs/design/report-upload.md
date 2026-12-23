@@ -105,12 +105,12 @@ no separate upload Deployment.
 | Field | Effect | Default |
 |---|---|---|
 | `spec.ingress.maxUploadSize` | Compressed upload cap (`ONPREM_UPLOAD_MAX_BYTES`) | Sizing profile value |
-| `spec.auth.envoy.ingressTimeout` | Envoy upload route timeout and `max_stream_duration`; also raises the API pod's termination grace | Sizing profile value |
-| `spec.auth.envoy.ingressPerTryTimeout` | Envoy per-try timeout on the upload route | Sizing profile value |
+| `spec.auth.envoy.uploadTimeout` | Envoy route timeout and `max_stream_duration` for `/api/ingress/v1/upload`. Koku rounds up to whole seconds and adds 10 s for Gunicorn `GRACEFUL_TIMEOUT` and 20 s for the minimum API pod termination grace | Sizing profile value |
+| `spec.auth.envoy.uploadPerTryTimeout` | Envoy per-try timeout on the upload route | Sizing profile value |
 | `spec.costManagement.api.replicas` | API pods that accept uploads. An explicit value, including `0`, is used as is; `0` means nothing accepts reports | Unset: sizing profile value + 1, because the API also serves uploads ([`koku.go`](../../internal/resources/koku.go)) |
 
 The profile values (upload size, Envoy timeouts, HAProxy route timeout) are in
-[profile-sizing-maps.md](profile-sizing-maps.md). If `ingressTimeout` exceeds the route
+[profile-sizing-maps.md](profile-sizing-maps.md). If `uploadTimeout` exceeds the route
 timeout, raise the route timeout too ([production.md](../install/production.md)).
 
 ### Status
@@ -134,6 +134,7 @@ Point CMMO at the gateway Route ([cmmo.md](../install/cmmo.md)):
 |---|---|
 | `spec.api_url` | `https://<gateway host>` |
 | `spec.upload.ingress_path` | `/api/ingress/v1/upload` |
+| `spec.upload.upload_timeout` | Match the gateway upload timeout in [whole seconds](../install/cmmo.md#upload-timing) |
 | Authentication | Service-account client credentials from the reporting Keycloak client |
 
 ## Troubleshooting
@@ -143,6 +144,6 @@ Point CMMO at the gateway Route ([cmmo.md](../install/cmmo.md)):
 | CMMO gets 409 | The OpenShift source for that cluster ID exists and is ready (`/api/cost-management/v1/sources/`) |
 | CMMO gets 401 | Token issuer and audience match `spec.auth.keycloak`; the reporting client has the `rh_service_account` mapper ([identity-and-rbac.md](identity-and-rbac.md)) |
 | CMMO gets 413 | `spec.ingress.maxUploadSize` against the report size |
-| CMMO gets 504 or a reset | `spec.auth.envoy.ingressTimeout` and the HAProxy route timeout |
+| CMMO gets 504 or a reset | `spec.auth.envoy.uploadTimeout` and the HAProxy route timeout |
 | 202 but no data in reports | OCP worker logs and restarts (`OOMKilled` holds a report for the 2-hour lease); a `FAILED` row in `reporting_common_ingress_staging_payload` after 5 attempts; masu and Celery beat running |
 | `IngressReady=False/WaitingForKokuUpload` for a long time | Koku API pod events: a failing startup probe means the Koku image predates the direct upload endpoint |

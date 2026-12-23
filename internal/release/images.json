@@ -1,5 +1,5 @@
 {
   "gateway": "docker.io/envoyproxy/envoy:v1.39.6",
-  "koku": "quay.io/project-koku/koku-onprem:v0.0.2",
-  "ui": "quay.io/project-koku/koku-ui-onprem:v0.0.2"
+  "koku": "quay.io/project-koku/koku-onprem:v0.9.1",
+  "ui": "quay.io/project-koku/koku-ui-onprem:v0.9.1"
 }

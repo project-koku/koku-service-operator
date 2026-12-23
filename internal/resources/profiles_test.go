@@ -220,11 +220,11 @@ func TestProfileKnobsFor(t *testing.T) {
 		profile costv1alpha1.Profile
 		want    ProfileKnobs
 	}{
-		{costv1alpha1.ProfileSmall, ProfileKnobs{MaxUploadSize: 104857600, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "60s", RouteTimeout: "180s"}},
-		{costv1alpha1.ProfileMedium, ProfileKnobs{MaxUploadSize: 209715200, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "180s", RouteTimeout: "180s"}},
-		{costv1alpha1.ProfileLarge, ProfileKnobs{MaxUploadSize: 524288000, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"}},
-		{costv1alpha1.ProfileXLarge, ProfileKnobs{MaxUploadSize: 524288000, EnvoyIngressTimeout: "600s", EnvoyIngressPerTryTimeout: "300s", RouteTimeout: "600s"}},
-		{"", ProfileKnobs{MaxUploadSize: 104857600, EnvoyIngressTimeout: "180s", EnvoyIngressPerTryTimeout: "60s", RouteTimeout: "180s"}},
+		{costv1alpha1.ProfileSmall, ProfileKnobs{MaxUploadSize: 104857600, EnvoyUploadTimeout: "180s", EnvoyUploadPerTryTimeout: "60s", RouteTimeout: "180s"}},
+		{costv1alpha1.ProfileMedium, ProfileKnobs{MaxUploadSize: 209715200, EnvoyUploadTimeout: "180s", EnvoyUploadPerTryTimeout: "180s", RouteTimeout: "180s"}},
+		{costv1alpha1.ProfileLarge, ProfileKnobs{MaxUploadSize: 524288000, EnvoyUploadTimeout: "600s", EnvoyUploadPerTryTimeout: "300s", RouteTimeout: "600s"}},
+		{costv1alpha1.ProfileXLarge, ProfileKnobs{MaxUploadSize: 524288000, EnvoyUploadTimeout: "600s", EnvoyUploadPerTryTimeout: "300s", RouteTimeout: "600s"}},
+		{"", ProfileKnobs{MaxUploadSize: 104857600, EnvoyUploadTimeout: "180s", EnvoyUploadPerTryTimeout: "60s", RouteTimeout: "180s"}},
 	}
 	for _, c := range cases {
 		if got := ProfileKnobsFor(profileCfg(c.profile)); got != c.want {

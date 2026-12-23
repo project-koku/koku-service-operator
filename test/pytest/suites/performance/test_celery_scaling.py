@@ -532,6 +532,76 @@ class TestWorkerOOMThreshold:
         print(f"  Verdict:      {'OOMKilled' if had_oom else 'Survived'}")
         print(f"{'='*70}\n")
 
+
+# ---------------------------------------------------------------------------
+# CEL-3: Cold vs Warm State Characterization
+# ---------------------------------------------------------------------------
+
+def capture_warm_state_indicators(
+    namespace: str,
+    db_pod: str,
+    db_name: str,
+    db_user: str,
+    helm_release: str,
+) -> Dict[str, Any]:
+    """Capture observable indicators of system warmth.
+
+    Returns a snapshot of metrics that should differ between a cold
+    (freshly started) and warm (post-workload) system state:
+    - pg_stat cache hit ratio and cumulative counters
+    - Worker pod ages (seconds since creation)
+    - Active PostgreSQL connection count
+    """
+    indicators: Dict[str, Any] = {}
+
+    pg = capture_pg_stats(namespace, db_pod, db_name, db_user)
+    indicators["pg_cache_hit_ratio"] = pg.cache_hit_ratio
+    indicators["pg_blks_hit"] = pg.blks_hit
+    indicators["pg_blks_read"] = pg.blks_read
+    indicators["pg_xact_commit"] = pg.xact_commit
+
+    rows = execute_db_query(
+        namespace, db_pod, db_name, db_user,
+        "SELECT count(*) FROM pg_stat_activity WHERE state = 'active'",
+    )
+    if rows and rows[0]:
+        try:
+            indicators["pg_active_connections"] = int(rows[0][0])
+        except (ValueError, IndexError):
+            indicators["pg_active_connections"] = -1
+
+    # The operator splits Celery workers by queue; the shared metrics-role
+    # label selects all of them.
+    worker_ages: Dict[str, float] = {}
+    selector = (
+        f"app.kubernetes.io/instance={helm_release},"
+        "cost-management.openshift.io/metrics-role=celery-worker"
+    )
+    result = run_oc_command(
+        ["get", "pods", "-n", namespace,
+         "-l", selector,
+         "-o", "jsonpath={range .items[*]}{.metadata.name} "
+               "{.metadata.creationTimestamp}{'\\n'}{end}"],
+        check=False,
+    )
+    if result.returncode == 0:
+        for line in result.stdout.strip().splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                try:
+                    created = datetime.fromisoformat(parts[1].replace("Z", "+00:00"))
+                    age_s = (datetime.now(timezone.utc) - created).total_seconds()
+                    worker_ages[parts[0]] = round(age_s, 0)
+                except (ValueError, TypeError):
+                    pass
+    indicators["worker_pod_ages"] = worker_ages
+
+    return indicators
+
+
+@pytest.mark.performance
+@pytest.mark.celery_scaling
+@pytest.mark.slow
 class TestColdWarmCharacterization:
     """PERF-CEL-003: Cold vs warm state characterization.
 
