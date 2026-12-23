@@ -28,6 +28,7 @@ from typing import Optional
 import pytest
 import requests
 
+from e2e_helpers import wait_for_source_provider_linked
 from utils import check_pod_ready
 
 
@@ -803,6 +804,9 @@ class TestSourceStatus:
 class TestSourcesPauseResume:
     """External API tests for source pause/resume via gateway (FLPATH-3486)."""
 
+    # Create, up to 300s for the provider, pause/resume and the cleanup DELETE
+    # must fit; keep the budget above the 300s default.
+    @pytest.mark.timeout(600)
     def test_pause_and_resume_source(
         self, gateway_url: str, authenticated_session: requests.Session
     ):
@@ -840,6 +844,12 @@ class TestSourcesPauseResume:
         patch_id = source_uuid or source_id
 
         try:
+            # On-prem Koku links the provider asynchronously (koku#6285); until
+            # then GET reports paused=False whatever was PATCHed.
+            assert wait_for_source_provider_linked(
+                authenticated_session, f"{gateway_url}/cost-management/v1", patch_id
+            ), f"Koku did not link a provider to source {patch_id} within 300s"
+
             # Pause
             pause_resp = authenticated_session.patch(
                 f"{gateway_url}/cost-management/v1/sources/{patch_id}/",
