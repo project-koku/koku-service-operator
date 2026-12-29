@@ -9,8 +9,11 @@ if ! resource_exists "${CMSC_RESOURCE}"; then
   exit 0
 fi
 
-crs="$("${OC}" get "${CMSC_RESOURCE}" -A \
-  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' 2>>"${DEBUG_LOG}")"
+if ! crs="$(oc_retry get "${CMSC_RESOURCE}" -A \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}')"; then
+  log "cannot list ${CMSC_RESOURCE}"
+  exit 0
+fi
 if [[ -z "${crs}" ]]; then
   log "no CostManagementServiceConfig found"
   exit 0
@@ -40,7 +43,8 @@ while read -r ns name; do
   if [[ -n "${masu}" ]]; then
     # -f: an HTTP error is a failure, not a saved error page. Keep the
     # report only if it is complete, valid JSON.
-    if timeout 60 "${OC}" exec -n "${ns}" "${masu}" -- \
+    # --foreground: stay in the collector's process group (see gather).
+    if timeout --foreground 60 "${OC}" exec -n "${ns}" "${masu}" -- \
       curl -fsS -m 50 http://localhost:8000/api/cost-management/v1/status/ \
       >"${dir}/masu-status.json.partial" 2>>"${DEBUG_LOG}" &&
       python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "${dir}/masu-status.json.partial" 2>>"${DEBUG_LOG}"; then

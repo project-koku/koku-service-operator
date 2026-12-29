@@ -40,7 +40,27 @@ inspect() {
   fi
 }
 
-# True when the API server serves the given resource (CRD installed).
+# Run a read-only oc command, up to three times: one API error must not hide
+# a whole part of the stack. Prints the output of the successful attempt.
+oc_retry() {
+  local attempt output
+  for attempt in 1 2 3; do
+    if output="$("${OC}" "$@" 2>>"${DEBUG_LOG}")"; then
+      printf '%s\n' "${output}"
+      return 0
+    fi
+    [[ "${attempt}" -eq 3 ]] || sleep "${OC_RETRY_DELAY:-2}"
+  done
+  return 1
+}
+
+# False only when the API server confirms that the CRD does not exist. When it
+# cannot be checked, the caller goes on and tries to collect.
 resource_exists() {
-  "${OC}" get crd "$1" >/dev/null 2>&1
+  local found
+  if ! found="$(oc_retry get crd "$1" --ignore-not-found -o name)"; then
+    log "cannot check whether CRD $1 is installed; trying to collect it anyway"
+    return 0
+  fi
+  [[ -n "${found}" ]]
 }

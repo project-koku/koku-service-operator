@@ -34,6 +34,16 @@ The image is not released yet. Until it is, build it from this repository
 `--since` and `--since-time` limit the pod logs. Each collector is best
 effort: a failure is logged in `gather-debug.log` and the gather goes on.
 
+A collector still running after 7 minutes is stopped and its partial output is
+published, because `oc adm must-gather` gives up after 10 minutes by default.
+For a large installation, raise both limits (`COST_GATHER_DEADLINE` is in
+seconds), or use `--since`:
+
+```bash
+oc adm must-gather --image=<must-gather image> --timeout=30m \
+  -- env COST_GATHER_DEADLINE=1500 /usr/bin/gather
+```
+
 Collectors write to a staging directory under `$TMPDIR` (default `/tmp`),
 not to `/must-gather`. `oc adm must-gather` copies `/must-gather` even when it
 kills the gather (volume watchdog, `--timeout`), so data reaches it only after
@@ -41,18 +51,38 @@ redaction. A killed gather leaves just `version` and `gather-progress.log`.
 If moving a redacted entry into `/must-gather` fails, `gather-progress.log`
 says `publication incomplete` and names the entries that are missing.
 
+## Reading the output
+
+1. `gather-progress.log`: whether the gather is complete, and what was stopped,
+   withheld or not published.
+2. `cost-management/<ns>/<name>/conditions.txt`: which part of the stack is not
+   ready.
+3. `operator/<ns>/<pod>/<container>/current.log`: why the operator cannot make
+   progress.
+4. `namespaces/<ns>/`: events and pod logs of the failing component.
+
 ## What is not collected
 
 - **Secret values.** `oc adm inspect` replaces each value with its length
-  (certificates are kept). A second pass, `gather_cost_redact`, then rewrites
-  credential-shaped strings in every collected file: JWTs, bearer tokens,
-  AWS access keys, credentials in URLs, and values of keys such as
-  `password`, `client_secret` or `access_key` (also prefixed, such as
-  `DATABASE_PASSWORD`), whether unquoted, quoted, escaped JSON, JSON inside
-  a string, or a YAML block scalar. JSON documents are parsed and redacted
-  structurally, including nested objects and arrays under a credential key,
-  so they stay valid JSON. If that pass fails, nothing is published except
-  `version` and `gather-progress.log`.
+  (certificates are kept). `gather_cost_redact` then makes two passes over the
+  collected files:
+  1. Known values: it reads the Secrets of every collected namespace and
+     removes their values from all files, also base64-, URL-, HTML- and
+     JSON-encoded. The values stay in memory. Identifiers (user names, hosts,
+     buckets), values shorter than 8 characters and plain words of up to 15
+     letters are skipped, because they also match ordinary text.
+  2. Shapes: values of credential keys (`password`, `client_secret`,
+     `S3_SECRET`, `token` and similar, also as `name`/`value` env entries),
+     JWTs, `Authorization` headers, AWS access key IDs, passwords in URLs and
+     PEM private keys.
+
+  Files that are not text cannot be checked, so they are deleted and listed in
+  `gather-progress.log`, as are namespaces whose Secrets could not be read. If
+  redaction fails, nothing is published except `version` and
+  `gather-progress.log`.
+
+  Redaction is best effort. A credential in free text that is not in a Secret
+  of a collected namespace can remain. Review the output before sharing it.
 - **Database content.** No dumps, no queries against tenant data. The
   database is external (BYOI), so its server logs are not collected either.
 - **External infrastructure** (PostgreSQL, Valkey, object storage, Keycloak)

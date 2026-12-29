@@ -16,8 +16,11 @@ container_logs() {
   "${OC}" logs -n "${ns}" "${pod}" -c "${container}" ${since} "$@" 2>>"${DEBUG_LOG}"
 }
 
-deployments="$("${OC}" get deployment -A -l "${OPERATOR_SELECTOR}" \
-  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' 2>>"${DEBUG_LOG}")"
+if ! deployments="$(oc_retry get deployment -A -l "${OPERATOR_SELECTOR}" \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}')"; then
+  log "cannot list operator deployments"
+  exit 0
+fi
 if [[ -z "${deployments}" ]]; then
   log "no operator deployment with label ${OPERATOR_SELECTOR}"
   exit 0

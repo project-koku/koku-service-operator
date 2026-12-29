@@ -9,8 +9,9 @@
 # collected (including operator logs, which inspect does not collect for a
 # single pod), that collectors write only to a staging directory, that a
 # failing collector or a Masu HTTP error does not leave bad output, that no
-# credential survives (also in quoted, block and escaped values), and that a
-# failed redaction publishes nothing.
+# credential survives (also in quoted, block and escaped values), that a failed
+# redaction publishes nothing, and that an API error or a hanging collector
+# does not lose the rest of the output.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -42,6 +43,9 @@ CMSC="costmanagementserviceconfigs.service.costmanagement.openshift.io"
 JWT="eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0LXVzZXIifQ.c2lnbmF0dXJlLXZhbHVlLXg"
 # Fake AWS access key, split so secret scanners do not flag this file.
 AWS_KEY="AKIA""ABCDEFGHIJKLMNOP"
+# A value that only the Secret of ns-a identifies as a credential.
+KNOWN_VALUE="Kn0wn/val+ue"
+KNOWN_B64="$(printf '%s' "${KNOWN_VALUE}" | base64)"
 
 OP_NS="openshift-operators"
 OP_POD="pod/koku-service-operator-controller-manager-1"
@@ -55,8 +59,17 @@ cat >"${TMP}/bin/oc" <<EOF
 echo "\$*" >>"${TMP}/calls.log"
 args="\$*"
 case "\${args}" in
-  "get crd ${CMSC}") exit "\${CMSC_CRD_MISSING:-0}" ;;
-  "get crd "*) exit 1 ;;
+  "get crd ${CMSC} "*)
+    case "\${CMSC_CRD:-present}" in
+      present) echo "customresourcedefinition.apiextensions.k8s.io/${CMSC}" ;;
+      missing) ;;
+      error) echo "Error from server (ServiceUnavailable)" >&2; exit 1 ;;
+    esac ;;
+  "get crd "*) ;;
+  "get secrets -n ns-a -o json")
+    [[ -z "\${SECRETS_DENIED:-}" ]] || exit 1
+    cat "${TMP}/secrets.json" ;;
+  "get secrets "*) echo '{"items": []}' ;;
   "get clusterversion version -o yaml") echo "kind: ClusterVersion" ;;
   "get nodes -o wide") echo "NAME STATUS" ;;
   "get csv,subscription,installplan -A -o wide")
@@ -65,6 +78,7 @@ case "\${args}" in
     echo "${OP_NS} other-operator.v1" ;;
   "get consolelink "*) echo "items: []" ;;
   "get deployment -A -l app.kubernetes.io/name=koku-service-operator "*)
+    if [[ -n "\${OPERATOR_HANGS:-}" ]]; then sleep 60; fi
     echo "${OP_NS} koku-service-operator-controller-manager" ;;
   "get pods -n ${OP_NS} -l app.kubernetes.io/name=koku-service-operator -o name") echo "${OP_POD}" ;;
   "get -n ${OP_NS} ${OP_POD} -o jsonpath="*) echo "manager" ;;
@@ -106,23 +120,29 @@ case "\${args}" in
     fi
     target="\${args##* }"
     out="\${dest}/inspect/\${target//\//_}"
+    [[ "\${target}" != ns/* ]] || out="\${dest}/namespaces/\${target#ns/}"
     mkdir -p "\${out}"
     echo "kind: Object" >"\${out}/object.yaml"
     if [[ "\${target}" == ns/* ]]; then
       printf 'Authorization: Bearer abc.def-123\ntoken %s\nDATABASE_PASSWORD=s3cr3t\n' "${JWT}" >"\${out}/current.log"
       printf 'AWS %s\n' "${AWS_KEY}" >"\${out}/config.yaml"
-      printf '\x00\x01binary password=keep\n' >"\${out}/blob.bin"
+      printf 'log with a NUL \0 byte password=nul-secret\n' >"\${out}/nul.log"
+      printf '\x1f\x8b\x08compressed' >"\${out}/blob.gz"
+      printf 'login as %s failed, sent %s\nuser keep-db-user\n' '${KNOWN_VALUE}' '${KNOWN_B64}' >"\${out}/known.log"
       : >"\${out}/empty.log"
     fi ;;
   *) echo "unexpected oc call: \${args}" >&2; exit 1 ;;
 esac
 EOF
 chmod +x "${TMP}/bin/oc"
+cat >"${TMP}/secrets.json" <<JSON
+{"items": [{"type": "Opaque", "data": {"some-key": "${KNOWN_B64}", "koku-user": "$(printf keep-db-user | base64)"}}]}
+JSON
 
 run_gather() {
   local scripts="$1" out="$2"
   rm -f "${TMP}/calls.log" "${TMP}/dest-dirs.log" "${TMP}/out-during-collection.log"
-  PATH="${TMP}/bin:${PATH}" BASE_COLLECTION_PATH="${out}" OUT_WATCH="${out}" TMPDIR="${TMP}" \
+  PATH="${TMP}/bin:${PATH}" BASE_COLLECTION_PATH="${out}" OUT_WATCH="${out}" TMPDIR="${TMP}" OC_RETRY_DELAY=0 \
     MUST_GATHER_SINCE=2h COST_MUST_GATHER_VERSION=1.2.3 "${scripts}/gather"
 }
 
@@ -167,12 +187,16 @@ assert "masu status collected" test -s "${OUT}/cost-management/ns-a/cost/masu-st
 assert "no masu pod logged for ns-b" grep -q "no running Masu pod for ns-b/cost" "${DEBUG}"
 
 # Redaction: nothing credential-shaped survives, the structure stays.
-for secret in "${JWT}" "abc.def-123" "s3cr3t" "${AWS_KEY}" "hunter2" "valkeypass" "op-log-secret"; do
+for secret in "${JWT}" "abc.def-123" "s3cr3t" "${AWS_KEY}" "hunter2" "valkeypass" "op-log-secret" \
+  "nul-secret" "${KNOWN_VALUE}" "${KNOWN_B64}"; do
   refute "secret '${secret}' redacted" grep -rqF -- "${secret}" "${OUT}"
 done
-assert "JWT placeholder" grep -rqF "<redacted-jwt>" "${OUT}/inspect"
+assert "JWT placeholder" grep -rqF "<redacted-jwt>" "${OUT}/namespaces/ns-a"
 assert "masu JSON stays valid" python3 -c "import json,sys; json.load(open(sys.argv[1]))" "${OUT}/cost-management/ns-a/cost/masu-status.json"
-assert "binary files untouched" grep -qa "password=keep" "${OUT}/inspect/ns_ns-a/blob.bin"
+assert "text around a NUL byte kept" grep -qa "log with a NUL" "${OUT}/namespaces/ns-a/nul.log"
+refute "binary file withheld" test -e "${OUT}/namespaces/ns-a/blob.gz"
+assert "withheld file reported" grep -q "withheld, not a text file: namespaces/ns-a/blob.gz" "${OUT}/gather-progress.log"
+assert "identifiers from Secrets kept" grep -q "user keep-db-user" "${OUT}/namespaces/ns-a/known.log"
 assert "empty files removed" test -z "$(find "${OUT}" -empty)"
 
 # --- Masu errors never produce a status file ----------------------------------
@@ -198,9 +222,26 @@ assert "redaction failure recorded" grep -q "redaction failed; nothing published
 # --- no Cost Management CRDs: still a clean, successful gather ---------------
 OUT3="${TMP}/out-empty"
 status=0
-CMSC_CRD_MISSING=1 run_gather "${SCRIPTS}" "${OUT3}" || status=$?
+CMSC_CRD=missing run_gather "${SCRIPTS}" "${OUT3}" || status=$?
 assert "gather exits 0 without CRDs" test "${status}" -eq 0
 assert "missing CMSC CRD logged" grep -q "${CMSC} not installed" "${OUT3}/gather-debug.log"
+
+# --- an API error is not "not installed": the stack is still collected ---------
+OUT5="${TMP}/out-crd-error"
+CMSC_CRD=error SECRETS_DENIED=1 run_gather "${SCRIPTS}" "${OUT5}"
+assert "CRD check retried" test "$(grep -c "^get crd ${CMSC} " "${TMP}/calls.log")" -ge 6
+assert "CRD check failure logged" grep -q "cannot check whether CRD ${CMSC} is installed" "${OUT5}/gather-debug.log"
+refute "not reported as missing" grep -q "${CMSC} not installed" "${OUT5}/gather-debug.log"
+assert "namespace collected despite the CRD check failure" test -s "${OUT5}/namespaces/ns-a/current.log"
+assert "unreadable Secrets reported" grep -q "Secrets of namespace ns-a not readable" "${OUT5}/gather-progress.log"
+
+# --- a hanging collector does not lose the others' output -----------------------
+OUT6="${TMP}/out-hang"
+began="$(date +%s)"
+OPERATOR_HANGS=1 COST_GATHER_DEADLINE=5 run_gather "${SCRIPTS}" "${OUT6}"
+assert "gather stops at the deadline" test "$(($(date +%s) - began))" -lt 40
+assert "stopped collector reported" grep -q "gather_cost_operator stopped after 5s" "${OUT6}/gather-progress.log"
+assert "other collectors published" test -s "${OUT6}/namespaces/ns-a/current.log"
 
 # --- publication failure is reported, not hidden --------------------------------
 # A file named like a collected directory makes that move fail.
@@ -275,6 +316,79 @@ assert d['passwd'] == d['refresh_token'] == d['items'][0]['secret_key'] == '<red
 " "${RED}/values.json"
 assert "compact JSON parses" python3 -c "import json,sys; assert json.load(open(sys.argv[1]))=={'password':'<redacted>','user':'keep-json-user'}" "${RED}/compact.json"
 assert "embedded JSON tail kept" grep -qF '\"}" done' "${RED}/embedded.log"
+
+# --- credential shapes ------------------------------------------------------------
+# Every credential contains LEAK, everything that must survive contains keep.
+SHAPES="${TMP}/shapes"
+mkdir -p "${SHAPES}"
+PEM_KIND="PRIVATE KEY" # split so secret scanners do not flag this file
+cat >"${SHAPES}/pod.yaml" <<YAML
+env:
+- name: DATABASE_PASSWORD
+  value: LEAK
+- name: S3_SECRET
+  value: "LEAK folded
+    LEAK value"
+- value: LEAK
+  name: MASU_ADMIN_TOKEN
+- name: HOST
+  value: keep-host
+- name: DB_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      key: keep-key-ref
+      name: keep-name-ref
+- name: AFTER
+  value: keep-after
+volumes:
+- name: kc-secret
+  secret:
+    secretName: keep-volume
+automountServiceAccountToken: false
+metadata:
+  f:password: {}
+flow: {password: LEAK, user: keep-flow}
+no_user_url: redis://:LEAK@keep-valkey:6379/1
+slash_url: postgres://u:LEAK/b@keep-h1/db
+at_url: postgres://u:pa@LEAK@keep-h2/db
+port_url: http://keep-h3:80/a@b
+clientSecret: LEAK
+client-secret: LEAK
+secretAccessKey: LEAK
+api_key: LEAK
+token: LEAK
+Authorization: Basic TEVBSzpMRUFL
+prose: basic authentication keep-prose
+password: two LEAK
+x-rh-identity: LEAK
+DB_PASSWORD=ab&LEAK<LEAK
+nested:
+  password:
+    value: LEAK
+  client_secret:
+  - LEAK
+tls.key: |
+  -----BEGIN ${PEM_KIND}-----
+  LEAK
+  -----END ${PEM_KIND}-----
+last-applied: |
+  {"env":[{"name":"X_PASSWORD","value":"LEAK"}],"user":"keep-applied"}
+escaped: "{\"name\":\"X_PASSWORD\",\"value\":\"LEAK\"}"
+YAML
+# Not YAML, only for the pattern pass above.
+grep -v '^DB_PASSWORD=' "${SHAPES}/pod.yaml" >"${SHAPES}/valid.yaml"
+printf 'password: |\r\n  LEAK\r\nuser: keep-crlf\r\n' >"${SHAPES}/crlf.yaml"
+printf 'x {"password": {"value": "LEAK"}, "token":"LEAK","n":1} keep-log\nx {"password": ["LEAK\nsecret "keep-event" not found\n' >"${SHAPES}/lines.log"
+printf '{"a":"\\u2026 \xe9 keep-latin","password":"LEAK"}' >"${SHAPES}/latin.json"
+printf '<td>password: &#34;LEAK x&#34;</td><td>keep-html</td>' >"${SHAPES}/events.html"
+assert "shapes: YAML fixture is valid" "${YQ}" -e '.' "${SHAPES}/valid.yaml" >/dev/null
+keeps="$(grep -rhoaE 'keep-[a-z0-9-]+' "${SHAPES}" | sort)"
+assert "shapes: redaction succeeds" python3 "${SCRIPTS}/gather_cost_redact" "${SHAPES}" >/dev/null
+assert "shapes: no credential survives" test -z "$(grep -rnaE 'LEAK|TEVBSz' "${SHAPES}" | tee /dev/stderr)"
+assert "shapes: other values kept" test "$(grep -rhoaE 'keep-[a-z0-9-]+' "${SHAPES}" | sort)" = "${keeps}"
+assert "shapes: service account token flag kept" grep -q '^automountServiceAccountToken: false$' "${SHAPES}/valid.yaml"
+assert "shapes: redacted YAML parses" "${YQ}" -e '.' "${SHAPES}/valid.yaml" >/dev/null
+assert "shapes: env pairs stay in place" test "$("${YQ}" '.env[0].value + " " + .env[3].value' "${SHAPES}/valid.yaml")" = "<redacted> keep-host"
 
 if [[ "${fail}" -ne 0 ]]; then
   echo "must-gather tests FAILED" >&2

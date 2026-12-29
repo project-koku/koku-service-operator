@@ -29,22 +29,40 @@ trap 'rm -rf "${COLLECTION_PATH}"' EXIT
 # shellcheck source=gather_cost_common
 source "${SCRIPT_DIR}/gather_cost_common"
 
+# oc adm must-gather gives up after 10 minutes by default, and nothing is
+# published before redaction. Stop slow collectors in time to redact and
+# publish what they have. Raise it together with --timeout.
+DEADLINE="${COST_GATHER_DEADLINE:-420}"
+
 start=$(date +%s)
 progress "collection started"
 log "collection started"
 
+collectors=(gather_cost_cluster gather_cost_operator gather_cost_service gather_cost_metrics)
 pids=()
-for collector in gather_cost_cluster gather_cost_operator gather_cost_service gather_cost_metrics; do
-  "${SCRIPT_DIR}/${collector}" &
+for collector in "${collectors[@]}"; do
+  # timeout signals the collector's process group, so its oc calls stop too and
+  # cannot write to the staging directory during redaction.
+  timeout -k 10 "${DEADLINE}" "${SCRIPT_DIR}/${collector}" &
   pids+=($!)
 done
-wait "${pids[@]}"
+for i in "${!pids[@]}"; do
+  wait "${pids[i]}"
+  case $? in
+    0) ;;
+    124 | 137) progress "${collectors[i]} stopped after ${DEADLINE}s; its output is incomplete" ;;
+    *) progress "${collectors[i]} failed" ;;
+  esac
+done
 progress "collectors finished in $(($(date +%s) - start))s"
 
 if ! "${SCRIPT_DIR}/gather_cost_redact" "${COLLECTION_PATH}" >>"${DEBUG_LOG}" 2>&1; then
   progress "redaction failed; nothing published"
   exit 0
 fi
+
+# Secrets that could not be read and files that were withheld.
+grep -E '^(Secrets of namespace|withheld, )' "${DEBUG_LOG}" >>"${PROGRESS_LOG}"
 
 find "${COLLECTION_PATH}" -empty -delete
 shopt -s dotglob nullglob
