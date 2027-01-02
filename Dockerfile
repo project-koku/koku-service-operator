@@ -1,5 +1,5 @@
 # Build the manager binary
-FROM registry.access.redhat.com/ubi9/go-toolset:1.27-1796287627 AS builder
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1797222830 AS builder
 
 # Pin the validated native Go module and retain the Red Hat toolchain. The
 # no_openssl build tag below selects native crypto instead of the legacy backend.
@@ -42,7 +42,7 @@ RUN go version -m /tmp/manager /tmp/wait-for
 #
 # Optional local override: `make docker-build RBAC_MINI_LOCAL_DIR=../rbac-mini`
 # stages sources into rbac-mini-src/ and skips git clone.
-FROM registry.access.redhat.com/ubi9/go-toolset:1.27-1796287627 AS rbac-mini-build
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1797222830 AS rbac-mini-build
 
 ENV CGO_ENABLED=0 \
     GOFIPS140=v1.0.0 \
@@ -84,7 +84,7 @@ RUN if [ -f /tmp/rbac-mini-context/go.mod ]; then \
  && go version -m /tmp/rbac-mini
 
 # Use Red Hat UBI Micro as the minimal supported runtime image.
-FROM registry.access.redhat.com/ubi9/ubi-micro:9.9-1794478307
+FROM registry.access.redhat.com/ubi9/ubi-micro:9.9-1796881716
 
 WORKDIR /
 COPY --from=builder /tmp/manager /manager
