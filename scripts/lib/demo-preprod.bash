@@ -91,10 +91,13 @@ for component, repo, expected in (
 # sample must fail the render rather than silently leak the vars.
 if os.environ.get("DEMO_SMOKE", "") != "1":
     _demo_env_blocks = [
-        "      # Live exchange rates for IQE smoke (applied to all koku containers).\n"
-        "      # Leave unset for airgapped on-prem.\n"
+        "      # Lab/CI only. CURRENCY_URL: live exchange rates for IQE smoke (also\n"
+        "      # passed to the Celery workers); leave unset for airgapped on-prem.\n"
+        "      # IQE_TEST_RUN: turns on constant-currency report conversion, which\n"
+        "      # applies the static exchange rates that IQE currency tests lock.\n"
         "      env:\n"
-        '        CURRENCY_URL: "https://open.er-api.com/v6/latest/USD"\n',
+        '        CURRENCY_URL: "https://open.er-api.com/v6/latest/USD"\n'
+        '        IQE_TEST_RUN: "True"\n',
         "      # Registers masu test-only routes (/enabled_tags/) for IQE. Lab/CI only.\n"
         "      env:\n"
         '        IQE_TEST_RUN: "True"\n',
