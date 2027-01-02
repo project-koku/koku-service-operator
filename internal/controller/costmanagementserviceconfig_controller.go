@@ -484,6 +484,24 @@ func (r *CostManagementServiceConfigReconciler) completeProgressing(cfg *costv1a
 // Stage 2 — Shared configuration objects
 // -----------------------------------------------------------------------------
 
+func (r *CostManagementServiceConfigReconciler) validateCostEventsAuthSecret(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) error {
+	if !costv1alpha1.CostEventsEnabled(cfg) {
+		return nil
+	}
+	ref := cfg.Spec.CostEvents.AuthSecretRef
+	if ref == nil || ref.Name == "" {
+		return nil
+	}
+	key := ref.Key
+	if key == "" {
+		key = resources.DefaultCostEventsAuthSecretKey
+	}
+	if _, err := r.getSecret(ctx, cfg.Namespace, ref.Name, []string{key}); err != nil {
+		return fmt.Errorf("cost-events auth secret: %w", err)
+	}
+	return nil
+}
+
 func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx context.Context, cfg *costv1alpha1.CostManagementServiceConfig) (Result, error) {
 	// Application credentials are provided by the user. Other generated
 	// secrets are create-if-absent only and never overwrite existing values.
@@ -502,6 +520,9 @@ func (r *CostManagementServiceConfigReconciler) reconcileSharedConfig(ctx contex
 		if err := r.ensureSecret(ctx, cfg, resources.StorageCredentialsSecret(cfg)); err != nil {
 			return Result{}, fmt.Errorf("storage credentials secret: %w", err)
 		}
+	}
+	if err := r.validateCostEventsAuthSecret(ctx, cfg); err != nil {
+		return Result{}, err
 	}
 
 	// ConfigMaps
