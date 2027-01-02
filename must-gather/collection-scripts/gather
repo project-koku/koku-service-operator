@@ -1,0 +1,81 @@
+#!/bin/bash
+# Entry point for: oc adm must-gather --image=<Cost Management must-gather image>
+# Collects the on-prem Cost Management stack deployed by koku-service-operator.
+#
+# Collectors write to a staging directory outside the exported path. oc copies
+# the exported path even when it kills the gather (volume watchdog, timeout),
+# so only redacted output is ever moved there. Every collector is best effort
+# and the gather always exits 0 so oc copies what was published.
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+OUTPUT_PATH="${BASE_COLLECTION_PATH:-/must-gather}"
+mkdir -p "${OUTPUT_PATH}"
+PROGRESS_LOG="${OUTPUT_PATH}/gather-progress.log"
+
+progress() {
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"${PROGRESS_LOG}"
+}
+
+{
+  echo "cost-management/must-gather"
+  echo "${COST_MUST_GATHER_VERSION:-0.0.0-unknown}"
+} >"${OUTPUT_PATH}/version"
+
+COLLECTION_PATH="$(mktemp -d "${TMPDIR:-/tmp}/cost-must-gather.XXXXXX")" || {
+  progress "cannot create a staging directory; nothing collected"
+  exit 0
+}
+export COLLECTION_PATH
+trap 'rm -rf "${COLLECTION_PATH}"' EXIT
+# shellcheck source=gather_cost_common
+source "${SCRIPT_DIR}/gather_cost_common"
+
+# oc adm must-gather gives up after 10 minutes by default, and nothing is
+# published before redaction. Stop slow collectors in time to redact and
+# publish what they have. Raise it together with --timeout.
+DEADLINE="${COST_GATHER_DEADLINE:-420}"
+
+start=$(date +%s)
+progress "collection started"
+log "collection started"
+
+collectors=(gather_cost_cluster gather_cost_operator gather_cost_service gather_cost_metrics)
+pids=()
+for collector in "${collectors[@]}"; do
+  # timeout signals the collector's process group, so its oc calls stop too and
+  # cannot write to the staging directory during redaction.
+  timeout -k 10 "${DEADLINE}" "${SCRIPT_DIR}/${collector}" &
+  pids+=($!)
+done
+for i in "${!pids[@]}"; do
+  wait "${pids[i]}"
+  case $? in
+    0) ;;
+    124 | 137) progress "${collectors[i]} stopped after ${DEADLINE}s; its output is incomplete" ;;
+    *) progress "${collectors[i]} failed" ;;
+  esac
+done
+progress "collectors finished in $(($(date +%s) - start))s"
+
+if ! "${SCRIPT_DIR}/gather_cost_redact" "${COLLECTION_PATH}" >>"${DEBUG_LOG}" 2>&1; then
+  progress "redaction failed; nothing published"
+  exit 0
+fi
+
+# Secrets that could not be read and files that were withheld.
+grep -E '^(Secrets of namespace|withheld, )' "${DEBUG_LOG}" >>"${PROGRESS_LOG}"
+
+find "${COLLECTION_PATH}" -empty -delete
+shopt -s dotglob nullglob
+unpublished=()
+for entry in "${COLLECTION_PATH}"/*; do
+  if ! mv "${entry}" "${OUTPUT_PATH}/" 2>>"${PROGRESS_LOG}"; then
+    unpublished+=("${entry##*/}")
+  fi
+done
+if [[ ${#unpublished[@]} -gt 0 ]]; then
+  progress "publication incomplete; not published: ${unpublished[*]}"
+else
+  progress "redacted output published in $(($(date +%s) - start))s"
+fi
+sync
+exit 0

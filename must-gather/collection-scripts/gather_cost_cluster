@@ -1,0 +1,24 @@
+#!/bin/bash
+# Cluster-scoped context: version, Cost Management CRDs, OLM objects, ConsoleLinks.
+# shellcheck source=gather_cost_common
+source "$(dirname "$(readlink -f "$0")")/gather_cost_common"
+
+dir="${COLLECTION_PATH}/cluster"
+mkdir -p "${dir}"
+
+"${OC}" get clusterversion version -o yaml >"${dir}/clusterversion.yaml" 2>>"${DEBUG_LOG}" ||
+  log "clusterversion not available"
+"${OC}" get nodes -o wide >"${dir}/nodes.txt" 2>>"${DEBUG_LOG}" || log "nodes not available"
+
+for crd in "${CMSC_RESOURCE}" "${CMMO_RESOURCE}"; do
+  if resource_exists "${crd}"; then
+    inspect "crd/${crd}"
+  fi
+done
+
+# OLM install state of the operators (absent when deployed without OLM).
+"${OC}" get csv,subscription,installplan -A -o wide 2>>"${DEBUG_LOG}" |
+  grep -E '^NAMESPACE|costmanagement|koku' >"${dir}/olm.txt" || log "no Cost Management OLM objects"
+
+"${OC}" get consolelink -l app.kubernetes.io/managed-by=koku-service-operator -o yaml \
+  >"${dir}/consolelinks.yaml" 2>>"${DEBUG_LOG}" || log "consolelinks not available"

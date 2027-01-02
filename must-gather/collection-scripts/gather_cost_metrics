@@ -1,0 +1,11 @@
+#!/bin/bash
+# CostManagementMetricsConfig CRs (Cost Management Metrics Operator). Their
+# status carries upload and source state; operator logs stay with COST-6871.
+# shellcheck source=gather_cost_common
+source "$(dirname "$(readlink -f "$0")")/gather_cost_common"
+
+if resource_exists "${CMMO_RESOURCE}"; then
+  inspect "${CMMO_RESOURCE}" -A
+else
+  log "CRD ${CMMO_RESOURCE} not installed"
+fi

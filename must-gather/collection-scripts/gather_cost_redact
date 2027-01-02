@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""Remove credentials from every file under a directory, in place.
+
+oc adm inspect elides Secret values, but pod logs, ConfigMaps, CR specs, pod
+env and status payloads are copied verbatim. Two independent passes:
+
+1. Known values. The Secrets of every collected namespace (the directories
+   under <root>/namespaces) are read with oc and their values removed from all
+   files, also base64-, URL-, HTML- and JSON-encoded. The values stay in
+   memory; they are never written or printed.
+2. Shapes. Values of credential keys (key: value, KEY=value, JSON, and the
+   name/value pairs of container env), JWTs, Authorization headers, AWS access
+   key IDs, passwords in URLs and PEM private keys.
+
+JSON documents, and JSON objects inside log lines, are redacted structurally,
+so they stay valid JSON. YAML is processed by line and indentation, because
+the image has no guaranteed YAML parser. Files that are not text cannot be
+checked and are deleted, as are symlinks.
+
+Exit status is non-zero if any file could not be processed, so the caller can
+withhold the output. Python 3.9, standard library only.
+"""
+import base64
+import binascii
+import html
+import json
+import multiprocessing
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from urllib.parse import quote
+
+MARK = "<redacted>"
+WORKERS = 4
+
+# --- credential key names -------------------------------------------------------
+# Strong names: whatever is below the key is a credential, also nested values.
+STRONG = (
+    r"(?:password|passwd|passphrase|client[_-]?secret|secret[_-]?key|private[_-]?key|"
+    r"api[_-]?key|access[_-]?key(?:[_-]?id)?|access[_-]?token|refresh[_-]?token|"
+    r"x[_-]rh[_-]identity)\d*"
+)
+# Weak names also appear in ordinary Kubernetes fields (a volume's secret:,
+# automountServiceAccountToken: false), so only a scalar that can be a
+# credential is redacted.
+WEAK = r"(?:secret|token)"
+PREFIX = r"(?<![\w.-])[\w.-]*"
+KEY = PREFIX + r"(?:" + STRONG + r"|" + WEAK + r")(?![\w-])"
+
+KEY_WORD = re.compile(STRONG + r"|" + WEAK, re.IGNORECASE)
+STRONG_NAME = re.compile(r"[\w.-]*" + STRONG, re.IGNORECASE)
+ANY_NAME = re.compile(r"[\w.-]*(?:" + STRONG + r"|" + WEAK + r")", re.IGNORECASE)
+WEAK_BENIGN = re.compile(r"(?:true|false|null|none|nil|~|\d{1,7})?", re.IGNORECASE)
+
+
+def is_strong(name):
+    return bool(STRONG_NAME.fullmatch(name))
+
+
+def is_credential(name):
+    return bool(ANY_NAME.fullmatch(name))
+
+
+# --- known Secret values ----------------------------------------------------------
+# Secret keys that hold identifiers support needs to read, not credentials.
+IDENTIFIER_KEY = re.compile(
+    r"(?:.*[._-])?(?:user|username|host|hostname|port|name|database|dbname|bucket|region|"
+    r"endpoint|url|uri|issuer|realm|namespace|type|client[_-]?id)|.*\.crt",
+    re.IGNORECASE,
+)
+# Such a value would also match ordinary text; the key patterns cover it.
+PLAIN_WORD = re.compile(r"[A-Za-z_-]{1,15}")
+MIN_SECRET_LENGTH = 8
+
+
+def json_credentials(value, name=""):
+    """String leaves under credential keys (dockerconfigjson: also auth)."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from json_credentials(item, key)
+    elif isinstance(value, list):
+        for item in value:
+            yield from json_credentials(item, name)
+    elif isinstance(value, str) and (name == "auth" or is_credential(name)):
+        yield value
+
+
+def credentials_in(key, value):
+    """The strings to remove for one Secret entry."""
+    if IDENTIFIER_KEY.fullmatch(key) and not is_credential(key):
+        return
+    if "BEGIN CERTIFICATE" in value and "PRIVATE KEY" not in value:
+        return
+    yield value
+    yield value.strip()
+    try:
+        yield from json_credentials(json.loads(value))
+    except (ValueError, RecursionError):
+        pass
+    lines = value.strip().splitlines()
+    if len(lines) > 1:
+        # A file in a Secret: its key/value lines, and lines of key material.
+        for line in lines:
+            name, separator, rest = line.partition("=" if "=" in line else ":")
+            if separator and is_credential(name.strip().strip("\"'")):
+                yield rest.strip().strip("\"'")
+            elif re.fullmatch(r"[A-Za-z0-9+/=_-]{16,}", line.strip()):
+                yield line.strip()
+
+
+def encodings_of(value):
+    raw = value.encode("utf-8")
+    yield value
+    yield base64.b64encode(raw).decode()
+    yield base64.b64encode(raw + b"\n").decode()
+    yield quote(value, safe="")
+    yield quote(value)
+    yield html.escape(value)
+    yield html.escape(value).replace("&quot;", "&#34;").replace("&#x27;", "&#39;").replace("+", "&#43;")
+    yield json.dumps(value)[1:-1]
+
+
+class KnownValues:
+    """Credential values read from the cluster, longest first."""
+
+    def __init__(self):
+        self.values = []
+        self.numbers = []
+
+    def load(self, namespaces):
+        """Read the Secrets of the namespaces. Returns those that failed."""
+        found, failed = set(), []
+        for namespace in namespaces:
+            try:
+                result = subprocess.run(
+                    [os.environ.get("OC") or "oc", "get", "secrets", "-n", namespace, "-o", "json"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True,
+                )
+                items = json.loads(result.stdout)["items"]
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                failed.append(namespace)
+                continue
+            for item in items:
+                if item.get("type", "").startswith("helm.sh/"):
+                    continue
+                for key, encoded in (item.get("data") or {}).items():
+                    try:
+                        value = base64.b64decode(encoded).decode("utf-8")
+                    except (binascii.Error, UnicodeDecodeError):
+                        found.add(encoded)
+                        continue
+                    for credential in credentials_in(key, value):
+                        if len(credential) >= MIN_SECRET_LENGTH and not PLAIN_WORD.fullmatch(credential):
+                            found.update(encodings_of(credential))
+        ordered = sorted(found, key=lambda v: (-len(v), v))
+        self.values = [v for v in ordered if not v.isdigit()]
+        self.numbers = [v for v in ordered if v.isdigit()]
+        return failed
+
+    def remove(self, text):
+        for value in self.values:
+            text = text.replace(value, MARK)
+        return text
+
+    def remove_numbers(self, text):
+        # Whole numbers only, not digits inside a timestamp or an ID.
+        for value in self.numbers:
+            if value in text:
+                text = re.sub(r"(?<!\w)" + value + r"(?!\w)", MARK, text)
+        return text
+
+
+KNOWN = KnownValues()
+
+
+# --- credential shapes, independent of a key ----------------------------------------
+def redact_basic(match):
+    """Basic <base64>, only if it decodes to user:password (not prose)."""
+    try:
+        decoded = base64.b64decode(match.group(2), validate=True)
+    except (binascii.Error, ValueError):
+        return match.group(0)
+    return match.group(1) + MARK if b":" in decoded else match.group(0)
+
+
+PATTERNS = (
+    (re.compile(r"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----).{0,20000}?(-----END [A-Z0-9 ]*PRIVATE KEY-----)", re.DOTALL),
+     r"\1" + MARK + r"\2"),
+    # Truncated key: no END line.
+    (re.compile(r"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)(?:\s|\\[nr]|[A-Za-z0-9+/=]{16,})+"), r"\1" + MARK + "\n"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "<redacted-jwt>"),
+    (re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"), "<redacted-aws-access-key>"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~\-+/=]+"), r"\1<redacted-token>"),
+    (re.compile(r"(?i)(\bbasic\s+)([A-Za-z0-9+/]{4,}={0,2})"), redact_basic),
+    # Password in a URL, user optional (redis://:password@host), up to the last
+    # @. A numeric "password" followed by / is a port: http://host:80/a@b.
+    (re.compile(r"(://[^:/?#\s\"'<>]*):(?!\d+[/?#])[^\s\"']+@"), r"\1:" + MARK + "@"),
+)
+
+# --- key/value pairs inside a line -------------------------------------------------
+KEY_VALUE = re.compile(
+    r"(?P<key>" + KEY + r")(?P<sep>(?P<quote>\\*[\"'])?\s*(?:=>|:=|==?|:)\s*(?:b(?=[\"']))?)"
+    r"(?:"
+    r"(?P<single>'(?:''|\\.|[^'\\])*')"
+    r"|(?P<open>\\*[\"'])(?P<body>.*?)(?<!\\)(?P=open)"
+    r"|(?P<unterminated>\\*[\"']).*"
+    r"|(?P<nested>[{\[])"
+    r"|(?P<json>-?\d[\w.+-]*|true|false|null)(?=\s*(?:[,}\]]|$))"
+    r"|(?P<plain>[^\s\"']+(?:[\"'](?=\w)[^\s\"']*)*)"
+    r")",
+    re.IGNORECASE,
+)
+BLOCK_HEADER = re.compile(r"(?:[!&]\S+[ \t]+)*[|>][-+]?(?P<indent>[1-9])?[-+]?[ \t]*(?:#.*)?")
+# {"name":"DB_PASSWORD","value":"x"} in text that is not parseable as JSON.
+NAME_VALUE = re.compile(
+    r"((\\*[\"'])(?:name|key)\2\s*:\s*\2" + KEY + r"\2\s*,\s*\2value\2\s*:\s*\2).*?(?<!\\)\2",
+    re.IGNORECASE,
+)
+# In HTML (the events page of oc adm inspect) quotes are entities; redact up
+# to the next tag.
+HTML_VALUE = re.compile(
+    r"(" + KEY + r"(?:&#34;|&#39;|&quot;|\\|[\"'])*\s*[:=]\s*)[^<\n]+", re.IGNORECASE
+)
+
+
+def nested_end(text, start):
+    """Index after the bracket that closes text[start], or the end of text."""
+    depth, quoted, i = 0, "", start
+    while i < len(text):
+        char = text[i]
+        if char == "\\":
+            i += 1
+        elif quoted:
+            if char == quoted:
+                quoted = ""
+        elif char in "\"'":
+            quoted = char
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(text)
+
+
+def redacted_value(match, line):
+    """Replacement for the value of a KEY_VALUE match and the index where the
+    value ends; None keeps the value."""
+    strong = is_strong(match.group("key"))
+    end = match.end()
+    if match.group("nested"):
+        if not strong:
+            return None, end
+        start = match.start("nested")
+        end = nested_end(line, start)
+        if not line[start + 1:end - 1].strip():
+            return None, end
+        return ('"' + MARK + '"' if match.group("quote") else MARK), end
+    if match.group("single") is not None:
+        return (None if match.group("single") == "''" else "'" + MARK + "'"), end
+    if match.group("open") is not None:
+        body = match.group("body")
+        if not body or (not strong and WEAK_BENIGN.fullmatch(body)):
+            return None, end
+        return match.group("open") + MARK + match.group("open"), end
+    if match.group("unterminated") is not None:
+        return match.group("unterminated") + MARK + match.group("unterminated"), end
+    if match.group("json") is not None:
+        value = match.group("json")
+        if not strong and WEAK_BENIGN.fullmatch(value):
+            return None, end
+        return ('"' + MARK + '"' if match.group("quote") else MARK), end
+    value = match.group("plain")
+    core = value.rstrip(",;)}]\\")
+    if core.startswith("<redacted") or BLOCK_HEADER.fullmatch(value) or (not strong and WEAK_BENIGN.fullmatch(core)):
+        return None, end
+    return MARK + value[len(core):], end
+
+
+def redact_pairs(line):
+    out, position = [], 0
+    while True:
+        match = KEY_VALUE.search(line, position)
+        if not match:
+            out.append(line[position:])
+            return "".join(out)
+        replacement, end = redacted_value(match, line)
+        if replacement is None:
+            # Continue inside a kept object: it can hold credential keys.
+            end = match.end()
+            out.append(line[position:end])
+        else:
+            out.append(line[position:match.end("sep")] + replacement)
+        position = end
+
+
+JSON_DECODER = json.JSONDecoder()
+
+
+def redact_embedded_json(line):
+    """Redact JSON objects and arrays inside a line structurally."""
+    out, position, attempts = [], 0, 0
+    for match in re.finditer(r"[{\[]", line):
+        if match.start() < position:
+            continue
+        if attempts == 64:
+            break
+        attempts += 1
+        try:
+            document, end = JSON_DECODER.raw_decode(line, match.start())
+        except (ValueError, RecursionError):
+            continue
+        cleaned = redact_json(document)
+        if cleaned != document:
+            out.append(line[position:match.start()])
+            out.append(dump_json(cleaned, line[match.start():end]))
+            position = end
+        else:
+            out.append(line[position:end])
+            position = end
+    out.append(line[position:])
+    return "".join(out)
+
+
+def redact_line(line):
+    if not KEY_WORD.search(line):
+        return line
+    if "{" in line or "[" in line:
+        line = redact_embedded_json(line)
+    line = NAME_VALUE.sub(r"\1" + MARK + r"\2", line)
+    return redact_pairs(line)
+
+
+# --- YAML by indentation ---------------------------------------------------------------
+YAML_KEY = re.compile(
+    r"(?P<prefix>[ \t]*(?:-[ \t]+)*)(?P<quote>[\"']?)(?P<key>[\w.-]+)(?P=quote)[ \t]*:(?:[ \t]+(?P<value>.*))?"
+)
+CLOSED_QUOTE = re.compile(r"(\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*')(.*)")
+JSON_SCALAR = re.compile(r"(?:-?\d[\w.+-]*|true|false|null)\s*(?:[,}\]].*)?")
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def env_value_lines(lines):
+    """Indexes of the value: lines whose sibling name: is a credential name."""
+    found = set()
+    for i, line in enumerate(lines):
+        if not KEY_WORD.search(line):
+            continue
+        match = YAML_KEY.fullmatch(line.rstrip("\r"))
+        if not match or match.group("key") not in ("name", "key"):
+            continue
+        if not is_credential((match.group("value") or "").strip().strip("\"'")):
+            continue
+        column = len(match.group("prefix"))
+        # Siblings are at the same column; "- " starts the item.
+        for step in (1, -1):
+            j = i
+            at_item_start = "-" in match.group("prefix")
+            while 0 <= j + step < len(lines) and not (step == -1 and at_item_start):
+                j += step
+                if not lines[j].strip() or indent_of(lines[j]) > column:
+                    continue
+                sibling = YAML_KEY.match(lines[j])
+                if not sibling or len(sibling.group("prefix")) != column:
+                    break
+                at_item_start = "-" in sibling.group("prefix")
+                if step == 1 and at_item_start:
+                    break
+                if sibling.group("key") == "value":
+                    found.add(j)
+                    break
+    return found
+
+
+def body_end(lines, start, column, sequence):
+    """End of the lines that belong to the key at column (more indented, or
+    list items at the key's own column)."""
+    end = j = start
+    while j < len(lines):
+        if lines[j].strip():
+            indent = indent_of(lines[j])
+            if not (indent > column or (sequence and indent == column and lines[j].lstrip().startswith("- "))):
+                break
+            end = j + 1
+        j += 1
+    return end
+
+
+def redact_yaml(text):
+    """Values of credential keys that start a line, with continuation lines."""
+    lines = text.split("\n")
+    env_values = env_value_lines(lines)
+    # In a CRD schema, password: holds the field's description, not a value.
+    schema = "kind: CustomResourceDefinition" in text
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        forced = i - 1 in env_values
+        if not forced and not KEY_WORD.search(line):
+            out.append(line)
+            continue
+        ending = "\r" if line.endswith("\r") else ""
+        match = YAML_KEY.fullmatch(line.rstrip("\r"))
+        if not match or not (forced or is_credential(match.group("key"))):
+            out.append(line)
+            continue
+        strong = is_strong(match.group("key")) or forced
+        column = len(match.group("prefix"))
+        value = (match.group("value") or "").strip()
+        head = line[:match.start("value")] if match.group("value") else line.rstrip("\r").rstrip() + " "
+        quoted_mark = '"' + MARK + '"' if match.group("quote") == '"' else MARK
+        header = BLOCK_HEADER.fullmatch(value)
+
+        if not value or value.startswith("#"):
+            end = body_end(lines, i, column, sequence=True)
+            if strong and not schema and end > i:
+                out.append(head + quoted_mark + ending)
+                i = end
+            else:
+                out.append(line)
+        elif header:
+            end = body_end(lines, i, column, sequence=False)
+            out.append(line)
+            if end > i:
+                first = next(x for x in lines[i:end] if x.strip())
+                # An explicit indicator (|4) fixes the content column.
+                indent = column + int(header.group("indent")) if header.group("indent") else indent_of(first)
+                out.append(" " * indent + MARK + ending)
+                i = end
+        elif value in ("{", "["):
+            # Pretty-printed JSON that did not parse as a document.
+            end = body_end(lines, i, column, sequence=False)
+            if strong:
+                rest = ""
+                if end < len(lines) and lines[end].strip()[:1] in ("}", "]"):
+                    rest = lines[end].strip()[1:]
+                    end += 1
+                out.append(head + quoted_mark + rest + ending)
+                i = end
+            else:
+                out.append(line)
+        elif value[0] in "{[" or value.startswith("<redacted"):
+            if forced and value[0] in "{[":
+                out.append(head + MARK + ending)
+            else:
+                out.append(line)
+        elif value[0] in "\"'":
+            closed = CLOSED_QUOTE.fullmatch(value)
+            if closed:
+                content = closed.group(1)[1:-1]
+                keep = not content or (not strong and WEAK_BENIGN.fullmatch(content))
+                out.append(line if keep else head + value[0] + MARK + value[0] + closed.group(2) + ending)
+            else:
+                out.append(head + value[0] + MARK + value[0] + ending)
+                i = body_end(lines, i, column, sequence=False)
+        elif not strong and WEAK_BENIGN.fullmatch(value.rstrip(", ")):
+            out.append(line)
+        elif match.group("quote") == '"' and JSON_SCALAR.fullmatch(value):
+            out.append(line)  # redact_pairs keeps the JSON delimiters
+        else:
+            comma = "," if match.group("quote") == '"' and value.endswith(",") else ""
+            out.append(head + quoted_mark + comma + ending)
+            i = body_end(lines, i, column, sequence=False)
+    return "\n".join(out)
+
+
+def redact(text):
+    """Text that is not a JSON document."""
+    for pattern, replacement in PATTERNS:
+        text = pattern.sub(replacement, text)
+    if not KEY_WORD.search(text):
+        return text
+    return "\n".join(redact_line(line) for line in redact_yaml(text).split("\n"))
+
+
+# --- JSON documents -------------------------------------------------------------------
+def dump_json(document, original):
+    """Serialize like the original: indented, spaced or compact."""
+    if "\n" in original:
+        style = {"indent": 2}
+    elif re.search(r'"\s*:\s', original):
+        style = {}
+    else:
+        style = {"separators": (",", ":")}
+    text = json.dumps(document, ensure_ascii=False, **style)
+    try:
+        text.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:  # an escaped lone surrogate, e.g. \ud800
+        text = json.dumps(document, **style)
+    return text
+
+
+def redact_json(value, sensitive=False):
+    """Every non-empty scalar under a strong key becomes "<redacted>"; other
+    strings go through the text patterns."""
+    if isinstance(value, dict):
+        name = value.get("name", value.get("key"))
+        env = isinstance(name, str) and is_credential(name)
+        cleaned = {}
+        for key, item in value.items():
+            nested = sensitive or is_strong(key) or (env and key == "value")
+            if not nested and is_credential(key) and not isinstance(item, (dict, list)):
+                nested = not WEAK_BENIGN.fullmatch("null" if item is None else str(item))
+            cleaned[key] = redact_json(item, nested)
+        return cleaned
+    if isinstance(value, list):
+        return [redact_json(item, sensitive) for item in value]
+    if sensitive:
+        return value if value == "" else MARK
+    if isinstance(value, str):
+        return redact_document(value)
+    if not isinstance(value, bool) and str(value) in KNOWN.numbers:
+        return MARK
+    return value
+
+
+def redact_document(text):
+    stripped = text.strip()
+    if stripped[:1] in ("{", "["):
+        try:
+            document = json.loads(stripped)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            cleaned = redact_json(document)
+            if cleaned == document:
+                return text
+            return dump_json(cleaned, stripped) + ("\n" if text.endswith("\n") else "")
+    return redact(text)
+
+
+# --- files ------------------------------------------------------------------------------
+def is_binary(raw):
+    """Compressed data, or more than 30% control characters. A few NUL bytes
+    in a log do not make it binary."""
+    if raw.startswith((b"\x1f\x8b", b"PK\x03\x04", b"BZh", b"\xfd7zXZ", b"\x28\xb5\x2f\xfd")):
+        return True
+    sample = raw[:65536]
+    control = sum(sample.count(bytes([c])) for c in range(32) if c not in (9, 10, 12, 13, 27))
+    return control * 10 > len(sample) * 3
+
+
+def redact_file(path):
+    """Returns "changed", "withheld" or ""."""
+    if os.path.islink(path):
+        os.unlink(path)
+        return "withheld"
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if is_binary(raw):
+        os.unlink(path)
+        return "withheld"
+    # surrogateescape keeps bytes that are not UTF-8 as they are.
+    text = raw.decode("utf-8", "surrogateescape")
+    # Known values first: a pattern could otherwise cut one in two.
+    cleaned = KNOWN.remove(text)
+    if path.endswith(".html"):
+        cleaned = HTML_VALUE.sub(r"\1" + MARK, cleaned)
+        for pattern, replacement in PATTERNS:
+            cleaned = pattern.sub(replacement, cleaned)
+        cleaned = re.sub(r"<(redacted[\w-]*)>", r"&lt;\1&gt;", cleaned)
+    else:
+        cleaned = redact_document(cleaned)
+    cleaned = KNOWN.remove_numbers(cleaned)
+    if cleaned == text:
+        return ""
+    data = cleaned.encode("utf-8", "surrogateescape")
+    with open(path, "wb") as handle:
+        handle.write(data)
+    return "changed"
+
+
+def try_redact_file(path):
+    """Returns the result and the error type. Not the error message: it could
+    quote file content."""
+    try:
+        return redact_file(path), ""
+    except (OSError, ValueError, RecursionError) as err:
+        return "", type(err).__name__
+
+
+def main(root):
+    collected = os.path.join(root, "namespaces")
+    namespaces = sorted(os.listdir(collected)) if os.path.isdir(collected) else []
+    messages = [
+        f"Secrets of namespace {namespace} not readable; only credential patterns were applied"
+        for namespace in KNOWN.load(namespaces)
+    ]
+    paths = []
+    for directory, subdirectories, files in os.walk(root):
+        links = [name for name in subdirectories if os.path.islink(os.path.join(directory, name))]
+        paths += [os.path.join(directory, name) for name in files + links]
+    changed = failed = 0
+    # fork: the workers inherit KNOWN. A worker that dies (out of memory)
+    # raises here, so the exit status is non-zero.
+    with ProcessPoolExecutor(max_workers=WORKERS, mp_context=multiprocessing.get_context("fork")) as pool:
+        for path, (result, error) in zip(paths, pool.map(try_redact_file, paths)):
+            if error:
+                failed += 1
+                messages.append(f"redaction failed: {path}: {error}")
+            changed += result == "changed"
+            if result == "withheld":
+                messages.append(f"withheld, not a text file: {os.path.relpath(path, root)}")
+    for message in messages:
+        print(message)
+    print(f"redacted {changed} file(s), {failed} failure(s)")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: gather_cost_redact <directory>")
+    sys.exit(main(sys.argv[1]))
